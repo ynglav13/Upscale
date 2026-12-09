@@ -1,0 +1,1346 @@
+use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
+use crate::updater::{
+    PreparedUpdate, UpdateManifest, UpdateState, apply_prepared_update_and_relaunch,
+    check_for_updates_blocking, download_and_prepare_update_blocking,
+};
+use anyhow::Result;
+use app_config::{
+    AppSettings, CaptureMode, ClipRecord, Database, HighlightEventRecord, HighlightKind, MatchRecord,
+};
+use chrono::Utc;
+use global_hotkey::hotkey::{Code, HotKey};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use media_manager::{
+    analyze_match_details_with_t0, build_merged_highlight_ranges, compile_highlight_reel,
+    cut_clip_accurate, download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe,
+    remux_to_mp4, total_recordings_bytes,
+};
+use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
+use riot_detector::{
+    ActiveMatchContext, DetectorEvent, MatchSyncStatus, SessionLoopState, WakerCallback,
+    default_shooter_log_path, find_match_t0_epoch_ms, probe_match_details_blocking,
+    spawn_riot_watcher_with_waker,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+#[derive(Debug, Clone)]
+pub enum BackgroundResult {
+    ClipExported(Result<ClipRecord, String>),
+    HighlightReelCompiled(Result<ClipRecord, String>),
+    MatchProbeFinished {
+        match_db_id: i64,
+        status: Result<MatchSyncStatus, String>,
+        manual: bool,
+    },
+    FfmpegDownloaded(Result<PathBuf, String>),
+    UpdateChecked(Result<Option<UpdateManifest>, String>),
+    UpdatePrepared(Result<PreparedUpdate, String>),
+    AutoHighlightsProcessed {
+        match_db_id: i64,
+        clips: Vec<ClipRecord>,
+        deleted_vod: Option<PathBuf>,
+        remuxed_vod: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiCommand {
+    None,
+    HideForInGameStealth,
+    ShowWindow,
+}
+
+pub struct Coordinator {
+    pub settings: AppSettings,
+    pub db: Database,
+    pub recorder: Option<RecorderEngine>,
+    pub capabilities: SystemCapabilities,
+    pub riot_state: SessionLoopState,
+    pub riot_status_text: String,
+    pub active_match: Option<ActiveMatchContext>,
+    pub active_match_db_id: Option<i64>,
+    pub matches: Vec<MatchRecord>,
+    pub clips: Vec<ClipRecord>,
+    pub highlights_cache: HashMap<i64, Vec<HighlightEventRecord>>,
+    pub used_storage_bytes: u64,
+    pub ffmpeg_path: Option<PathBuf>,
+    pub ffmpeg_downloading: bool,
+    pub clip_busy: bool,
+    pub update_state: UpdateState,
+    pub pending_update: Option<PreparedUpdate>,
+    pub banner_message: Option<String>,
+    riot_rx: UnboundedReceiver<DetectorEvent>,
+    bg_tx: Sender<BackgroundResult>,
+    bg_rx: Receiver<BackgroundResult>,
+    hotkey_manager: Option<GlobalHotKeyManager>,
+    bookmark_hotkey: Option<HotKey>,
+    manual_hotkey: Option<HotKey>,
+    toast: Option<ToastOverlay>,
+    syncing_match_ids: HashSet<i64>,
+    server_in_progress_ids: HashSet<i64>,
+    expired_unsynced_ids: HashSet<i64>,
+    compiling_reel_match_ids: HashSet<i64>,
+    last_backfill_check: Option<Instant>,
+    started_instant: Instant,
+}
+
+impl Coordinator {
+    pub fn init(with_desktop_integrations: bool, waker: Option<WakerCallback>) -> Result<Self> {
+        let settings = AppSettings::load();
+        std::fs::create_dir_all(&settings.storage.recordings_dir)?;
+        let db = Database::open_default()?;
+        let recorder = RecorderEngine::new(&settings)?;
+        let capabilities = recorder.probe_capabilities()?;
+        let riot_rx = spawn_riot_watcher_with_waker(waker);
+        let (bg_tx, bg_rx) = channel();
+
+        let matches = db.list_matches().unwrap_or_default();
+        let clips = db.list_clips().unwrap_or_default();
+        let mut highlights_cache = HashMap::new();
+        for m in &matches {
+            highlights_cache.insert(m.id, db.list_highlights(m.id).unwrap_or_default());
+        }
+        let used_storage_bytes = total_recordings_bytes(&settings.storage.recordings_dir);
+        let ffmpeg_path = find_ffmpeg_exe();
+        let toast = if with_desktop_integrations {
+            Some(ToastOverlay::spawn())
+        } else {
+            None
+        };
+
+        let mut coord = Self {
+            settings,
+            db,
+            recorder: Some(recorder),
+            capabilities,
+            riot_state: SessionLoopState::Offline,
+            riot_status_text: "Waiting for Valorant".to_string(),
+            active_match: None,
+            active_match_db_id: None,
+            matches,
+            clips,
+            highlights_cache,
+            used_storage_bytes,
+            ffmpeg_path,
+            ffmpeg_downloading: false,
+            clip_busy: false,
+            update_state: UpdateState::Idle,
+            pending_update: None,
+            banner_message: None,
+            riot_rx,
+            bg_tx,
+            bg_rx,
+            hotkey_manager: None,
+            bookmark_hotkey: None,
+            manual_hotkey: None,
+            toast,
+            syncing_match_ids: HashSet::new(),
+            server_in_progress_ids: HashSet::new(),
+            expired_unsynced_ids: HashSet::new(),
+            compiling_reel_match_ids: HashSet::new(),
+            last_backfill_check: None,
+            started_instant: Instant::now(),
+        };
+
+        if with_desktop_integrations {
+            coord.reload_hotkeys();
+            if !coord.settings.update_manifest_url.trim().is_empty() {
+                coord.check_for_updates_async();
+            }
+        }
+        Ok(coord)
+    }
+
+    pub fn show_toast(
+        &self,
+        kind: ToastKind,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+    ) {
+        if let Some(t) = &self.toast {
+            t.show(kind, title, subtitle);
+        }
+    }
+
+    pub fn reload_hotkeys(&mut self) {
+        if self.hotkey_manager.is_none() {
+            self.hotkey_manager = GlobalHotKeyManager::new().ok();
+        }
+        let Some(mgr) = &self.hotkey_manager else {
+            return;
+        };
+        if let Some(old) = self.bookmark_hotkey.take() {
+            let _ = mgr.unregister(old);
+        }
+        if let Some(old) = self.manual_hotkey.take() {
+            let _ = mgr.unregister(old);
+        }
+
+        let bm = parse_hotkey_or(&self.settings.hotkeys.bookmark_key, Code::F9);
+        if mgr.register(bm).is_ok() {
+            self.bookmark_hotkey = Some(bm);
+        }
+        let mt = parse_hotkey_or(&self.settings.hotkeys.manual_toggle_key, Code::F10);
+        if mgr.register(mt).is_ok() {
+            self.manual_hotkey = Some(mt);
+        }
+    }
+
+    pub fn refresh_library(&mut self) {
+        self.matches = self.db.list_matches().unwrap_or_default();
+        self.clips = self.db.list_clips().unwrap_or_default();
+        self.highlights_cache.clear();
+        for m in &self.matches {
+            self.highlights_cache
+                .insert(m.id, self.db.list_highlights(m.id).unwrap_or_default());
+        }
+        self.used_storage_bytes = total_recordings_bytes(&self.settings.storage.recordings_dir);
+    }
+
+    pub fn highlights_for(&self, match_db_id: i64) -> &[HighlightEventRecord] {
+        self.highlights_cache
+            .get(&match_db_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn refresh_capabilities(&mut self) {
+        if let Some(rec) = &self.recorder
+            && let Ok(caps) = rec.probe_capabilities()
+        {
+            self.capabilities = caps;
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(RecorderEngine::is_recording)
+    }
+
+    pub fn active_session(&self) -> Option<&RecordingSessionInfo> {
+        self.recorder.as_ref().and_then(RecorderEngine::active_session)
+    }
+
+    pub fn is_match_waiting_on_server(&self, match_db_id: i64) -> bool {
+        self.server_in_progress_ids.contains(&match_db_id)
+    }
+
+    pub fn toggle_manual_recording(&mut self) -> Result<bool> {
+        let Some(rec) = &mut self.recorder else {
+            return Ok(false);
+        };
+        if rec.is_recording() {
+            self.stop_active_recording(None)?;
+            Ok(false)
+        } else {
+            let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+            let file_name = format!("manual_{}.mkv", stamp);
+            let out_path = self.settings.storage.recordings_dir.join(file_name);
+            let session = rec.start_recording(&self.settings, &out_path, true, None)?;
+            let encoder_label = crate::theme::friendly_encoder_name(&session.encoder_id).to_string();
+            let db_id = self.db.insert_match(&MatchRecord {
+                id: 0,
+                match_id: format!("manual_{}", session.started_at_epoch_ms),
+                map_name: "Manual Capture".to_string(),
+                game_mode: "Manual".to_string(),
+                agent_name: encoder_label.clone(),
+                score_display: String::new(),
+                won: None,
+                kills: 0,
+                deaths: 0,
+                assists: 0,
+                video_path: session.output_path.to_string_lossy().to_string(),
+                started_at_ms: session.started_at_epoch_ms,
+                duration_ms: 0,
+                file_size_bytes: 0,
+                starred: false,
+                is_manual: true,
+            })?;
+            self.active_match_db_id = Some(db_id);
+            self.banner_message = Some(format!("Recording started ({})", encoder_label));
+            self.show_toast(
+                ToastKind::RecordingStarted,
+                "Recording Started",
+                format!(
+                    "Manual Capture · {} ({} to stop)",
+                    encoder_label, self.settings.hotkeys.manual_toggle_key
+                ),
+            );
+            self.refresh_library();
+            Ok(true)
+        }
+    }
+
+    pub fn add_live_bookmark(&mut self) {
+        let Some(session) = self
+            .recorder
+            .as_ref()
+            .and_then(|r| r.active_session().cloned())
+        else {
+            return;
+        };
+        let Some(match_db_id) = self.active_match_db_id else {
+            return;
+        };
+        let offset = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+        let ev = HighlightEventRecord {
+            id: 0,
+            match_db_id,
+            kind: HighlightKind::Bookmark,
+            round_num: 0,
+            video_offset_ms: offset,
+            title: "Bookmark".to_string(),
+            detail: format!("Manual bookmark at {}", format_ms(offset)),
+        };
+        if self.db.add_highlight(&ev).is_ok() {
+            self.highlights_cache.entry(match_db_id).or_default().push(ev);
+            self.banner_message = Some(format!("Bookmark added at {}", format_ms(offset)));
+            self.show_toast(
+                ToastKind::Bookmark,
+                "Bookmark Pinned",
+                format!("Marked highlight at {}", format_ms(offset)),
+            );
+        }
+    }
+
+    pub fn start_ffmpeg_download(&mut self) {
+        if self.ffmpeg_downloading {
+            return;
+        }
+        self.ffmpeg_downloading = true;
+        self.banner_message = Some("Downloading FFmpeg...".to_string());
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let res = download_ffmpeg_blocking().map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::FfmpegDownloaded(res));
+        });
+    }
+
+    pub fn check_for_updates_async(&mut self) {
+        if matches!(
+            self.update_state,
+            UpdateState::Checking | UpdateState::Downloading
+        ) {
+            return;
+        }
+        let url = self.settings.update_manifest_url.trim().to_string();
+        if url.is_empty() {
+            self.update_state = UpdateState::Error("Set Update Manifest URL first".to_string());
+            return;
+        }
+        self.update_state = UpdateState::Checking;
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let res = check_for_updates_blocking(&url).map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::UpdateChecked(res));
+        });
+    }
+
+    pub fn download_update_async(&mut self) {
+        let UpdateState::Available(manifest) = self.update_state.clone() else {
+            return;
+        };
+        self.update_state = UpdateState::Downloading;
+        self.banner_message = Some(format!("Downloading Upscale v{}...", manifest.version));
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let res = download_and_prepare_update_blocking(&manifest).map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::UpdatePrepared(res));
+        });
+    }
+
+    pub fn apply_pending_update(&mut self) {
+        if self.is_recording() {
+            self.banner_message =
+                Some("Stop recording before restarting to install update".to_string());
+            self.show_toast(
+                ToastKind::Warning,
+                "Recording Active",
+                "Finish match recording before applying update",
+            );
+            return;
+        }
+        let Some(prepared) = self.pending_update.clone() else {
+            return;
+        };
+        if let Err(err) = apply_prepared_update_and_relaunch(&prepared) {
+            self.update_state = UpdateState::Error(err.to_string());
+            self.banner_message = Some(format!("Update launch failed: {}", err));
+        } else {
+            self.shutdown();
+            std::process::exit(0);
+        }
+    }
+
+    pub fn export_clip_async(
+        &mut self,
+        match_db_id: Option<i64>,
+        source_video: PathBuf,
+        title: String,
+        start_ms: i64,
+        end_ms: i64,
+    ) {
+        let Some(ffmpeg) = self.ffmpeg_path.clone() else {
+            self.banner_message =
+                Some("FFmpeg not found — install it in Settings".to_string());
+            self.show_toast(
+                ToastKind::Warning,
+                "FFmpeg Missing",
+                "Install FFmpeg in Settings -> Storage & Hotkeys",
+            );
+            return;
+        };
+        let out_dir = self.settings.storage.recordings_dir.join("Clips");
+        let safe_title: String = title
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let file_name = format!("{}_{}.mp4", safe_title, Utc::now().format("%Y%m%d_%H%M%S"));
+        let out_path = out_dir.join(file_name);
+        let tx = self.bg_tx.clone();
+        self.clip_busy = true;
+        self.banner_message = Some(format!("Cutting clip: {}...", title));
+        self.show_toast(ToastKind::Bookmark, "Cutting Clip...", title.clone());
+
+        std::thread::spawn(move || {
+            let res = cut_clip_accurate(&ffmpeg, &source_video, &out_path, start_ms, end_ms)
+                .map(|_| {
+                    let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
+                    ClipRecord {
+                        id: 0,
+                        match_db_id,
+                        title,
+                        file_path: out_path.to_string_lossy().to_string(),
+                        start_ms,
+                        end_ms,
+                        created_at_ms: Utc::now().timestamp_millis(),
+                        file_size_bytes: size,
+                    }
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::ClipExported(res));
+        });
+    }
+
+    pub fn compile_match_reel_async(&mut self, match_db_id: i64) {
+        let Some(ffmpeg) = self.ffmpeg_path.clone() else {
+            self.banner_message =
+                Some("FFmpeg not found — install it in Settings".to_string());
+            self.show_toast(
+                ToastKind::Warning,
+                "FFmpeg Missing",
+                "Install FFmpeg in Settings -> Storage & Hotkeys",
+            );
+            return;
+        };
+        let Some(m) = self.matches.iter().find(|m| m.id == match_db_id).cloned() else {
+            return;
+        };
+        let highlights = self.db.list_highlights(match_db_id).unwrap_or_default();
+        let ranges = build_merged_highlight_ranges(
+            &highlights,
+            self.settings.storage.highlight_lead_in_sec,
+            self.settings.storage.highlight_lead_out_sec,
+            self.settings.storage.merge_gap_sec,
+            m.duration_ms,
+        );
+        if ranges.is_empty() {
+            if !m.is_manual && m.score_display.is_empty() {
+                self.sync_match_highlights_async(match_db_id, false);
+                self.banner_message =
+                    Some("Waiting for Riot server to finish match — Reel will auto-build".to_string());
+                self.show_toast(
+                    ToastKind::Bookmark,
+                    "Waiting for Match Stats",
+                    "Match still running on Riot server — Reel will auto-build when finished",
+                );
+            } else {
+                self.banner_message =
+                    Some("0 official kills in recording (Warmup doesn't count) — use Cut Clip or F9".to_string());
+                self.show_toast(
+                    ToastKind::Warning,
+                    "No Kills or Bookmarks",
+                    "0 official kills in recording (Warmup doesn't count) — use Cut Clip or F9",
+                );
+            }
+            return;
+        }
+
+        let safe_map: String = m
+            .map_name
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let out_path = self.settings.storage.recordings_dir.join("Clips").join(format!(
+            "Highlight_{}_{}.mp4",
+            safe_map,
+            Utc::now().format("%Y%m%d_%H%M%S")
+        ));
+        let title = format!("{} · Highlight Reel ({} clips)", m.map_name, ranges.len());
+        let vod_path = PathBuf::from(&m.video_path);
+        let tx = self.bg_tx.clone();
+
+        self.clip_busy = true;
+        self.compiling_reel_match_ids.insert(match_db_id);
+        self.banner_message = Some(format!("Compiling {}...", title));
+        self.show_toast(
+            ToastKind::Bookmark,
+            "Compiling Highlight Reel...",
+            format!("{} · {} clips", m.map_name, ranges.len()),
+        );
+
+        std::thread::spawn(move || {
+            let res = compile_highlight_reel(&ffmpeg, &vod_path, &out_path, &ranges)
+                .map(|compiled_ms| {
+                    let size = std::fs::metadata(&out_path).map(|meta| meta.len()).unwrap_or(0);
+                    ClipRecord {
+                        id: 0,
+                        match_db_id: Some(match_db_id),
+                        title,
+                        file_path: out_path.to_string_lossy().to_string(),
+                        start_ms: 0,
+                        end_ms: compiled_ms,
+                        created_at_ms: Utc::now().timestamp_millis(),
+                        file_size_bytes: size,
+                    }
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::HighlightReelCompiled(res));
+        });
+    }
+
+    pub fn sync_match_highlights_async(&mut self, match_db_id: i64, manual: bool) {
+        let Some(m) = self.matches.iter().find(|m| m.id == match_db_id).cloned() else {
+            return;
+        };
+        if m.is_manual {
+            return;
+        }
+        if manual {
+            self.expired_unsynced_ids.remove(&match_db_id);
+        }
+        if self.syncing_match_ids.contains(&match_db_id) {
+            if manual {
+                self.show_toast(
+                    ToastKind::Bookmark,
+                    "Syncing Highlights...",
+                    format!("Checking Riot match {}", m.map_name),
+                );
+            }
+            return;
+        }
+        self.syncing_match_ids.insert(match_db_id);
+        if manual {
+            self.banner_message = Some(format!("Syncing match details for {}...", m.map_name));
+        }
+        let match_id = m.match_id.clone();
+        let started_at_ms = m.started_at_ms;
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let status = probe_match_details_blocking(&match_id, started_at_ms)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::MatchProbeFinished {
+                match_db_id,
+                status,
+                manual,
+            });
+        });
+    }
+
+    pub fn tick(&mut self) -> UiCommand {
+        let mut cmd = UiCommand::None;
+
+        while let Ok(hk) = GlobalHotKeyEvent::receiver().try_recv() {
+            if hk.state != HotKeyState::Pressed {
+                continue;
+            }
+            if self.bookmark_hotkey.is_some_and(|b| b.id() == hk.id) {
+                self.add_live_bookmark();
+            } else if self.manual_hotkey.is_some_and(|m| m.id() == hk.id)
+                && let Err(err) = self.toggle_manual_recording()
+            {
+                self.banner_message = Some(format!("Recording error: {}", err));
+            }
+        }
+
+        while let Ok(ev) = self.riot_rx.try_recv() {
+            match ev {
+                DetectorEvent::StatusChanged { state, detail } => {
+                    let was_offline = self.riot_state == SessionLoopState::Offline;
+                    self.riot_state = state.clone();
+                    self.riot_status_text = detail;
+                    if was_offline && state != SessionLoopState::Offline {
+                        self.expired_unsynced_ids.clear();
+                        self.last_backfill_check = None;
+                    }
+                }
+                DetectorEvent::MatchStarted(ctx) => {
+                    self.active_match = Some(ctx.clone());
+                    let should_record = self.settings.capture_mode != CaptureMode::Manual
+                        && ctx.queue_mode.is_enabled(&self.settings.modes);
+                    if should_record && !self.is_recording() {
+                        let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+                        let file_name = format!(
+                            "valorant_{}_{}.mkv",
+                            ctx.map_name.replace(' ', "_"),
+                            stamp
+                        );
+                        let out_path = self.settings.storage.recordings_dir.join(file_name);
+                        if let Some(rec) = &mut self.recorder {
+                            match rec.start_recording(&self.settings, &out_path, true, None) {
+                                Ok(session) => {
+                                    let rec = MatchRecord {
+                                        id: 0,
+                                        match_id: ctx.match_id.clone(),
+                                        map_name: ctx.map_name.clone(),
+                                        game_mode: ctx.queue_mode.display_name().to_string(),
+                                        agent_name: ctx.agent_name.clone(),
+                                        score_display: String::new(),
+                                        won: None,
+                                        kills: 0,
+                                        deaths: 0,
+                                        assists: 0,
+                                        video_path: session.output_path.to_string_lossy().to_string(),
+                                        started_at_ms: session.started_at_epoch_ms,
+                                        duration_ms: 0,
+                                        file_size_bytes: 0,
+                                        starred: false,
+                                        is_manual: false,
+                                    };
+                                    if let Ok(id) = self.db.insert_match(&rec) {
+                                        self.active_match_db_id = Some(id);
+                                    }
+                                    self.show_toast(
+                                        ToastKind::RecordingStarted,
+                                        "Recording Started",
+                                        format!(
+                                            "{} · {} · {}",
+                                            ctx.map_name,
+                                            ctx.queue_mode.display_name(),
+                                            crate::theme::friendly_encoder_name(&session.encoder_id)
+                                        ),
+                                    );
+                                    if self.settings.stealth_in_game {
+                                        cmd = UiCommand::HideForInGameStealth;
+                                    }
+                                    self.refresh_library();
+                                }
+                                Err(err) => {
+                                    self.banner_message =
+                                        Some(format!("Auto-record failed: {}", err));
+                                    self.show_toast(
+                                        ToastKind::Warning,
+                                        "Auto-Record Failed",
+                                        err.to_string(),
+                                    );
+                                }
+                            }
+                        }
+                    } else if !should_record && self.settings.capture_mode != CaptureMode::Manual {
+                        self.show_toast(
+                            ToastKind::Warning,
+                            "Match Detected (Not Recording)",
+                            format!("{} is disabled in Settings", ctx.queue_mode.display_name()),
+                        );
+                    }
+                }
+                DetectorEvent::MatchMetadataUpdated(ctx) => {
+                    self.active_match = Some(ctx.clone());
+                    if let Some(db_id) = self.active_match_db_id
+                        && let Some(mut m) = self
+                            .db
+                            .list_matches()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|m| m.id == db_id)
+                    {
+                        m.match_id = ctx.match_id.clone();
+                        if !ctx.map_name.is_empty() && ctx.map_name != "Unknown Map" {
+                            m.map_name = ctx.map_name.clone();
+                        }
+                        m.game_mode = ctx.queue_mode.display_name().to_string();
+                        if !ctx.agent_name.is_empty() && ctx.agent_name != "Unknown" {
+                            m.agent_name = ctx.agent_name.clone();
+                        }
+                        let _ = self.db.update_match_summary(&m);
+                        self.refresh_library();
+                    }
+                }
+                DetectorEvent::MatchEnded { match_id } => {
+                    self.active_match = None;
+                    if self.is_recording() {
+                        let _ = self.stop_active_recording(Some(&match_id));
+                        if self.settings.stealth_in_game {
+                            cmd = UiCommand::ShowWindow;
+                        }
+                    }
+                }
+                DetectorEvent::MatchDetailsFetched {
+                    match_id,
+                    resolved_match_id,
+                    player_puuid,
+                    details,
+                    clock_skew_ms,
+                } => {
+                    self.apply_match_details(
+                        &match_id,
+                        &resolved_match_id,
+                        &player_puuid,
+                        &details,
+                        clock_skew_ms,
+                    );
+                }
+            }
+        }
+
+        while let Ok(bg) = self.bg_rx.try_recv() {
+            match bg {
+                BackgroundResult::ClipExported(Ok(clip)) => {
+                    self.clip_busy = false;
+                    let _ = self.db.insert_clip(&clip);
+                    self.banner_message = Some(format!("Saved clip: {}", clip.title));
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "Clip Saved",
+                        clip.title.clone(),
+                    );
+                    self.refresh_library();
+                }
+                BackgroundResult::ClipExported(Err(err)) => {
+                    self.clip_busy = false;
+                    self.banner_message = Some(format!("Clip export failed: {}", err));
+                    self.show_toast(ToastKind::Warning, "Clip Export Failed", err);
+                }
+                BackgroundResult::HighlightReelCompiled(Ok(clip)) => {
+                    self.clip_busy = false;
+                    if let Some(mid) = clip.match_db_id {
+                        self.compiling_reel_match_ids.remove(&mid);
+                    }
+                    let _ = self.db.insert_clip(&clip);
+                    self.banner_message = Some(format!("Highlight reel ready: {}", clip.title));
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "Highlight Reel Ready",
+                        clip.title.clone(),
+                    );
+                    self.refresh_library();
+                }
+                BackgroundResult::HighlightReelCompiled(Err(err)) => {
+                    self.clip_busy = false;
+                    self.compiling_reel_match_ids.clear();
+                    self.banner_message = Some(format!("Highlight reel failed: {}", err));
+                    self.show_toast(ToastKind::Warning, "Highlight Reel Failed", err);
+                }
+                BackgroundResult::MatchProbeFinished {
+                    match_db_id,
+                    status,
+                    manual,
+                } => {
+                    self.syncing_match_ids.remove(&match_db_id);
+                    match status {
+                        Ok(MatchSyncStatus::Completed {
+                            resolved_match_id,
+                            player_puuid,
+                            details,
+                            clock_skew_ms,
+                        }) => {
+                            self.server_in_progress_ids.remove(&match_db_id);
+                            self.expired_unsynced_ids.remove(&match_db_id);
+                            self.apply_match_details_by_db_id(
+                                match_db_id,
+                                &resolved_match_id,
+                                &player_puuid,
+                                &details,
+                                clock_skew_ms,
+                            );
+                        }
+                        Ok(MatchSyncStatus::StillInProgressOnServer {
+                            resolved_match_id,
+                            map_name,
+                            agent_name,
+                            queue_mode,
+                        }) => {
+                            self.server_in_progress_ids.insert(match_db_id);
+                            if let Some(mut m) = self
+                                .db
+                                .list_matches()
+                                .unwrap_or_default()
+                                .into_iter()
+                                .find(|m| m.id == match_db_id)
+                            {
+                                if !resolved_match_id.starts_with("local_") {
+                                    m.match_id = resolved_match_id;
+                                }
+                                if let Some(map) = map_name {
+                                    m.map_name = map;
+                                }
+                                if let Some(agent) = agent_name {
+                                    m.agent_name = agent;
+                                }
+                                if let Some(mode) = queue_mode {
+                                    m.game_mode = mode.display_name().to_string();
+                                }
+                                let _ = self.db.update_match_summary(&m);
+                                self.refresh_library();
+                            }
+                            if manual {
+                                self.banner_message = Some(
+                                    "Waiting for Riot server to finish match — K/D/A & Highlight Reel will sync automatically".to_string(),
+                                );
+                                self.show_toast(
+                                    ToastKind::Bookmark,
+                                    "Match Still Running on Server",
+                                    "Left early — K/D/A & Highlight Reel will auto-create once match ends",
+                                );
+                            }
+                        }
+                        Ok(MatchSyncStatus::NotReadyYet) => {
+                            let age_ms = self
+                                .matches
+                                .iter()
+                                .find(|m| m.id == match_db_id)
+                                .map(|m| {
+                                    Utc::now().timestamp_millis()
+                                        - (m.started_at_ms + m.duration_ms)
+                                })
+                                .unwrap_or(0);
+                            if age_ms < 18 * 60 * 1000 {
+                                self.server_in_progress_ids.insert(match_db_id);
+                                if manual {
+                                    self.banner_message = Some(
+                                        "Riot server is finalizing match data — auto-syncing shortly".to_string(),
+                                    );
+                                    self.show_toast(
+                                        ToastKind::Bookmark,
+                                        "Waiting for Riot Match Stats",
+                                        "Riot server is finalizing match data — auto-syncing shortly",
+                                    );
+                                }
+                            } else {
+                                self.server_in_progress_ids.remove(&match_db_id);
+                                self.expired_unsynced_ids.insert(match_db_id);
+                                if manual {
+                                    self.banner_message = Some(
+                                        "Riot server has no post-match stats for this session".to_string(),
+                                    );
+                                    self.show_toast(
+                                        ToastKind::Warning,
+                                        "Match Stats Unavailable",
+                                        "Riot server has no post-match stats for this session",
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            self.server_in_progress_ids.remove(&match_db_id);
+                            if manual {
+                                self.banner_message = Some(format!("Sync paused: {}", err));
+                                self.show_toast(
+                                    ToastKind::Warning,
+                                    "Riot Client Not Running",
+                                    err,
+                                );
+                            }
+                        }
+                    }
+                }
+                BackgroundResult::FfmpegDownloaded(Ok(path)) => {
+                    self.ffmpeg_downloading = false;
+                    self.ffmpeg_path = Some(path);
+                    self.banner_message = Some("FFmpeg installed".to_string());
+                }
+                BackgroundResult::FfmpegDownloaded(Err(err)) => {
+                    self.ffmpeg_downloading = false;
+                    self.banner_message = Some(format!("FFmpeg download failed: {}", err));
+                }
+                BackgroundResult::UpdateChecked(Ok(Some(manifest))) => {
+                    self.banner_message = Some(format!("Update available: v{}", manifest.version));
+                    self.show_toast(
+                        ToastKind::Bookmark,
+                        format!("Update Available (v{})", manifest.version),
+                        "Open Settings -> Storage & Hotkeys to update",
+                    );
+                    self.update_state = UpdateState::Available(manifest);
+                }
+                BackgroundResult::UpdateChecked(Ok(None)) => {
+                    self.update_state = UpdateState::UpToDate;
+                }
+                BackgroundResult::UpdateChecked(Err(err)) => {
+                    self.update_state = UpdateState::Error(err);
+                }
+                BackgroundResult::UpdatePrepared(Ok(prepared)) => {
+                    self.pending_update = Some(prepared);
+                    self.update_state = UpdateState::Idle;
+                    self.banner_message =
+                        Some("Update verified and ready to install".to_string());
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "Update Ready",
+                        "Click Restart & Update in Settings when ready",
+                    );
+                }
+                BackgroundResult::UpdatePrepared(Err(err)) => {
+                    self.update_state = UpdateState::Error(err.clone());
+                    self.banner_message = Some(format!("Update failed: {}", err));
+                }
+                BackgroundResult::AutoHighlightsProcessed {
+                    match_db_id,
+                    clips,
+                    deleted_vod,
+                    remuxed_vod,
+                } => {
+                    self.clip_busy = false;
+                    self.compiling_reel_match_ids.remove(&match_db_id);
+                    for c in &clips {
+                        let _ = self.db.insert_clip(c);
+                        self.show_toast(
+                            ToastKind::RecordingSaved,
+                            "Highlight Reel Ready",
+                            c.title.clone(),
+                        );
+                    }
+                    if let Some(vod) = deleted_vod {
+                        let _ = std::fs::remove_file(&vod);
+                        let _ = self.db.delete_match(match_db_id);
+                    } else if let Some(mp4) = remuxed_vod
+                        && let Some(mut m) = self
+                            .db
+                            .list_matches()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|m| m.id == match_db_id)
+                    {
+                        m.file_size_bytes =
+                            std::fs::metadata(&mp4).map(|meta| meta.len()).unwrap_or(m.file_size_bytes);
+                        m.video_path = mp4.to_string_lossy().to_string();
+                        let _ = self.db.update_match_summary(&m);
+                    }
+                    self.refresh_library();
+                }
+            }
+        }
+
+        if self.started_instant.elapsed() >= Duration::from_secs(3)
+            && self
+                .last_backfill_check
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+        {
+            self.last_backfill_check = Some(Instant::now());
+            if !self.is_recording() {
+                let candidates: Vec<i64> = self
+                    .matches
+                    .iter()
+                    .filter(|m| {
+                        !m.is_manual
+                            && m.duration_ms > 0
+                            && m.score_display.is_empty()
+                            && !self.syncing_match_ids.contains(&m.id)
+                            && !self.expired_unsynced_ids.contains(&m.id)
+                            && Path::new(&m.video_path).exists()
+                    })
+                    .take(2)
+                    .map(|m| m.id)
+                    .collect();
+                for id in candidates {
+                    self.sync_match_highlights_async(id, false);
+                }
+            }
+        }
+
+        cmd
+    }
+
+    fn stop_active_recording(&mut self, _match_id: Option<&str>) -> Result<()> {
+        let stopped = if let Some(rec) = &mut self.recorder {
+            rec.stop_recording()?
+        } else {
+            None
+        };
+        let mut toast_summary: Option<(i64, String, bool, i64)> = None;
+        if let (Some(session), Some(db_id)) = (stopped, self.active_match_db_id.take())
+            && let Some(mut m) = self
+                .db
+                .list_matches()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|m| m.id == db_id)
+        {
+            m.duration_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+            m.file_size_bytes = std::fs::metadata(&session.output_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            self.db.update_match_summary(&m)?;
+            toast_summary = Some((m.id, m.map_name.clone(), m.is_manual, m.duration_ms));
+        }
+
+        let mut auto_sync_id: Option<i64> = None;
+        if let Some((db_id, map_name, is_manual, duration_ms)) = toast_summary {
+            let subtitle = if is_manual {
+                format!("Manual Capture · {}", format_ms(duration_ms))
+            } else {
+                auto_sync_id = Some(db_id);
+                format!(
+                    "{} · {} · Syncing highlights...",
+                    map_name,
+                    format_ms(duration_ms)
+                )
+            };
+            self.banner_message = Some(format!("Recording saved: {}", subtitle));
+            self.show_toast(ToastKind::RecordingSaved, "Recording Saved", subtitle);
+        }
+
+        if self.settings.storage.auto_cleanup {
+            let _ = enforce_storage_quota(&self.db, self.settings.storage.max_storage_gb);
+        }
+        self.refresh_library();
+        if let Some(id) = auto_sync_id {
+            self.server_in_progress_ids.insert(id);
+            self.sync_match_highlights_async(id, false);
+        }
+        Ok(())
+    }
+
+    fn apply_match_details(
+        &mut self,
+        match_id: &str,
+        resolved_match_id: &str,
+        player_puuid: &str,
+        details: &riot_detector::MatchDetailsResponse,
+        clock_skew_ms: i64,
+    ) {
+        let Ok(all_matches) = self.db.list_matches() else {
+            return;
+        };
+        let Some(mut target) = all_matches
+            .into_iter()
+            .find(|m| m.match_id == match_id || m.match_id == resolved_match_id)
+        else {
+            return;
+        };
+        self.apply_match_details_for_record(
+            &mut target,
+            resolved_match_id,
+            player_puuid,
+            details,
+            clock_skew_ms,
+        );
+    }
+
+    fn apply_match_details_by_db_id(
+        &mut self,
+        match_db_id: i64,
+        resolved_match_id: &str,
+        player_puuid: &str,
+        details: &riot_detector::MatchDetailsResponse,
+        clock_skew_ms: i64,
+    ) {
+        let Ok(all_matches) = self.db.list_matches() else {
+            return;
+        };
+        let Some(mut target) = all_matches.into_iter().find(|m| m.id == match_db_id) else {
+            return;
+        };
+        self.apply_match_details_for_record(
+            &mut target,
+            resolved_match_id,
+            player_puuid,
+            details,
+            clock_skew_ms,
+        );
+    }
+
+    fn apply_match_details_for_record(
+        &mut self,
+        target: &mut MatchRecord,
+        resolved_match_id: &str,
+        player_puuid: &str,
+        details: &riot_detector::MatchDetailsResponse,
+        clock_skew_ms: i64,
+    ) {
+        self.syncing_match_ids.remove(&target.id);
+        self.server_in_progress_ids.remove(&target.id);
+        self.expired_unsynced_ids.remove(&target.id);
+
+        let exact_t0 = if details.round_results.len() > 1 {
+            let barrier_of = |round_idx: usize| -> Option<i64> {
+                let rr = details.round_results.get(round_idx)?;
+                let mut kills = if !rr.kills.is_empty() {
+                    rr.kills.clone()
+                } else {
+                    rr.player_stats
+                        .iter()
+                        .flat_map(|ps| ps.kills.iter().cloned())
+                        .collect()
+                };
+                kills.sort_by_key(|k| k.game_time);
+                kills.first().map(|k| k.game_time - k.round_time)
+            };
+            let q_lower = details.match_info.queue_id.trim().to_ascii_lowercase();
+            let buy_phase0_ms = if q_lower == "swiftplay" || q_lower == "spikerush" {
+                30_000
+            } else {
+                45_000
+            };
+            find_match_t0_epoch_ms(
+                &default_shooter_log_path(),
+                resolved_match_id,
+                barrier_of(1),
+                barrier_of(0),
+                buy_phase0_ms,
+            )
+        } else {
+            None
+        };
+
+        let analyzed = analyze_match_details_with_t0(
+            details,
+            player_puuid,
+            target.started_at_ms,
+            clock_skew_ms,
+            target.duration_ms,
+            exact_t0,
+        );
+
+        target.match_id = resolved_match_id.to_string();
+        target.map_name = analyzed.map_name.clone();
+        target.game_mode = analyzed.game_mode.clone();
+        target.agent_name = analyzed.agent_name.clone();
+        target.score_display = analyzed.score_display.clone();
+        target.won = analyzed.won;
+        target.kills = analyzed.kills;
+        target.deaths = analyzed.deaths;
+        target.assists = analyzed.assists;
+        let _ = self.db.update_match_summary(target);
+
+        let mut existing = self.db.list_highlights(target.id).unwrap_or_default();
+        let bookmarks: Vec<HighlightEventRecord> = existing
+            .drain(..)
+            .filter(|e| e.kind == HighlightKind::Bookmark)
+            .collect();
+        let mut combined = analyzed.events;
+        combined.extend(bookmarks);
+        combined.sort_by_key(|e| e.video_offset_ms);
+        let _ = self.db.replace_highlights(target.id, &combined);
+
+        let ffmpeg = self.ffmpeg_path.clone();
+        let capture_mode = self.settings.capture_mode;
+        let remux_mp4 = self.settings.storage.remux_to_mp4;
+        let lead_in = self.settings.storage.highlight_lead_in_sec;
+        let lead_out = self.settings.storage.highlight_lead_out_sec;
+        let merge_gap = self.settings.storage.merge_gap_sec;
+        let clips_dir = self.settings.storage.recordings_dir.join("Clips");
+
+        let ranges = build_merged_highlight_ranges(
+            &combined,
+            lead_in,
+            lead_out,
+            merge_gap,
+            target.duration_ms,
+        );
+        let ranges_empty = ranges.is_empty();
+        let already_has_reel = self
+            .clips
+            .iter()
+            .any(|c| c.match_db_id == Some(target.id) && c.title.contains("Highlight Reel"))
+            || self.compiling_reel_match_ids.contains(&target.id);
+        let should_compile_reel = !already_has_reel
+            && (capture_mode == CaptureMode::HighlightsOnly
+                || self.settings.storage.auto_export_highlight_reel);
+
+        if let Some(ffmpeg) = ffmpeg
+            && ((!ranges_empty && should_compile_reel) || remux_mp4)
+        {
+            let vod_path = PathBuf::from(&target.video_path);
+            let match_db_id = target.id;
+            let map_name = target.map_name.clone();
+            let kills = target.kills;
+            let tx = self.bg_tx.clone();
+            if !ranges_empty && should_compile_reel {
+                self.clip_busy = true;
+                self.compiling_reel_match_ids.insert(match_db_id);
+            }
+
+            std::thread::spawn(move || {
+                let mut created = Vec::new();
+                let mut deleted_vod = None;
+                let mut remuxed_vod = None;
+
+                if !ranges.is_empty() && should_compile_reel {
+                    let safe_map: String = map_name
+                        .chars()
+                        .map(|c| {
+                            if c.is_alphanumeric() || c == '-' || c == '_' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let reel_mp4 = clips_dir.join(format!(
+                        "Highlight_{}_{}.mp4",
+                        safe_map,
+                        Utc::now().format("%Y%m%d_%H%M%S")
+                    ));
+                    if let Ok(compiled_ms) =
+                        compile_highlight_reel(&ffmpeg, &vod_path, &reel_mp4, &ranges)
+                    {
+                        let size = std::fs::metadata(&reel_mp4).map(|m| m.len()).unwrap_or(0);
+                        let title = if kills > 0 {
+                            format!("{} · Highlight Reel ({}K)", map_name, kills)
+                        } else {
+                            format!("{} · Highlight Reel ({} clips)", map_name, ranges.len())
+                        };
+                        created.push(ClipRecord {
+                            id: 0,
+                            match_db_id: Some(match_db_id),
+                            title,
+                            file_path: reel_mp4.to_string_lossy().to_string(),
+                            start_ms: 0,
+                            end_ms: compiled_ms,
+                            created_at_ms: Utc::now().timestamp_millis(),
+                            file_size_bytes: size,
+                        });
+                        if capture_mode == CaptureMode::HighlightsOnly {
+                            deleted_vod = Some(vod_path.clone());
+                        }
+                    }
+                }
+
+                if deleted_vod.is_none()
+                    && remux_mp4
+                    && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+                {
+                    let mp4_path = vod_path.with_extension("mp4");
+                    if remux_to_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
+                        let _ = std::fs::remove_file(&vod_path);
+                        remuxed_vod = Some(mp4_path);
+                    }
+                }
+
+                let _ = tx.send(BackgroundResult::AutoHighlightsProcessed {
+                    match_db_id,
+                    clips: created,
+                    deleted_vod,
+                    remuxed_vod,
+                });
+            });
+        }
+
+        if !ranges_empty && should_compile_reel {
+            self.banner_message = Some(format!(
+                "Highlights synced: {} ({}) · {}/{}/{}",
+                target.map_name, target.score_display, target.kills, target.deaths, target.assists
+            ));
+            self.show_toast(
+                ToastKind::RecordingSaved,
+                "Highlights Ready",
+                format!(
+                    "{} ({}) · K/D/A {}/{}/{}",
+                    target.map_name,
+                    target.score_display,
+                    target.kills,
+                    target.deaths,
+                    target.assists
+                ),
+            );
+        } else if ranges_empty {
+            self.banner_message = Some(format!(
+                "Match synced: {} ({}) · {}/{}/{} — No post-warmup kills to auto-clip",
+                target.map_name, target.score_display, target.kills, target.deaths, target.assists
+            ));
+            self.show_toast(
+                ToastKind::Bookmark,
+                "Match Synced (0 Kills)",
+                format!(
+                    "{} ({}) · K/D/A {}/{}/{} — No post-warmup kills to auto-clip",
+                    target.map_name,
+                    target.score_display,
+                    target.kills,
+                    target.deaths,
+                    target.assists
+                ),
+            );
+        }
+        self.refresh_library();
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.is_recording() {
+            let _ = self.stop_active_recording(None);
+        }
+        if let Some(t) = self.toast.take() {
+            t.shutdown();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn test_stub() -> Self {
+        let (_r_tx, riot_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (bg_tx, bg_rx) = channel();
+        Self {
+            settings: AppSettings::default(),
+            db: Database::open_in_memory().expect("in-memory db"),
+            recorder: None,
+            capabilities: SystemCapabilities {
+                video_encoders: Vec::new(),
+                mic_devices: Vec::new(),
+                windows: Vec::new(),
+            },
+            riot_state: SessionLoopState::Menus,
+            riot_status_text: "In Lobby".to_string(),
+            active_match: None,
+            active_match_db_id: None,
+            matches: Vec::new(),
+            clips: Vec::new(),
+            highlights_cache: HashMap::new(),
+            used_storage_bytes: 4_800_000_000,
+            ffmpeg_path: None,
+            ffmpeg_downloading: false,
+            clip_busy: false,
+            update_state: UpdateState::Idle,
+            pending_update: None,
+            banner_message: None,
+            riot_rx,
+            bg_tx,
+            bg_rx,
+            hotkey_manager: None,
+            bookmark_hotkey: None,
+            manual_hotkey: None,
+            toast: None,
+            syncing_match_ids: HashSet::new(),
+            server_in_progress_ids: HashSet::new(),
+            expired_unsynced_ids: HashSet::new(),
+            compiling_reel_match_ids: HashSet::new(),
+            last_backfill_check: None,
+            started_instant: Instant::now(),
+        }
+    }
+}
+
+pub fn format_ms(ms: i64) -> String {
+    let total_sec = (ms.max(0)) / 1000;
+    let mins = total_sec / 60;
+    let secs = total_sec % 60;
+    format!("{:02}:{:02}", mins, secs)
+}
+
+pub fn open_in_explorer(path: &Path) {
+    let _ = if path.is_dir() {
+        std::process::Command::new("explorer").arg(path).spawn()
+    } else {
+        std::process::Command::new("explorer")
+            .args(["/select,", path.to_string_lossy().as_ref()])
+            .spawn()
+    };
+}
+
+fn parse_hotkey_or(spec: &str, fallback: Code) -> HotKey {
+    spec.trim()
+        .parse::<HotKey>()
+        .unwrap_or_else(|_| HotKey::new(None, fallback))
+}

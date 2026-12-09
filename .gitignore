@@ -1,0 +1,10 @@
+/target/
+/dist/
+*.mkv
+*.mp4
+*.db
+*.db-journal
+*.log
+*.old
+.DS_Store
+Thumbs.db

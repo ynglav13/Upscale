@@ -1,0 +1,17 @@
+pub mod clipper;
+pub mod highlights;
+pub mod storage;
+
+pub use clipper::{
+    compile_highlight_reel, cut_clip_accurate, cut_clip_stream_copy, download_ffmpeg_async,
+    download_ffmpeg_blocking, find_ffmpeg_exe, remux_to_mp4, tools_dir,
+};
+pub use highlights::{
+    AnalyzedMatch, HighlightClipRange, analyze_match_details, analyze_match_details_with_t0,
+    build_merged_highlight_ranges,
+};
+pub use storage::{enforce_storage_quota, enforce_storage_quota_bytes, total_recordings_bytes};
+
+pub fn version_tag() -> &'static str {
+    "media-manager-0.1"
+}

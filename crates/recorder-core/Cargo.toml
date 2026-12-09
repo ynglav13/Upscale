@@ -1,0 +1,13 @@
+[package]
+name = "recorder-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+app-config = { path = "../app-config" }
+chrono.workspace = true
+libobs-simple.workspace = true
+libobs-wrapper.workspace = true
+log.workspace = true
+windows.workspace = true

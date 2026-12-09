@@ -1,0 +1,30 @@
+[package]
+name = "upscale-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "upscale"
+path = "src/main.rs"
+
+[dependencies]
+alhazen-core.workspace = true
+anyhow.workspace = true
+app-config = { path = "../app-config" }
+chrono.workspace = true
+eframe.workspace = true
+egui.workspace = true
+env_logger.workspace = true
+global-hotkey.workspace = true
+image.workspace = true
+log.workspace = true
+media-manager = { path = "../media-manager" }
+recorder-core = { path = "../recorder-core" }
+reqwest.workspace = true
+riot-detector = { path = "../riot-detector" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tray-icon.workspace = true
+windows.workspace = true

@@ -1,0 +1,472 @@
+pub mod hero_art;
+pub mod icons;
+pub mod library;
+pub mod settings_ui;
+pub mod timeline;
+pub mod toast_overlay;
+pub mod top_bar;
+pub mod widgets;
+
+use crate::coordinator::{Coordinator, UiCommand};
+use crate::player_view::VideoPlayerView;
+use crate::theme::{BG_PAGE, BG_SIDEBAR, HAIRLINE, install_theme};
+use crate::ui::library::draw_library_panel;
+use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
+use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
+use crate::ui::top_bar::draw_top_bar;
+use eframe::egui::{self, Stroke, ViewportCommand};
+use std::time::Duration;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppTab {
+    Library,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryFilter {
+    Matches,
+    Clips,
+    Starred,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectedMedia {
+    Match(i64),
+    Clip(i64),
+}
+
+pub struct UpscaleApp {
+    coord: Coordinator,
+    player: VideoPlayerView,
+    active_tab: AppTab,
+    filter: LibraryFilter,
+    search: String,
+    selected: Option<SelectedMedia>,
+    timeline: TimelineState,
+    settings_ui: SettingsUiState,
+    _tray: Option<TrayIcon>,
+    menu_open_id: Option<tray_icon::menu::MenuId>,
+    menu_toggle_id: Option<tray_icon::menu::MenuId>,
+    menu_quit_id: Option<tray_icon::menu::MenuId>,
+    really_quit: bool,
+    window_hidden: bool,
+}
+
+impl UpscaleApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        install_theme(&cc.egui_ctx);
+        let waker_ctx = cc.egui_ctx.clone();
+        let waker = std::sync::Arc::new(move || waker_ctx.request_repaint());
+        let coord = Coordinator::init(true, Some(waker)).expect("Failed to initialize Coordinator");
+
+        let first_selected = coord
+            .matches
+            .first()
+            .map(|m| SelectedMedia::Match(m.id))
+            .or_else(|| coord.clips.first().map(|c| SelectedMedia::Clip(c.id)));
+
+        let (tray, open_id, toggle_id, quit_id) = build_system_tray();
+
+        Self {
+            coord,
+            player: VideoPlayerView::new(),
+            active_tab: AppTab::Library,
+            filter: LibraryFilter::Matches,
+            search: String::new(),
+            selected: first_selected,
+            timeline: TimelineState::default(),
+            settings_ui: SettingsUiState::default(),
+            _tray: tray,
+            menu_open_id: open_id,
+            menu_toggle_id: toggle_id,
+            menu_quit_id: quit_id,
+            really_quit: false,
+            window_hidden: false,
+        }
+    }
+
+    fn show_window(&mut self, ctx: &egui::Context) {
+        self.window_hidden = false;
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        self.window_hidden = true;
+        self.player.unload();
+        self.timeline.clear_textures();
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+    }
+}
+
+impl eframe::App for UpscaleApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.coord.settings.minimize_to_tray_on_close
+            && !self.really_quit
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.hide_window(ctx);
+        }
+
+        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                self.show_window(ctx);
+            }
+        }
+
+        while let Ok(ev) = MenuEvent::receiver().try_recv() {
+            if self.menu_open_id.as_ref() == Some(&ev.id) {
+                self.show_window(ctx);
+            } else if self.menu_toggle_id.as_ref() == Some(&ev.id) {
+                if let Err(err) = self.coord.toggle_manual_recording() {
+                    self.coord.banner_message = Some(format!("Manual record error: {}", err));
+                }
+            } else if self.menu_quit_id.as_ref() == Some(&ev.id) {
+                self.really_quit = true;
+                self.coord.shutdown();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+
+        match self.coord.tick() {
+            UiCommand::HideForInGameStealth => self.hide_window(ctx),
+            UiCommand::ShowWindow => self.show_window(ctx),
+            UiCommand::None => {}
+        }
+
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.window_hidden {
+            return;
+        }
+
+        render_main_layout(
+            ui,
+            &mut self.coord,
+            &mut self.player,
+            &mut self.active_tab,
+            &mut self.filter,
+            &mut self.search,
+            &mut self.selected,
+            &mut self.timeline,
+            &mut self.settings_ui,
+        );
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.player.unload();
+        self.timeline.clear_textures();
+        self.coord.shutdown();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_main_layout(
+    ui: &mut egui::Ui,
+    coord: &mut Coordinator,
+    player: &mut VideoPlayerView,
+    active_tab: &mut AppTab,
+    filter: &mut LibraryFilter,
+    search: &mut String,
+    selected: &mut Option<SelectedMedia>,
+    timeline: &mut TimelineState,
+    settings_ui: &mut SettingsUiState,
+) {
+    egui::Panel::top("top_bar")
+        .frame(egui::Frame::NONE.fill(BG_SIDEBAR))
+        .show(ui, |ui| {
+            draw_top_bar(ui, coord, active_tab);
+        });
+
+    match *active_tab {
+        AppTab::Library => {
+            egui::Panel::left("library_sidebar")
+                .exact_size(280.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::NONE
+                        .fill(BG_SIDEBAR)
+                        .stroke(Stroke::new(1.0, HAIRLINE))
+                        .inner_margin(16.0),
+                )
+                .show(ui, |ui| {
+                    let mut changed = false;
+                    draw_library_panel(ui, coord, filter, search, selected, &mut changed);
+                    if changed {
+                        player.unload();
+                    }
+                });
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(20.0))
+                .show(ui, |ui| {
+                    draw_player_and_timeline(
+                        ui,
+                        coord,
+                        player,
+                        selected,
+                        filter,
+                        timeline,
+                        active_tab,
+                    );
+                });
+        }
+        AppTab::Settings => {
+            draw_settings_panel(ui, coord, settings_ui);
+        }
+    }
+}
+
+fn build_system_tray() -> (
+    Option<TrayIcon>,
+    Option<tray_icon::menu::MenuId>,
+    Option<tray_icon::menu::MenuId>,
+    Option<tray_icon::menu::MenuId>,
+) {
+    let menu = Menu::new();
+    let item_open = MenuItem::new("Open Upscale", true, None);
+    let item_toggle = MenuItem::new("Start / Stop Recording (F10)", true, None);
+    let item_quit = MenuItem::new("Quit Upscale", true, None);
+
+    let open_id = item_open.id().clone();
+    let toggle_id = item_toggle.id().clone();
+    let quit_id = item_quit.id().clone();
+
+    let _ = menu.append(&item_open);
+    let _ = menu.append(&item_toggle);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&item_quit);
+
+    let icon = create_tray_icon_rgba();
+    let tray = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("Upscale — Valorant Highlight Recorder")
+        .with_icon(icon)
+        .build()
+        .ok();
+
+    (tray, Some(open_id), Some(toggle_id), Some(quit_id))
+}
+
+fn create_tray_icon_rgba() -> Icon {
+    let size = 32u32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let idx = ((y * size + x) * 4) as usize;
+            let dx = x as i32 - 16;
+            let dy = y as i32 - 16;
+            let r2 = dx * dx + dy * dy;
+            let is_ring = (64..=144).contains(&r2);
+            let is_cross = (dx.abs() <= 1 && dy.abs() <= 12 && dy.abs() >= 4)
+                || (dy.abs() <= 1 && dx.abs() <= 12 && dx.abs() >= 4);
+            if is_ring || is_cross {
+                rgba[idx] = 255;
+                rgba[idx + 1] = 70;
+                rgba[idx + 2] = 85;
+                rgba[idx + 3] = 255;
+            } else {
+                rgba[idx] = 8;
+                rgba[idx + 1] = 9;
+                rgba[idx + 2] = 12;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    Icon::from_rgba(rgba, size, size).expect("valid tray rgba icon")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::settings_ui::SettingsTab;
+    use app_config::{HighlightEventRecord, HighlightKind, MatchRecord};
+
+    fn run_frame(
+        ctx: &egui::Context,
+        coord: &mut Coordinator,
+        player: &mut VideoPlayerView,
+        active_tab: &mut AppTab,
+        filter: &mut LibraryFilter,
+        search: &mut String,
+        selected: &mut Option<SelectedMedia>,
+        timeline: &mut TimelineState,
+        settings_ui: &mut SettingsUiState,
+    ) -> usize {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 760.0),
+        ));
+        let mut out = ctx.run_ui(raw, |ui| {
+            render_main_layout(
+                ui,
+                coord,
+                player,
+                active_tab,
+                filter,
+                search,
+                selected,
+                timeline,
+                settings_ui,
+            );
+        });
+        out.textures_delta.clear();
+        out.shapes.len()
+    }
+
+    #[test]
+    fn headless_render_all_views_and_tabs() {
+        let ctx = egui::Context::default();
+        install_theme(&ctx);
+
+        let mut coord = Coordinator::test_stub();
+        let mut player = VideoPlayerView::new();
+        let mut active_tab = AppTab::Library;
+        let mut filter = LibraryFilter::Matches;
+        let mut search = String::new();
+        let mut selected: Option<SelectedMedia> = None;
+        let mut timeline = TimelineState::default();
+        let mut settings_ui = SettingsUiState::default();
+
+        let slate_shapes = run_frame(
+            &ctx,
+            &mut coord,
+            &mut player,
+            &mut active_tab,
+            &mut filter,
+            &mut search,
+            &mut selected,
+            &mut timeline,
+            &mut settings_ui,
+        );
+        assert!(slate_shapes > 15);
+        assert!(timeline.hero_texture.is_some());
+
+        let match_id = coord
+            .db
+            .insert_match(&MatchRecord {
+                id: 0,
+                match_id: "test-match-1".into(),
+                map_name: "Ascent".into(),
+                game_mode: "Competitive".into(),
+                agent_name: "Jett".into(),
+                score_display: "13 - 9".into(),
+                won: Some(true),
+                kills: 21,
+                deaths: 12,
+                assists: 5,
+                video_path: "nonexistent_preview.mkv".into(),
+                started_at_ms: 1_700_000_000_000,
+                duration_ms: 1_920_000,
+                file_size_bytes: 1_200_000_000,
+                starred: true,
+                is_manual: false,
+            })
+            .unwrap();
+
+        let events = vec![
+            HighlightEventRecord {
+                id: 0,
+                match_db_id: match_id,
+                kind: HighlightKind::RoundStart,
+                round_num: 1,
+                video_offset_ms: 10_000,
+                title: "Round 1".into(),
+                detail: String::new(),
+            },
+            HighlightEventRecord {
+                id: 0,
+                match_db_id: match_id,
+                kind: HighlightKind::Ace,
+                round_num: 4,
+                video_offset_ms: 240_000,
+                title: "ACE · R4".into(),
+                detail: "Eliminated 5 enemies with Vandal".into(),
+            },
+            HighlightEventRecord {
+                id: 0,
+                match_db_id: match_id,
+                kind: HighlightKind::Clutch,
+                round_num: 9,
+                video_offset_ms: 680_000,
+                title: "Clutch 1v3 · R9".into(),
+                detail: "Won 1v3 clutch in Round 9".into(),
+            },
+            HighlightEventRecord {
+                id: 0,
+                match_db_id: match_id,
+                kind: HighlightKind::Death,
+                round_num: 10,
+                video_offset_ms: 750_000,
+                title: "Death · R10".into(),
+                detail: "Eliminated by Operator".into(),
+            },
+            HighlightEventRecord {
+                id: 0,
+                match_db_id: match_id,
+                kind: HighlightKind::Bookmark,
+                round_num: 12,
+                video_offset_ms: 900_000,
+                title: "Bookmark".into(),
+                detail: "Manual bookmark".into(),
+            },
+        ];
+        coord.db.replace_highlights(match_id, &events).unwrap();
+        coord.refresh_library();
+        selected = Some(SelectedMedia::Match(match_id));
+
+        let match_shapes = run_frame(
+            &ctx,
+            &mut coord,
+            &mut player,
+            &mut active_tab,
+            &mut filter,
+            &mut search,
+            &mut selected,
+            &mut timeline,
+            &mut settings_ui,
+        );
+        assert!(match_shapes > 25);
+
+        active_tab = AppTab::Settings;
+        for tab in [
+            SettingsTab::AutoCapture,
+            SettingsTab::VideoQuality,
+            SettingsTab::Audio,
+            SettingsTab::StorageAndKeys,
+        ] {
+            settings_ui.tab = tab;
+            if tab == SettingsTab::VideoQuality {
+                settings_ui.show_advanced_encoder = true;
+            }
+            let s_shapes = run_frame(
+                &ctx,
+                &mut coord,
+                &mut player,
+                &mut active_tab,
+                &mut filter,
+                &mut search,
+                &mut selected,
+                &mut timeline,
+                &mut settings_ui,
+            );
+            assert!(s_shapes > 20);
+        }
+
+        timeline.clear_textures();
+        assert!(timeline.hero_texture.is_none());
+    }
+}

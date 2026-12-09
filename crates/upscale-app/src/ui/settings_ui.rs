@@ -1,0 +1,992 @@
+use crate::coordinator::{Coordinator, open_in_explorer};
+use crate::theme::{
+    ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_PAGE, BG_RAISED, BG_SIDEBAR,
+    HAIRLINE, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
+};
+use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::widgets::{
+    icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
+    toggle_switch,
+};
+use crate::updater::{APP_VERSION, UpdateState};
+use app_config::{CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec};
+use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    AutoCapture,
+    VideoQuality,
+    Audio,
+    StorageAndKeys,
+}
+
+pub struct SettingsUiState {
+    pub tab: SettingsTab,
+    pub show_advanced_encoder: bool,
+}
+
+impl Default for SettingsUiState {
+    fn default() -> Self {
+        Self {
+            tab: SettingsTab::AutoCapture,
+            show_advanced_encoder: false,
+        }
+    }
+}
+
+pub fn draw_settings_panel(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    state: &mut SettingsUiState,
+) {
+    let mut changed = false;
+    let mut hotkeys_changed = false;
+
+    egui::Panel::left("settings_nav_rail")
+        .exact_size(220.0)
+        .resizable(false)
+        .frame(
+            egui::Frame::NONE
+                .fill(BG_SIDEBAR)
+                .stroke(Stroke::new(1.0, HAIRLINE))
+                .inner_margin(16.0),
+        )
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("Settings")
+                    .font(font_semibold(16.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(16.0);
+
+            settings_nav_item(ui, &mut state.tab, SettingsTab::AutoCapture, Icon::Crosshair, "Auto Capture");
+            ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::VideoQuality, Icon::Monitor, "Video & NVENC");
+            ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
+            ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::StorageAndKeys, Icon::HardDrive, "Storage & Hotkeys");
+        });
+
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(24.0))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_max_width(680.0);
+                    match state.tab {
+                        SettingsTab::AutoCapture => {
+                            draw_auto_capture_tab(ui, coord, &mut changed);
+                        }
+                        SettingsTab::VideoQuality => {
+                            draw_video_quality_tab(ui, coord, state, &mut changed);
+                        }
+                        SettingsTab::Audio => {
+                            draw_audio_tab(ui, coord, &mut changed);
+                        }
+                        SettingsTab::StorageAndKeys => {
+                            draw_storage_and_keys_tab(
+                                ui,
+                                coord,
+                                &mut changed,
+                                &mut hotkeys_changed,
+                            );
+                        }
+                    }
+                });
+        });
+
+    if hotkeys_changed {
+        coord.reload_hotkeys();
+    }
+    if changed {
+        let _ = coord.settings.save();
+    }
+}
+
+fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
+    page_heading(
+        ui,
+        "Auto Capture",
+        "Choose how Upscale responds when you load into a Valorant match",
+    );
+
+    section_card(ui, "Capture Mode", |ui| {
+        let modes = [
+            (
+                CaptureMode::FullMatch,
+                "Full Match + Timeline",
+                "Records the entire match and pins every kill, clutch, and ace onto the timeline",
+            ),
+            (
+                CaptureMode::HighlightsOnly,
+                "Highlights Only (Auto-clip)",
+                "Automatically exports kill highlights as MP4 clips and deletes the full VOD",
+            ),
+            (
+                CaptureMode::Manual,
+                "Manual Only",
+                "Never auto-record; only capture when you trigger Record or press the hotkey",
+            ),
+        ];
+
+        for (idx, (mode, title, desc)) in modes.into_iter().enumerate() {
+            if idx > 0 {
+                ui.add_space(8.0);
+            }
+            let active = coord.settings.capture_mode == mode;
+            let fill = if active { BG_RAISED } else { BG_SIDEBAR };
+            let stroke = if active {
+                Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
+            } else {
+                Stroke::new(1.0, HAIRLINE)
+            };
+            let resp = egui::Frame::NONE
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                .inner_margin(12.0)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (dot_r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        if active {
+                            ui.painter().circle_filled(dot_r.center(), 5.0, ACCENT_CRIMSON);
+                        } else {
+                            ui.painter().circle_stroke(
+                                dot_r.center(),
+                                5.0,
+                                Stroke::new(1.5, TEXT_MUTED),
+                            );
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(title)
+                                    .font(font_semibold(13.5))
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.label(RichText::new(desc).size(12.0).color(TEXT_SECONDARY));
+                        });
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if resp.clicked() {
+                coord.settings.capture_mode = mode;
+                *changed = true;
+            }
+        }
+    });
+
+    section_card(ui, "In-Game Behavior", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "In-Game Stealth Mode",
+            "Hide window and unload the video player from RAM and VRAM during live matches",
+            &mut coord.settings.stealth_in_game,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Minimize to System Tray",
+            "Closing the window keeps Upscale running quietly in the Windows tray",
+            &mut coord.settings.minimize_to_tray_on_close,
+        );
+    });
+
+    section_card(ui, "Valorant Game Modes", |ui| {
+        ui.columns(2, |cols| {
+            *changed |= mode_toggle_tile(&mut cols[0], "Competitive", &mut coord.settings.modes.competitive);
+            cols[0].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[0], "Premier", &mut coord.settings.modes.premier);
+            cols[0].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[0], "Unrated", &mut coord.settings.modes.unrated);
+            cols[0].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[0], "Swiftplay", &mut coord.settings.modes.swiftplay);
+            cols[0].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[0], "Spike Rush", &mut coord.settings.modes.spike_rush);
+
+            *changed |= mode_toggle_tile(&mut cols[1], "Team Deathmatch", &mut coord.settings.modes.team_deathmatch);
+            cols[1].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[1], "Deathmatch", &mut coord.settings.modes.deathmatch);
+            cols[1].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[1], "Custom Game", &mut coord.settings.modes.custom);
+            cols[1].add_space(6.0);
+            *changed |= mode_toggle_tile(&mut cols[1], "Practice Range", &mut coord.settings.modes.shooting_range);
+        });
+    });
+}
+
+fn draw_video_quality_tab(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    state: &mut SettingsUiState,
+    changed: &mut bool,
+) {
+    page_heading(
+        ui,
+        "Video & NVENC",
+        "Zero-copy GPU capture pipeline tuned for NVIDIA GeForce cards",
+    );
+
+    section_card(ui, "Quality Preset", |ui| {
+        let presets = [
+            (QualityPreset::Low, "Low", "CQP 26"),
+            (QualityPreset::Medium, "Medium", "CQP 22"),
+            (QualityPreset::High, "High · Recommended", "CQP 19"),
+            (QualityPreset::Ultra, "Ultra", "CQP 16"),
+            (QualityPreset::Custom, "Custom", "Manual"),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            for (preset, name, detail) in presets {
+                let active = coord.settings.video.quality_preset == preset;
+                let fill = if active { BG_RAISED } else { BG_SIDEBAR };
+                let stroke = if active {
+                    Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
+                } else {
+                    Stroke::new(1.0, HAIRLINE)
+                };
+                let resp = egui::Frame::NONE
+                    .fill(fill)
+                    .stroke(stroke)
+                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                if active {
+                                    let (r, _) =
+                                        ui.allocate_exact_size(vec2(8.0, 12.0), Sense::hover());
+                                    ui.painter().circle_filled(r.center(), 3.0, ACCENT_CRIMSON);
+                                }
+                                ui.label(
+                                    RichText::new(name)
+                                        .font(font_semibold(13.0))
+                                        .color(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(detail)
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                    })
+                    .response
+                    .interact(Sense::click());
+                if resp.clicked() {
+                    coord.settings.video.quality_preset = preset;
+                    *changed = true;
+                }
+            }
+        });
+    });
+
+    section_card(ui, "Resolution & Frame Rate", |ui| {
+        setting_row(
+            ui,
+            "Resolution",
+            "1080p offers the best balance between sharpness and disk usage",
+            |ui| {
+                egui::ComboBox::from_id_salt("res_combo")
+                    .selected_text(resolution_label(coord.settings.video.resolution))
+                    .show_ui(ui, |ui| {
+                        for opt in [
+                            ResolutionOption::Native,
+                            ResolutionOption::P1440,
+                            ResolutionOption::P1080,
+                            ResolutionOption::P720,
+                        ] {
+                            *changed |= ui
+                                .selectable_value(
+                                    &mut coord.settings.video.resolution,
+                                    opt,
+                                    resolution_label(opt),
+                                )
+                                .changed();
+                        }
+                    });
+            },
+        );
+        divider(ui);
+        setting_row(
+            ui,
+            "Frame Rate",
+            "60 FPS is smooth for highlights; 120 FPS captures ultra-fast flicks",
+            |ui| {
+                for fps in [120u32, 60, 30] {
+                    let active = coord.settings.video.fps == fps;
+                    let text = format!("{} FPS", fps);
+                    let resp = ui.add(
+                        egui::Button::new(
+                            RichText::new(text)
+                                .monospace()
+                                .size(12.5)
+                                .color(if active { Color32::WHITE } else { TEXT_PRIMARY }),
+                        )
+                        .fill(if active { ACCENT_CRIMSON } else { BG_RAISED }),
+                    );
+                    if resp.clicked() {
+                        coord.settings.video.fps = fps;
+                        *changed = true;
+                    }
+                }
+            },
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Auto-stretch 4:3 -> 16:9",
+            "Removes side black bars when playing Valorant in True Stretched resolution",
+            &mut coord.settings.video.auto_stretch_16_9,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Capture Mouse Cursor",
+            "Show cursor in buy menus and lobby captures",
+            &mut coord.settings.video.capture_cursor,
+        );
+    });
+
+    egui::Frame::NONE
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(16.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let header_resp = ui
+                .horizontal(|ui| {
+                    let (ic_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    paint_icon(
+                        ui.painter(),
+                        ic_r,
+                        if state.show_advanced_encoder {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        TEXT_SECONDARY,
+                    );
+                    ui.label(
+                        RichText::new("Advanced Encoder Settings")
+                            .font(font_semibold(14.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(coord.settings.video.codec.label())
+                                .monospace()
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if header_resp.clicked() {
+                state.show_advanced_encoder = !state.show_advanced_encoder;
+            }
+
+            if state.show_advanced_encoder {
+                ui.add_space(12.0);
+                divider(ui);
+                setting_row(
+                    ui,
+                    "Video Encoder",
+                    "NVENC H.264 or HEVC is recommended for fast playback and Discord sharing",
+                    |ui| {
+                        egui::ComboBox::from_id_salt("codec_combo")
+                            .selected_text(coord.settings.video.codec.label())
+                            .show_ui(ui, |ui| {
+                                for codec in [
+                                    VideoCodec::NvencH264,
+                                    VideoCodec::NvencHevc,
+                                    VideoCodec::NvencAv1,
+                                    VideoCodec::X264,
+                                ] {
+                                    *changed |= ui
+                                        .selectable_value(
+                                            &mut coord.settings.video.codec,
+                                            codec,
+                                            codec.label(),
+                                        )
+                                        .changed();
+                                }
+                            });
+                    },
+                );
+                divider(ui);
+                setting_row(
+                    ui,
+                    "Rate Control",
+                    "CQP dynamically scales bitrate on fast flicks; CBR keeps constant size",
+                    |ui| {
+                        *changed |= ui
+                            .radio_value(
+                                &mut coord.settings.video.rate_control,
+                                RateControlMode::Cbr,
+                                "CBR",
+                            )
+                            .changed();
+                        *changed |= ui
+                            .radio_value(
+                                &mut coord.settings.video.rate_control,
+                                RateControlMode::Cqp,
+                                "CQP",
+                            )
+                            .changed();
+                    },
+                );
+                divider(ui);
+                setting_row(
+                    ui,
+                    "NVENC Preset",
+                    "p5 balances GPU speed and crispness",
+                    |ui| {
+                        egui::ComboBox::from_id_salt("nvenc_preset_combo")
+                            .selected_text(&coord.settings.video.nvenc_preset)
+                            .show_ui(ui, |ui| {
+                                for p in ["p3", "p4", "p5", "p6", "p7"] {
+                                    *changed |= ui
+                                        .selectable_value(
+                                            &mut coord.settings.video.nvenc_preset,
+                                            p.to_string(),
+                                            p,
+                                        )
+                                        .changed();
+                                }
+                            });
+                    },
+                );
+
+                if coord.settings.video.quality_preset == QualityPreset::Custom {
+                    divider(ui);
+                    if coord.settings.video.rate_control == RateControlMode::Cqp {
+                        setting_row(
+                            ui,
+                            "Custom CQP",
+                            "Lower values yield sharper image quality (16-22 recommended)",
+                            |ui| {
+                                *changed |= ui
+                                    .add(egui::Slider::new(
+                                        &mut coord.settings.video.custom_cqp,
+                                        12..=34,
+                                    ))
+                                    .changed();
+                            },
+                        );
+                    } else {
+                        setting_row(
+                            ui,
+                            "Target Bitrate (kbps)",
+                            "25,000 - 45,000 kbps recommended for 1080p60",
+                            |ui| {
+                                *changed |= ui
+                                    .add(egui::Slider::new(
+                                        &mut coord.settings.video.custom_bitrate_kbps,
+                                        5_000..=100_000,
+                                    ))
+                                    .changed();
+                            },
+                        );
+                    }
+                }
+            }
+        });
+}
+
+fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
+    page_heading(
+        ui,
+        "Audio Tracks",
+        "Isolate Valorant audio from background music and record your mic separately",
+    );
+
+    section_card(ui, "Audio Sources", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Isolate Valorant Game Audio",
+            "Captures only Valorant process audio via WASAPI, excluding Spotify or browsers",
+            &mut coord.settings.audio.capture_game_audio_only,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Record Microphone (Separate Track)",
+            "Saves microphone audio to its own AAC track alongside the combined mix",
+            &mut coord.settings.audio.record_microphone,
+        );
+
+        if coord.settings.audio.record_microphone {
+            divider(ui);
+            setting_row(ui, "Microphone Device", "Select input device", |ui| {
+                if icon_square_button(ui, Icon::Refresh, TEXT_SECONDARY, "Refresh audio devices")
+                    .clicked()
+                {
+                    coord.refresh_capabilities();
+                }
+                let current_name = coord
+                    .settings
+                    .audio
+                    .mic_device_id
+                    .as_ref()
+                    .and_then(|id| {
+                        coord
+                            .capabilities
+                            .mic_devices
+                            .iter()
+                            .find(|d| &d.id == id)
+                            .map(|d| d.name.clone())
+                    })
+                    .unwrap_or_else(|| "System Default".to_string());
+
+                egui::ComboBox::from_id_salt("mic_combo")
+                    .width(240.0)
+                    .selected_text(current_name)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                coord.settings.audio.mic_device_id.is_none(),
+                                "System Default",
+                            )
+                            .clicked()
+                        {
+                            coord.settings.audio.mic_device_id = None;
+                            *changed = true;
+                        }
+                        for dev in &coord.capabilities.mic_devices {
+                            let is_sel = coord.settings.audio.mic_device_id.as_deref()
+                                == Some(dev.id.as_str());
+                            if ui.selectable_label(is_sel, &dev.name).clicked() {
+                                coord.settings.audio.mic_device_id = Some(dev.id.clone());
+                                *changed = true;
+                            }
+                        }
+                    });
+            });
+        }
+    });
+
+    section_card(ui, "Input Levels", |ui| {
+        setting_row(ui, "Game Volume", "Default is 100%", |ui| {
+            *changed |= ui
+                .add(
+                    egui::Slider::new(&mut coord.settings.audio.game_volume_pct, 0..=150)
+                        .suffix("%"),
+                )
+                .changed();
+        });
+        divider(ui);
+        setting_row(ui, "Microphone Volume", "Adjust voice recording gain", |ui| {
+            *changed |= ui
+                .add(
+                    egui::Slider::new(&mut coord.settings.audio.mic_volume_pct, 0..=150)
+                        .suffix("%"),
+                )
+                .changed();
+        });
+    });
+}
+
+fn draw_storage_and_keys_tab(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    changed: &mut bool,
+    hotkeys_changed: &mut bool,
+) {
+    page_heading(
+        ui,
+        "Storage & Hotkeys",
+        "Manage VOD retention, highlight padding, global shortcuts, and FFmpeg tools",
+    );
+
+    let used_gb = (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+    let max_gb = coord.settings.storage.max_storage_gb.max(1.0) as f64;
+    let ratio = (used_gb / max_gb).clamp(0.0, 1.0) as f32;
+
+    section_card(ui, "Recordings & Quota", |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Used {:.1} / {:.0} GB", used_gb, max_gb))
+                    .monospace()
+                    .size(13.0)
+                    .color(TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("{} matches · {} clips", coord.matches.len(), coord.clips.len()))
+                        .monospace()
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+        });
+        ui.add_space(6.0);
+        let bar_w = ui.available_width();
+        let (bar_rect, _) = ui.allocate_exact_size(vec2(bar_w, 6.0), Sense::hover());
+        ui.painter().rect_filled(bar_rect, 3.0, BG_RAISED);
+        let fill_rect = Rect::from_min_max(
+            bar_rect.min,
+            Pos2::new(bar_rect.left() + bar_w * ratio, bar_rect.bottom()),
+        );
+        let fill_col = if ratio > 0.85 { SIGNAL_REC } else { ACCENT_CRIMSON };
+        ui.painter().rect_filled(fill_rect, 3.0, fill_col);
+
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let mut dir_str = coord
+                .settings
+                .storage
+                .recordings_dir
+                .to_string_lossy()
+                .to_string();
+            if ui
+                .add(egui::TextEdit::singleline(&mut dir_str).desired_width(420.0))
+                .changed()
+            {
+                coord.settings.storage.recordings_dir = dir_str.into();
+                *changed = true;
+            }
+            if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
+                let _ = std::fs::create_dir_all(&coord.settings.storage.recordings_dir);
+                open_in_explorer(&coord.settings.storage.recordings_dir);
+            }
+        });
+
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Auto-clean Oldest VODs",
+            "Automatically deletes oldest unstarred matches when storage exceeds the limit",
+            &mut coord.settings.storage.auto_cleanup,
+        );
+        if coord.settings.storage.auto_cleanup {
+            ui.add_space(6.0);
+            setting_row(ui, "Maximum Storage", "Limit for automatic cleanup", |ui| {
+                *changed |= ui
+                    .add(
+                        egui::Slider::new(&mut coord.settings.storage.max_storage_gb, 5.0..=500.0)
+                            .suffix(" GB"),
+                    )
+                    .changed();
+            });
+        }
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Auto-compile Match Highlight Reel",
+            "Automatically stitches all kills, multi-kills, clutches, and aces into one MP4 video after each match",
+            &mut coord.settings.storage.auto_export_highlight_reel,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Auto-remux MKV to MP4",
+            "Lossless remux after each match finishes (requires FFmpeg below)",
+            &mut coord.settings.storage.remux_to_mp4,
+        );
+    });
+
+    section_card(ui, "Highlight Padding & Hotkeys", |ui| {
+        setting_row(ui, "Highlight Lead-in", "Seconds included before each kill", |ui| {
+            *changed |= ui
+                .add(
+                    egui::Slider::new(&mut coord.settings.storage.highlight_lead_in_sec, 1.0..=15.0)
+                        .suffix(" s"),
+                )
+                .changed();
+        });
+        divider(ui);
+        setting_row(ui, "Highlight Lead-out", "Seconds included after each kill", |ui| {
+            *changed |= ui
+                .add(
+                    egui::Slider::new(&mut coord.settings.storage.highlight_lead_out_sec, 1.0..=15.0)
+                        .suffix(" s"),
+                )
+                .changed();
+        });
+        divider(ui);
+        setting_row(ui, "Bookmark Highlight", "Drop a manual marker while recording", |ui| {
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut coord.settings.hotkeys.bookmark_key)
+                        .desired_width(72.0),
+                )
+                .changed()
+            {
+                *changed = true;
+                *hotkeys_changed = true;
+            }
+            keycap(ui, &coord.settings.hotkeys.bookmark_key);
+        });
+        divider(ui);
+        setting_row(ui, "Toggle Manual Recording", "Global shortcut usable in-game", |ui| {
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut coord.settings.hotkeys.manual_toggle_key)
+                        .desired_width(72.0),
+                )
+                .changed()
+            {
+                *changed = true;
+                *hotkeys_changed = true;
+            }
+            keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
+        });
+    });
+
+    section_card(ui, "FFmpeg Clipper", |ui| {
+        ui.horizontal(|ui| {
+            if let Some(p) = &coord.ffmpeg_path {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("FFmpeg Ready")
+                            .font(font_semibold(13.5))
+                            .color(SEMANTIC_POS),
+                    );
+                    ui.label(
+                        RichText::new(p.to_string_lossy().as_ref())
+                            .monospace()
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                });
+            } else {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("FFmpeg Not Installed")
+                            .font(font_semibold(13.5))
+                            .color(SIGNAL_REC),
+                    );
+                    ui.label(
+                        RichText::new("Required for lossless MP4 clip export and auto-remuxing")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if coord.ffmpeg_downloading {
+                        ui.label(
+                            RichText::new("Downloading...")
+                                .size(13.0)
+                                .color(TEXT_SECONDARY),
+                        );
+                    } else if primary_button(ui, Some(Icon::Download), "Install FFmpeg").clicked() {
+                        coord.start_ffmpeg_download();
+                    }
+                });
+            }
+        });
+    });
+
+    ui.add_space(12.0);
+    section_card(ui, "App Updates", |ui| {
+        setting_row(
+            ui,
+            &format!("Current Version (v{})", APP_VERSION),
+            "Checks latest.json and verifies SHA-256 before updating",
+            |ui| {
+                if coord.pending_update.is_some() {
+                    if primary_button(ui, Some(Icon::Download), "Restart & Update").clicked() {
+                        coord.apply_pending_update();
+                    }
+                } else {
+                    match &coord.update_state {
+                        UpdateState::Checking => {
+                            ui.label(
+                                RichText::new("Checking...")
+                                    .size(12.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        }
+                        UpdateState::Downloading => {
+                            ui.label(
+                                RichText::new("Downloading & Verifying...")
+                                    .size(12.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        }
+                        UpdateState::Available(manifest) => {
+                            let label = format!("Install v{}", manifest.version);
+                            if primary_button(ui, Some(Icon::Download), &label).clicked() {
+                                coord.download_update_async();
+                            }
+                        }
+                        UpdateState::UpToDate => {
+                            ui.label(
+                                RichText::new("Up to date")
+                                    .size(12.5)
+                                    .color(SEMANTIC_POS),
+                            );
+                            if secondary_button(ui, Some(Icon::Refresh), "Check").clicked() {
+                                coord.check_for_updates_async();
+                            }
+                        }
+                        UpdateState::Error(err) => {
+                            ui.label(RichText::new(err).size(12.0).color(SIGNAL_REC));
+                            if secondary_button(ui, Some(Icon::Refresh), "Retry").clicked() {
+                                coord.check_for_updates_async();
+                            }
+                        }
+                        UpdateState::Idle => {
+                            if secondary_button(ui, Some(Icon::Refresh), "Check for Updates")
+                                .clicked()
+                            {
+                                coord.check_for_updates_async();
+                            }
+                        }
+                    }
+                }
+            },
+        );
+        divider(ui);
+        ui.label(
+            RichText::new("Update Manifest URL (latest.json)")
+                .size(12.5)
+                .color(TEXT_SECONDARY),
+        );
+        ui.add_space(4.0);
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut coord.settings.update_manifest_url)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("https://github.com/<user>/Upscale/releases/latest/download/latest.json"),
+            )
+            .changed()
+        {
+            *changed = true;
+        }
+    });
+}
+
+fn settings_nav_item(
+    ui: &mut Ui,
+    current: &mut SettingsTab,
+    target: SettingsTab,
+    icon: Icon,
+    label: &str,
+) {
+    let active = *current == target;
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    if resp.clicked() {
+        *current = target;
+    }
+
+    let bg = if active {
+        BG_RAISED
+    } else if resp.hovered() {
+        BG_HOVER
+    } else {
+        Color32::TRANSPARENT
+    };
+    let p = ui.painter();
+    if bg != Color32::TRANSPARENT {
+        p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
+    }
+    if active {
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(RADIUS_CONTROL),
+            Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
+            egui::StrokeKind::Inside,
+        );
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 1.5, rect.top() + 8.0),
+                Pos2::new(rect.left() + 1.5, rect.bottom() - 8.0),
+            ],
+            Stroke::new(3.0, ACCENT_CRIMSON),
+        );
+    }
+
+    let icon_col = if active { ACCENT_CRIMSON } else { TEXT_MUTED };
+    let text_col = if active {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    let icon_rect =
+        Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0));
+    paint_icon(p, icon_rect, icon, icon_col);
+
+    let galley = p.layout_no_wrap(label.to_string(), font_semibold(13.5), text_col);
+    p.galley(
+        Pos2::new(rect.left() + 36.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        text_col,
+    );
+}
+
+fn mode_toggle_tile(ui: &mut Ui, label: &str, val: &mut bool) -> bool {
+    let mut changed = false;
+    egui::Frame::NONE
+        .fill(BG_SIDEBAR)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).size(13.0).color(TEXT_PRIMARY));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if toggle_switch(ui, val).changed() {
+                        changed = true;
+                    }
+                });
+            });
+        });
+    changed
+}
+
+fn page_heading(ui: &mut Ui, title: &str, subtitle: &str) {
+    ui.label(
+        RichText::new(title)
+            .font(font_semibold(22.0))
+            .color(TEXT_PRIMARY),
+    );
+    ui.add_space(4.0);
+    ui.label(RichText::new(subtitle).size(13.0).color(TEXT_SECONDARY));
+    ui.add_space(16.0);
+}
+
+fn section_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
+    egui::Frame::NONE
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(16.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .font(font_semibold(14.5))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(12.0);
+            add_contents(ui);
+        });
+    ui.add_space(12.0);
+}
+
+fn divider(ui: &mut Ui) {
+    ui.add_space(6.0);
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, HAIRLINE);
+    ui.add_space(6.0);
+}
+
+fn resolution_label(opt: ResolutionOption) -> &'static str {
+    match opt {
+        ResolutionOption::Native => "Native (Monitor)",
+        ResolutionOption::P1440 => "1440p (2560x1440)",
+        ResolutionOption::P1080 => "1080p (1920x1080)",
+        ResolutionOption::P720 => "720p (1280x720)",
+    }
+}

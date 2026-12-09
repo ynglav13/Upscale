@@ -1,0 +1,344 @@
+use crate::capabilities::{SystemCapabilities, probe_capabilities};
+use crate::encoder::create_configured_video_encoder;
+use crate::windows_enum::{CapturableWindow, find_valorant_window};
+use anyhow::{Result, anyhow};
+use app_config::{AppSettings, app_data_dir};
+use chrono::Utc;
+use libobs_simple::sources::windows::{
+    MonitorCaptureSourceBuilder, ObsDisplayCaptureMethod, ObsWindowCaptureMethod,
+    ObsWindowPriority, WindowCaptureSourceBuilder,
+};
+use libobs_wrapper::context::ObsContext;
+use libobs_wrapper::data::audio::{AudioEncoderSlot, AudioMixIndex, AudioMixMask, LinearVolume};
+use libobs_wrapper::data::output::{ObsOutputPipeline, ObsOutputTrait};
+use libobs_wrapper::data::video::ObsVideoInfoBuilder;
+use libobs_wrapper::data::ObsDataSetters;
+use libobs_wrapper::enums::ObsBoundsType;
+use libobs_wrapper::graphics::Vec2;
+use libobs_wrapper::scenes::{ObsTransformInfoBuilder, SceneItemTrait};
+use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceBuilder, ObsSourceRef};
+use libobs_wrapper::utils::{ObsPath, StartupInfo, StartupPaths};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Debug, Clone)]
+pub struct RecordingSessionInfo {
+    pub output_path: PathBuf,
+    pub started_at_epoch_ms: i64,
+    pub encoder_id: String,
+    pub capture_source: String,
+}
+
+pub struct RecorderEngine {
+    context: ObsContext,
+    active_pipeline: Option<ObsOutputPipeline>,
+    active_session: Option<RecordingSessionInfo>,
+}
+
+impl RecorderEngine {
+    pub fn new(settings: &AppSettings) -> Result<Self> {
+        let context = create_obs_context(settings)?;
+        Ok(Self {
+            context,
+            active_pipeline: None,
+            active_session: None,
+        })
+    }
+
+    pub fn probe_capabilities(&self) -> Result<SystemCapabilities> {
+        probe_capabilities(&self.context)
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.active_pipeline
+            .as_ref()
+            .and_then(|p| p.is_active().ok())
+            .unwrap_or(false)
+    }
+
+    pub fn active_session(&self) -> Option<&RecordingSessionInfo> {
+        self.active_session.as_ref()
+    }
+
+    pub fn start_recording(
+        &mut self,
+        settings: &AppSettings,
+        output_path: &Path,
+        prefer_valorant: bool,
+        fallback_window: Option<&CapturableWindow>,
+    ) -> Result<RecordingSessionInfo> {
+        if self.is_recording() {
+            return Err(anyhow!("Phien quay dang hoat dong"));
+        }
+
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let target_window = if prefer_valorant {
+            find_valorant_window().or_else(|| fallback_window.cloned())
+        } else {
+            fallback_window.cloned().or_else(find_valorant_window)
+        };
+
+        let (base_w, base_h) = target_window
+            .as_ref()
+            .map(|w| (w.width.max(640), w.height.max(360)))
+            .unwrap_or((1920, 1080));
+        let (out_w, out_h) = settings.video.resolution.dimensions(base_w, base_h);
+
+        let ovi = ObsVideoInfoBuilder::new()
+            .base_width(out_w)
+            .base_height(out_h)
+            .output_width(out_w)
+            .output_height(out_h)
+            .fps_num(settings.video.fps.clamp(24, 240))
+            .fps_den(1)
+            .build();
+        self.context.reset_video(ovi)?;
+
+        let mut scene = self
+            .context
+            .scene(format!("upscale_scene_{}", Utc::now().timestamp_millis()), Some(0))?;
+
+        let mix_combined = AudioMixIndex::new(0).map_err(|e| anyhow!("{e}"))?;
+        let mix_game = AudioMixIndex::new(1).map_err(|e| anyhow!("{e}"))?;
+        let mix_mic = AudioMixIndex::new(2).map_err(|e| anyhow!("{e}"))?;
+
+        let game_mix_mask = AudioMixMask::empty()
+            .with_mix(mix_combined)
+            .with_mix(mix_game);
+        let game_vol = (settings.audio.game_volume_pct.min(150) as f32) / 100.0;
+
+        let capture_source_label: String;
+        let bounds_type = if settings.video.auto_stretch_16_9 {
+            ObsBoundsType::Stretch
+        } else {
+            ObsBoundsType::ScaleInner
+        };
+
+        if let Some(win) = &target_window {
+            let mut builder = self
+                .context
+                .source_builder::<WindowCaptureSourceBuilder, _>("upscale_game_capture")?
+                .set_window_raw(win.obs_id.as_str())
+                .set_priority(ObsWindowPriority::Executable)
+                .set_capture_method(ObsWindowCaptureMethod::MethodWgc)
+                .set_client_area(true)
+                .set_cursor(settings.video.capture_cursor);
+
+            if settings.audio.capture_game_audio_only {
+                builder = builder.set_capture_audio(true)?;
+            }
+
+            let scene_item = builder.add_to_scene(&mut scene)?;
+            let transform = ObsTransformInfoBuilder::new()
+                .set_pos(Vec2::new(0.0, 0.0))
+                .set_bounds(Vec2::new(out_w as f32, out_h as f32))
+                .set_bounds_type(bounds_type)
+                .build_with_fallback(&scene_item)?;
+            scene_item.set_transform_info(&transform)?;
+
+            if settings.audio.capture_game_audio_only {
+                let src = scene_item.inner_source();
+                let _ = src.set_audio_mixes(game_mix_mask);
+                if let Ok(v) = LinearVolume::new(game_vol) {
+                    let _ = src.set_volume(v);
+                }
+            } else {
+                add_desktop_audio(&self.context, &mut scene, game_mix_mask, game_vol)?;
+            }
+
+            capture_source_label = format!("WGC Window ({})", win.exe_name);
+        } else {
+            let monitor = MonitorCaptureSourceBuilder::get_monitors()?
+                .into_iter()
+                .next();
+            let mut builder = self
+                .context
+                .source_builder::<MonitorCaptureSourceBuilder, _>("upscale_monitor_capture")?
+                .set_capture_method(ObsDisplayCaptureMethod::MethodWgc)
+                .set_capture_cursor(settings.video.capture_cursor);
+            if let Some(m) = monitor {
+                builder = builder.set_monitor(&m);
+            }
+            let scene_item = builder.add_to_scene(&mut scene)?;
+            let transform = ObsTransformInfoBuilder::new()
+                .set_pos(Vec2::new(0.0, 0.0))
+                .set_bounds(Vec2::new(out_w as f32, out_h as f32))
+                .set_bounds_type(bounds_type)
+                .build_with_fallback(&scene_item)?;
+            scene_item.set_transform_info(&transform)?;
+
+            add_desktop_audio(&self.context, &mut scene, game_mix_mask, game_vol)?;
+            capture_source_label = "WGC Display".to_string();
+        }
+
+        let mut has_mic = false;
+        if settings.audio.record_microphone {
+            has_mic = add_mic_audio(
+                &self.context,
+                &mut scene,
+                settings.audio.mic_device_id.as_deref(),
+                AudioMixMask::empty().with_mix(mix_combined).with_mix(mix_mic),
+                (settings.audio.mic_volume_pct.min(150) as f32) / 100.0,
+            )?;
+        }
+
+        let (video_encoder, encoder_id) =
+            create_configured_video_encoder(&self.context, &settings.video)?;
+
+        let caps = self.context.capabilities()?;
+        let aac_type = caps
+            .select_audio_encoder()
+            .codec("aac")
+            .matches()
+            .into_iter()
+            .next()
+            .cloned()
+            .ok_or_else(|| anyhow!("Khong tim thay AAC audio encoder"))?;
+
+        let audio_bitrate = settings.audio.audio_bitrate_kbps.clamp(96, 320) as i64;
+        let enc_combined = create_aac_encoder(&self.context, &aac_type, "upscale_aac_0", audio_bitrate, mix_combined)?;
+        let enc_game = create_aac_encoder(&self.context, &aac_type, "upscale_aac_1", audio_bitrate, mix_game)?;
+
+        let output_type = caps
+            .outputs()
+            .iter()
+            .find(|o| o.id() == "ffmpeg_muxer")
+            .cloned()
+            .ok_or_else(|| anyhow!("Khong tim thay ffmpeg_muxer trong OBS"))?;
+
+        let mut out_settings = output_type.default_settings_mut()?;
+        out_settings.set_string("path", ObsPath::new(output_path.to_string_lossy().as_ref()).build())?;
+
+        let mut pipeline = self
+            .context
+            .output_pipeline(&output_type, format!("upscale_out_{}", Utc::now().timestamp_millis()), Some(out_settings))
+            .video_encoder(video_encoder)
+            .audio_encoder_at_slot(AudioEncoderSlot::new(0).map_err(|e| anyhow!("{e}"))?, enc_combined)
+            .audio_encoder_at_slot(AudioEncoderSlot::new(1).map_err(|e| anyhow!("{e}"))?, enc_game);
+
+        if has_mic {
+            let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
+            pipeline = pipeline.audio_encoder_at_slot(AudioEncoderSlot::new(2).map_err(|e| anyhow!("{e}"))?, enc_mic);
+        }
+
+        let built = pipeline.build()?;
+        built.start()?;
+
+        let info = RecordingSessionInfo {
+            output_path: output_path.to_path_buf(),
+            started_at_epoch_ms: Utc::now().timestamp_millis(),
+            encoder_id,
+            capture_source: capture_source_label,
+        };
+        self.active_pipeline = Some(built);
+        self.active_session = Some(info.clone());
+        Ok(info)
+    }
+
+    pub fn stop_recording(&mut self) -> Result<Option<RecordingSessionInfo>> {
+        let Some(pipeline) = self.active_pipeline.take() else {
+            return Ok(self.active_session.take());
+        };
+        if pipeline.is_active().unwrap_or(false) {
+            pipeline.output().stop_with_timeout(Duration::from_secs(12))?;
+        }
+        Ok(self.active_session.take())
+    }
+}
+
+fn create_obs_context(settings: &AppSettings) -> Result<ObsContext> {
+    let exe_dir = std::env::current_exe()?
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    let paths = StartupPaths::new(
+        ObsPath::new(exe_dir.join("data/libobs").to_string_lossy().as_ref()),
+        ObsPath::new(exe_dir.join("obs-plugins/64bit").to_string_lossy().as_ref()),
+        ObsPath::new(
+            exe_dir
+                .join("data/obs-plugins/%module%")
+                .to_string_lossy()
+                .as_ref(),
+        ),
+    );
+
+    let obs_cfg = app_data_dir().join("obs-config");
+    std::fs::create_dir_all(&obs_cfg)?;
+
+    let (w, h) = settings.video.resolution.dimensions(1920, 1080);
+    let ovi = ObsVideoInfoBuilder::new()
+        .base_width(w)
+        .base_height(h)
+        .output_width(w)
+        .output_height(h)
+        .fps_num(settings.video.fps.clamp(24, 240))
+        .fps_den(1)
+        .build();
+
+    let ctx = StartupInfo::new()
+        .set_startup_paths(paths)
+        .set_module_config_path(ObsPath::new(obs_cfg.to_string_lossy().as_ref()))
+        .set_video_info(ovi)
+        .start()?;
+    Ok(ctx)
+}
+
+fn create_aac_encoder(
+    context: &ObsContext,
+    aac_type: &libobs_wrapper::capabilities::EncoderTypeInfo,
+    name: &str,
+    bitrate_kbps: i64,
+    mix: AudioMixIndex,
+) -> Result<std::sync::Arc<libobs_wrapper::encoders::audio::ObsAudioEncoder>> {
+    let mut settings = aac_type.default_settings_mut()?;
+    settings.set_int("bitrate", bitrate_kbps)?;
+    let enc = context.create_audio_encoder_for_mix(aac_type, name, Some(settings), mix)?;
+    Ok(enc)
+}
+
+fn add_desktop_audio(
+    context: &ObsContext,
+    scene: &mut libobs_wrapper::scenes::ObsSceneRef,
+    mix_mask: AudioMixMask,
+    volume: f32,
+) -> Result<()> {
+    let Some(audio_type) = context.source_type("wasapi_output_capture")? else {
+        return Ok(());
+    };
+    let mut settings = audio_type.default_settings_mut()?;
+    settings.set_string("device_id", "default")?;
+    let source: ObsSourceRef =
+        context.create_source(&audio_type, "upscale_desktop_audio", Some(settings))?;
+    let _ = source.set_audio_mixes(mix_mask);
+    if let Ok(v) = LinearVolume::new(volume) {
+        let _ = source.set_volume(v);
+    }
+    scene.add(source)?;
+    Ok(())
+}
+
+fn add_mic_audio(
+    context: &ObsContext,
+    scene: &mut libobs_wrapper::scenes::ObsSceneRef,
+    device_id: Option<&str>,
+    mix_mask: AudioMixMask,
+    volume: f32,
+) -> Result<bool> {
+    let Some(mic_type) = context.source_type("wasapi_input_capture")? else {
+        return Ok(false);
+    };
+    let mut settings = mic_type.default_settings_mut()?;
+    settings.set_string("device_id", device_id.unwrap_or("default"))?;
+    let source: ObsSourceRef =
+        context.create_source(&mic_type, "upscale_mic_audio", Some(settings))?;
+    let _ = source.set_audio_mixes(mix_mask);
+    if let Ok(v) = LinearVolume::new(volume) {
+        let _ = source.set_volume(v);
+    }
+    scene.add(source)?;
+    Ok(true)
+}

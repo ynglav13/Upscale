@@ -1,0 +1,15 @@
+[package]
+name = "media-manager"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+app-config = { path = "../app-config" }
+chrono.workspace = true
+log.workspace = true
+reqwest.workspace = true
+riot-detector = { path = "../riot-detector" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
