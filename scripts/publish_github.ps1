@@ -37,11 +37,15 @@ if ([string]::IsNullOrWhiteSpace($Owner)) {
     throw "Failed to determine GitHub username"
 }
 
-$RemoteUrl = git remote get-url origin 2>$null
+$HasOrigin = git remote | Where-Object { $_ -eq "origin" }
+$RemoteUrl = if ($HasOrigin) { (git remote get-url origin).Trim() } else { "" }
 if (-not $RemoteUrl) {
     $RepoFull = "$Owner/$RepoName"
+    $ErrorActionPreference = "Continue"
     gh repo view $RepoFull 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $RepoExists = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = "Stop"
+    if (-not $RepoExists) {
         gh repo create $RepoName "--$Visibility" --source $Root --remote origin --push
     } else {
         git remote add origin "https://github.com/$RepoFull.git"
@@ -68,8 +72,11 @@ $Assets = @(
     (Join-Path $DistRoot "latest.json")
 )
 
+$ErrorActionPreference = "Continue"
 gh release view $Tag --repo $RepoFull 2>$null | Out-Null
-if ($LASTEXITCODE -eq 0) {
+$ReleaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = "Stop"
+if ($ReleaseExists) {
     gh release upload $Tag @Assets --repo $RepoFull --clobber
 } else {
     gh release create $Tag @Assets --repo $RepoFull --title "Upscale $Tag" --notes "Upscale $Tag release"
