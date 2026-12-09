@@ -58,6 +58,22 @@ pub fn find_valorant_window() -> Option<CapturableWindow> {
     })
 }
 
+pub fn find_discord_window() -> Option<CapturableWindow> {
+    let mut params = EnumParams {
+        windows: Vec::new(),
+        include_minimized_valorant: true,
+    };
+    let ptr = &mut params as *mut EnumParams as isize;
+    unsafe {
+        let _ = EnumWindows(Some(enum_window_proc), LPARAM(ptr));
+    }
+    params.windows.into_iter().find(|w| {
+        w.exe_name.eq_ignore_ascii_case("Discord.exe")
+            || w.exe_name.eq_ignore_ascii_case("DiscordPTB.exe")
+            || w.exe_name.eq_ignore_ascii_case("DiscordCanary.exe")
+    })
+}
+
 unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let params = unsafe { &mut *(lparam.0 as *mut EnumParams) };
 

@@ -1,8 +1,8 @@
 use crate::capabilities::{SystemCapabilities, probe_capabilities};
 use crate::encoder::create_configured_video_encoder;
-use crate::windows_enum::{CapturableWindow, find_valorant_window};
+use crate::windows_enum::{CapturableWindow, find_discord_window, find_valorant_window};
 use anyhow::{Result, anyhow};
-use app_config::{AppSettings, app_data_dir};
+use app_config::{AppSettings, AudioCaptureMode, app_data_dir};
 use chrono::Utc;
 use libobs_simple::sources::windows::{
     MonitorCaptureSourceBuilder, ObsDisplayCaptureMethod, ObsWindowCaptureMethod,
@@ -117,6 +117,12 @@ impl RecorderEngine {
             ObsBoundsType::ScaleInner
         };
 
+        let audio_mode = settings.audio.capture_mode;
+        let capture_per_process = matches!(
+            audio_mode,
+            AudioCaptureMode::GameOnly | AudioCaptureMode::GameAndDiscord
+        );
+
         if let Some(win) = &target_window {
             let mut builder = self
                 .context
@@ -127,7 +133,7 @@ impl RecorderEngine {
                 .set_client_area(true)
                 .set_cursor(settings.video.capture_cursor);
 
-            if settings.audio.capture_game_audio_only {
+            if capture_per_process {
                 builder = builder.set_capture_audio(true)?;
             }
 
@@ -139,11 +145,14 @@ impl RecorderEngine {
                 .build_with_fallback(&scene_item)?;
             scene_item.set_transform_info(&transform)?;
 
-            if settings.audio.capture_game_audio_only {
+            if capture_per_process {
                 let src = scene_item.inner_source();
                 let _ = src.set_audio_mixes(game_mix_mask);
                 if let Ok(v) = LinearVolume::new(game_vol) {
                     let _ = src.set_volume(v);
+                }
+                if audio_mode == AudioCaptureMode::GameAndDiscord {
+                    let _ = add_discord_audio(&self.context, &mut scene, game_mix_mask, game_vol);
                 }
             } else {
                 add_desktop_audio(&self.context, &mut scene, game_mix_mask, game_vol)?;
@@ -298,6 +307,31 @@ fn create_aac_encoder(
     settings.set_int("bitrate", bitrate_kbps)?;
     let enc = context.create_audio_encoder_for_mix(aac_type, name, Some(settings), mix)?;
     Ok(enc)
+}
+
+fn add_discord_audio(
+    context: &ObsContext,
+    scene: &mut libobs_wrapper::scenes::ObsSceneRef,
+    mix_mask: AudioMixMask,
+    volume: f32,
+) -> Result<()> {
+    let Some(proc_type) = context.source_type("wasapi_process_output_capture")? else {
+        return Ok(());
+    };
+    let window_obs_id = find_discord_window()
+        .map(|w| w.obs_id)
+        .unwrap_or_else(|| "Discord:Chrome_WidgetWin_1:Discord.exe".to_string());
+    let mut settings = proc_type.default_settings_mut()?;
+    settings.set_string("window", window_obs_id.as_str())?;
+    settings.set_int("priority", 2)?;
+    let source: ObsSourceRef =
+        context.create_source(&proc_type, "upscale_discord_audio", Some(settings))?;
+    let _ = source.set_audio_mixes(mix_mask);
+    if let Ok(v) = LinearVolume::new(volume) {
+        let _ = source.set_volume(v);
+    }
+    scene.add(source)?;
+    Ok(())
 }
 
 fn add_desktop_audio(

@@ -125,8 +125,22 @@ impl Default for VideoSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioCaptureMode {
+    GameOnly,
+    GameAndDiscord,
+    AllDesktop,
+}
+
+fn default_audio_capture_mode() -> AudioCaptureMode {
+    AudioCaptureMode::GameOnly
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioSettings {
+    #[serde(default = "default_audio_capture_mode")]
+    pub capture_mode: AudioCaptureMode,
+    #[serde(default = "default_true")]
     pub capture_game_audio_only: bool,
     pub record_microphone: bool,
     pub mic_device_id: Option<String>,
@@ -138,6 +152,7 @@ pub struct AudioSettings {
 impl Default for AudioSettings {
     fn default() -> Self {
         Self {
+            capture_mode: AudioCaptureMode::GameOnly,
             capture_game_audio_only: true,
             record_microphone: true,
             mic_device_id: None,

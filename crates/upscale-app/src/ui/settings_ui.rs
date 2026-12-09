@@ -10,7 +10,9 @@ use crate::ui::widgets::{
     toggle_switch,
 };
 use crate::updater::{APP_VERSION, UpdateState};
-use app_config::{CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec};
+use app_config::{
+    AudioCaptureMode, CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec,
+};
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,43 +139,7 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
                 ui.add_space(8.0);
             }
             let active = coord.settings.capture_mode == mode;
-            let fill = if active { BG_RAISED } else { BG_SIDEBAR };
-            let stroke = if active {
-                Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
-            } else {
-                Stroke::new(1.0, HAIRLINE)
-            };
-            let resp = egui::Frame::NONE
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (dot_r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-                        if active {
-                            ui.painter().circle_filled(dot_r.center(), 5.0, ACCENT_CRIMSON);
-                        } else {
-                            ui.painter().circle_stroke(
-                                dot_r.center(),
-                                5.0,
-                                Stroke::new(1.5, TEXT_MUTED),
-                            );
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(title)
-                                    .font(font_semibold(13.5))
-                                    .color(TEXT_PRIMARY),
-                            );
-                            ui.label(RichText::new(desc).size(12.0).color(TEXT_SECONDARY));
-                        });
-                    });
-                })
-                .response
-                .interact(Sense::click());
-            if resp.clicked() {
+            if mode_radio_card(ui, active, title, desc).clicked() {
                 coord.settings.capture_mode = mode;
                 *changed = true;
             }
@@ -507,14 +473,38 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
         "Isolate Valorant audio from background music and record your mic separately",
     );
 
-    section_card(ui, "Audio Sources", |ui| {
-        *changed |= setting_toggle_row(
-            ui,
-            "Isolate Valorant Game Audio",
-            "Captures only Valorant process audio via WASAPI, excluding Spotify or browsers",
-            &mut coord.settings.audio.capture_game_audio_only,
-        );
-        divider(ui);
+    section_card(ui, "Audio Capture Mode", |ui| {
+        let modes = [
+            (
+                AudioCaptureMode::GameOnly,
+                "Game Audio Only",
+                "Captures only Valorant process audio; excludes Discord, browsers, and music",
+            ),
+            (
+                AudioCaptureMode::GameAndDiscord,
+                "Game + Discord",
+                "Captures Valorant and Discord voice chat without browser or music audio",
+            ),
+            (
+                AudioCaptureMode::AllDesktop,
+                "All System Audio",
+                "Records all desktop output audio including games, Discord, music, and browsers",
+            ),
+        ];
+        for (idx, (mode, title, desc)) in modes.into_iter().enumerate() {
+            if idx > 0 {
+                ui.add_space(8.0);
+            }
+            let active = coord.settings.audio.capture_mode == mode;
+            if mode_radio_card(ui, active, title, desc).clicked() {
+                coord.settings.audio.capture_mode = mode;
+                coord.settings.audio.capture_game_audio_only = mode != AudioCaptureMode::AllDesktop;
+                *changed = true;
+            }
+        }
+    });
+
+    section_card(ui, "Microphone", |ui| {
         *changed |= setting_toggle_row(
             ui,
             "Record Microphone (Separate Track)",
@@ -956,6 +946,42 @@ fn divider(ui: &mut Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, HAIRLINE);
     ui.add_space(6.0);
+}
+
+fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::Response {
+    let fill = if active { BG_RAISED } else { BG_SIDEBAR };
+    let stroke = if active {
+        Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
+    } else {
+        Stroke::new(1.0, HAIRLINE)
+    };
+    egui::Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (dot_r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                if active {
+                    ui.painter().circle_filled(dot_r.center(), 5.0, ACCENT_CRIMSON);
+                } else {
+                    ui.painter()
+                        .circle_stroke(dot_r.center(), 5.0, Stroke::new(1.5, TEXT_MUTED));
+                }
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(title)
+                            .font(font_semibold(13.5))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(RichText::new(desc).size(12.0).color(TEXT_SECONDARY));
+                });
+            });
+        })
+        .response
+        .interact(Sense::click())
 }
 
 fn resolution_label(opt: ResolutionOption) -> &'static str {
