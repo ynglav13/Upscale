@@ -182,7 +182,8 @@ pub struct StorageSettings {
     pub recordings_dir: PathBuf,
     pub max_storage_gb: f32,
     pub auto_cleanup: bool,
-    pub remux_to_mp4: bool,
+    #[serde(default = "default_true")]
+    pub auto_convert_mp4: bool,
     #[serde(default = "default_true")]
     pub auto_export_highlight_reel: bool,
     pub highlight_lead_in_sec: f32,
@@ -200,7 +201,7 @@ impl Default for StorageSettings {
             recordings_dir: default_recordings_dir(),
             max_storage_gb: 60.0,
             auto_cleanup: true,
-            remux_to_mp4: false,
+            auto_convert_mp4: true,
             auto_export_highlight_reel: true,
             highlight_lead_in_sec: 5.0,
             highlight_lead_out_sec: 3.5,

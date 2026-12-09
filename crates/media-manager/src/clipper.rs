@@ -366,6 +366,95 @@ pub fn remux_to_mp4(ffmpeg_exe: &Path, input_mkv: &Path, output_mp4: &Path) -> R
     Ok(())
 }
 
+pub fn convert_to_compact_mp4(
+    ffmpeg_exe: &Path,
+    input_mkv: &Path,
+    output_mp4: &Path,
+) -> Result<()> {
+    if let Some(parent) = output_mp4.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let in_str = input_mkv.to_string_lossy().to_string();
+    let out_str = output_mp4.to_string_lossy().to_string();
+
+    let nvenc_ok = silent_cmd(ffmpeg_exe)
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            &in_str,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p5",
+            "-rc",
+            "vbr",
+            "-cq",
+            "24",
+            "-b:v",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            &out_str,
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success());
+
+    if nvenc_ok && std::fs::metadata(output_mp4).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+
+    let x264_out = silent_cmd(ffmpeg_exe)
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            &in_str,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "24",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            &out_str,
+        ])
+        .output()?;
+
+    if !x264_out.status.success() {
+        let stderr = String::from_utf8_lossy(&x264_out.stderr);
+        return Err(anyhow!("FFmpeg MP4 conversion failed: {}", stderr));
+    }
+    if std::fs::metadata(output_mp4).is_ok_and(|m| m.len() > 0) {
+        Ok(())
+    } else {
+        Err(anyhow!("Converted MP4 file is empty"))
+    }
+}
+
 pub fn download_ffmpeg_blocking() -> Result<PathBuf> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -495,6 +584,10 @@ mod tests {
         let total_ms = compile_highlight_reel(&ffmpeg, &src_mkv, &reel_mp4, &ranges).unwrap();
         assert_eq!(total_ms, 1600);
         assert!(std::fs::metadata(&reel_mp4).unwrap().len() > 1000);
+
+        let compact_mp4 = temp_dir.join("compact.mp4");
+        convert_to_compact_mp4(&ffmpeg, &src_mkv, &compact_mp4).unwrap();
+        assert!(std::fs::metadata(&compact_mp4).unwrap().len() > 1000);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

@@ -686,9 +686,9 @@ fn draw_storage_and_keys_tab(
         divider(ui);
         *changed |= setting_toggle_row(
             ui,
-            "Auto-remux MKV to MP4",
-            "Lossless remux after each match finishes (requires FFmpeg below)",
-            &mut coord.settings.storage.remux_to_mp4,
+            "Auto-convert MKV to Compact MP4",
+            "Compress recordings to smaller MP4 and delete original MKV (requires FFmpeg below)",
+            &mut coord.settings.storage.auto_convert_mp4,
         );
     });
 

@@ -12,8 +12,8 @@ use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use media_manager::{
     analyze_match_details_with_t0, build_merged_highlight_ranges, compile_highlight_reel,
-    cut_clip_accurate, download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe,
-    remux_to_mp4, total_recordings_bytes,
+    convert_to_compact_mp4, cut_clip_accurate, download_ffmpeg_blocking, enforce_storage_quota,
+    find_ffmpeg_exe, total_recordings_bytes,
 };
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
@@ -964,7 +964,7 @@ impl Coordinator {
         } else {
             None
         };
-        let mut toast_summary: Option<(i64, String, bool, i64)> = None;
+        let mut toast_summary: Option<(i64, String, bool, i64, PathBuf)> = None;
         if let (Some(session), Some(db_id)) = (stopped, self.active_match_db_id.take())
             && let Some(mut m) = self
                 .db
@@ -978,12 +978,20 @@ impl Coordinator {
                 .map(|meta| meta.len())
                 .unwrap_or(0);
             self.db.update_match_summary(&m)?;
-            toast_summary = Some((m.id, m.map_name.clone(), m.is_manual, m.duration_ms));
+            toast_summary = Some((
+                m.id,
+                m.map_name.clone(),
+                m.is_manual,
+                m.duration_ms,
+                session.output_path,
+            ));
         }
 
         let mut auto_sync_id: Option<i64> = None;
-        if let Some((db_id, map_name, is_manual, duration_ms)) = toast_summary {
+        let mut manual_convert_target: Option<(i64, PathBuf)> = None;
+        if let Some((db_id, map_name, is_manual, duration_ms, out_path)) = toast_summary {
             let subtitle = if is_manual {
+                manual_convert_target = Some((db_id, out_path));
                 format!("Manual Capture · {}", format_ms(duration_ms))
             } else {
                 auto_sync_id = Some(db_id);
@@ -1004,6 +1012,27 @@ impl Coordinator {
         if let Some(id) = auto_sync_id {
             self.server_in_progress_ids.insert(id);
             self.sync_match_highlights_async(id, false);
+        } else if let Some((db_id, vod_path)) = manual_convert_target
+            && self.settings.storage.auto_convert_mp4
+            && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+            && let Some(ffmpeg) = self.ffmpeg_path.clone()
+        {
+            let tx = self.bg_tx.clone();
+            std::thread::spawn(move || {
+                let mp4_path = vod_path.with_extension("mp4");
+                let remuxed_vod = if convert_to_compact_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
+                    let _ = std::fs::remove_file(&vod_path);
+                    Some(mp4_path)
+                } else {
+                    None
+                };
+                let _ = tx.send(BackgroundResult::AutoHighlightsProcessed {
+                    match_db_id: db_id,
+                    clips: Vec::new(),
+                    deleted_vod: None,
+                    remuxed_vod,
+                });
+            });
         }
         Ok(())
     }
@@ -1132,7 +1161,7 @@ impl Coordinator {
 
         let ffmpeg = self.ffmpeg_path.clone();
         let capture_mode = self.settings.capture_mode;
-        let remux_mp4 = self.settings.storage.remux_to_mp4;
+        let convert_mp4 = self.settings.storage.auto_convert_mp4;
         let lead_in = self.settings.storage.highlight_lead_in_sec;
         let lead_out = self.settings.storage.highlight_lead_out_sec;
         let merge_gap = self.settings.storage.merge_gap_sec;
@@ -1156,7 +1185,7 @@ impl Coordinator {
                 || self.settings.storage.auto_export_highlight_reel);
 
         if let Some(ffmpeg) = ffmpeg
-            && ((!ranges_empty && should_compile_reel) || remux_mp4)
+            && ((!ranges_empty && should_compile_reel) || convert_mp4)
         {
             let vod_path = PathBuf::from(&target.video_path);
             let match_db_id = target.id;
@@ -1215,11 +1244,11 @@ impl Coordinator {
                 }
 
                 if deleted_vod.is_none()
-                    && remux_mp4
+                    && convert_mp4
                     && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
                 {
                     let mp4_path = vod_path.with_extension("mp4");
-                    if remux_to_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
+                    if convert_to_compact_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
                         let _ = std::fs::remove_file(&vod_path);
                         remuxed_vod = Some(mp4_path);
                     }
