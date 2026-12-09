@@ -80,6 +80,7 @@ fn main() -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Upscale — Valorant Highlight Recorder")
+            .with_icon(build_window_icon())
             .with_inner_size([1240.0, 760.0])
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()
@@ -91,6 +92,59 @@ fn main() -> Result<()> {
         Box::new(|cc| Ok(Box::new(ui::UpscaleApp::new(cc)))),
     )
     .map_err(|e| anyhow::anyhow!("eframe error: {}", e))
+}
+
+fn build_window_icon() -> egui::IconData {
+    let size = 64usize;
+    let mut rgba = vec![0u8; size * size * 4];
+    let mut set_px = |x: usize, y: usize, r: u8, g: u8, b: u8, a: u8| {
+        if x < size && y < size {
+            let idx = (y * size + x) * 4;
+            rgba[idx] = r;
+            rgba[idx + 1] = g;
+            rgba[idx + 2] = b;
+            rgba[idx + 3] = a;
+        }
+    };
+    for y in 0..size {
+        for x in 0..size {
+            let dx = 0i32.max(10 - x as i32).max(x as i32 - (size as i32 - 11));
+            let dy = 0i32.max(10 - y as i32).max(y as i32 - (size as i32 - 11));
+            let dist = ((dx * dx + dy * dy) as f32).sqrt();
+            if dist <= 10.5 {
+                if dist >= 8.5 || x == 2 || x == size - 3 || y == 2 || y == size - 3 {
+                    set_px(x, y, 255, 70, 85, 255);
+                } else {
+                    set_px(x, y, 12, 14, 18, 255);
+                }
+            }
+        }
+    }
+    for y in 16..46 {
+        for x in 18..26 {
+            set_px(x, y, 255, 70, 85, 255);
+        }
+        for x in 38..46 {
+            set_px(x, y, 255, 70, 85, 255);
+        }
+    }
+    for y in 42..50 {
+        for x in 20..44 {
+            set_px(x, y, 255, 70, 85, 255);
+        }
+    }
+    for y in 14..24 {
+        for x in 38..46 {
+            if x + y >= 56 {
+                set_px(x, y, 255, 255, 255, 255);
+            }
+        }
+    }
+    egui::IconData {
+        rgba,
+        width: size as u32,
+        height: size as u32,
+    }
 }
 
 fn run_list_capabilities() -> Result<()> {

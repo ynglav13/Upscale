@@ -90,7 +90,10 @@ pub struct Coordinator {
 
 impl Coordinator {
     pub fn init(with_desktop_integrations: bool, waker: Option<WakerCallback>) -> Result<Self> {
-        let settings = AppSettings::load();
+        let mut settings = AppSettings::load();
+        if settings.update_manifest_url.trim().is_empty() {
+            settings.update_manifest_url = crate::updater::default_update_manifest_url();
+        }
         std::fs::create_dir_all(&settings.storage.recordings_dir)?;
         let db = Database::open_default()?;
         let recorder = RecorderEngine::new(&settings)?;

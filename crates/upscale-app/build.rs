@@ -14,7 +14,11 @@ const REQUIRED_PLUGINS: &[&str] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../installer/upscale.ico");
     println!("cargo:rerun-if-env-changed=UPSCALE_OBS_SOURCE");
+    println!("cargo:rerun-if-env-changed=UPSCALE_UPDATE_MANIFEST_URL");
+
+    embed_windows_icon();
 
     let obs_root = env::var("UPSCALE_OBS_SOURCE")
         .map(PathBuf::from)
@@ -132,4 +136,43 @@ fn copy_if_different(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     fs::copy(src, dst)?;
     Ok(())
+}
+
+fn embed_windows_icon() {
+    let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let Ok(out_dir) = env::var("OUT_DIR") else {
+        return;
+    };
+    let ico_path = PathBuf::from(manifest_dir)
+        .join("..")
+        .join("..")
+        .join("installer")
+        .join("upscale.ico");
+    if !ico_path.is_file() {
+        return;
+    }
+    let out = PathBuf::from(out_dir);
+    let rc_path = out.join("upscale_icon.rc");
+    let res_path = out.join("upscale_icon.res");
+    let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
+    let rc_content = format!("1 ICON \"{}\"\n", ico_escaped);
+    if fs::write(&rc_path, rc_content).is_err() {
+        return;
+    }
+    let ok = std::process::Command::new("windres")
+        .args([
+            "-O",
+            "coff",
+            "-i",
+            rc_path.to_string_lossy().as_ref(),
+            "-o",
+            res_path.to_string_lossy().as_ref(),
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok && res_path.is_file() {
+        println!("cargo:rustc-link-arg={}", res_path.display());
+    }
 }

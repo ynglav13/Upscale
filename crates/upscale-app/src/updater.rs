@@ -7,6 +7,12 @@ use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub fn default_update_manifest_url() -> String {
+    option_env!("UPSCALE_UPDATE_MANIFEST_URL")
+        .unwrap_or("")
+        .to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateManifest {
     pub version: String,

@@ -21,6 +21,9 @@ Stop-Process -Name upscale -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 400
 
 if (-not $SkipBuild) {
+    if ($BaseReleaseUrl -and $BaseReleaseUrl -notmatch 'OWNER') {
+        $env:UPSCALE_UPDATE_MANIFEST_URL = "$BaseReleaseUrl/latest.json"
+    }
     Write-Host "Building release binary..." -ForegroundColor Cyan
     cargo build --release
     if ($LASTEXITCODE -ne 0) {
