@@ -7,7 +7,7 @@ pub mod toast_overlay;
 pub mod top_bar;
 pub mod widgets;
 
-use crate::coordinator::{Coordinator, UiCommand};
+use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
 use crate::theme::{BG_PAGE, BG_SIDEBAR, HAIRLINE, install_theme};
 use crate::ui::library::draw_library_panel;
@@ -48,9 +48,14 @@ pub struct UpscaleApp {
     timeline: TimelineState,
     settings_ui: SettingsUiState,
     _tray: Option<TrayIcon>,
+    tray_icon_idle: Icon,
+    tray_icon_rec: Icon,
+    menu_status_item: Option<MenuItem>,
     menu_open_id: Option<tray_icon::menu::MenuId>,
     menu_toggle_id: Option<tray_icon::menu::MenuId>,
     menu_quit_id: Option<tray_icon::menu::MenuId>,
+    last_tray_recording: bool,
+    last_tray_sec: i64,
     really_quit: bool,
     window_hidden: bool,
 }
@@ -68,7 +73,10 @@ impl UpscaleApp {
             .map(|m| SelectedMedia::Match(m.id))
             .or_else(|| coord.clips.first().map(|c| SelectedMedia::Clip(c.id)));
 
-        let (tray, open_id, toggle_id, quit_id) = build_system_tray();
+        let tray_icon_idle = create_tray_icon_rgba(false);
+        let tray_icon_rec = create_tray_icon_rgba(true);
+        let (tray, status_item, open_id, toggle_id, quit_id) =
+            build_system_tray(tray_icon_idle.clone());
 
         Self {
             coord,
@@ -80,9 +88,14 @@ impl UpscaleApp {
             timeline: TimelineState::default(),
             settings_ui: SettingsUiState::default(),
             _tray: tray,
+            tray_icon_idle,
+            tray_icon_rec,
+            menu_status_item: status_item,
             menu_open_id: open_id,
             menu_toggle_id: toggle_id,
             menu_quit_id: quit_id,
+            last_tray_recording: false,
+            last_tray_sec: -1,
             really_quit: false,
             window_hidden: false,
         }
@@ -100,6 +113,47 @@ impl UpscaleApp {
         self.player.unload();
         self.timeline.clear_textures();
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+    }
+
+    fn update_tray_status(&mut self) {
+        let Some(tray) = &self._tray else {
+            return;
+        };
+        let is_rec = self.coord.is_recording();
+        if is_rec {
+            if !self.last_tray_recording {
+                self.last_tray_recording = true;
+                let _ = tray.set_icon(Some(self.tray_icon_rec.clone()));
+            }
+            if let Some(session) = self.coord.active_session() {
+                let elapsed_ms =
+                    (chrono::Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+                let elapsed_sec = elapsed_ms / 1000;
+                if elapsed_sec != self.last_tray_sec {
+                    self.last_tray_sec = elapsed_sec;
+                    let clock = format_ms(elapsed_ms);
+                    let match_label = self
+                        .coord
+                        .active_match
+                        .as_ref()
+                        .map(|m| format!("{} ({})", m.map_name, m.queue_mode.display_name()))
+                        .unwrap_or_else(|| "Manual Capture".to_string());
+                    let tip = format!("● REC {} · {}", clock, match_label);
+                    let _ = tray.set_tooltip(Some(&tip));
+                    if let Some(item) = &self.menu_status_item {
+                        item.set_text(format!("● REC {}", clock));
+                    }
+                }
+            }
+        } else if self.last_tray_recording {
+            self.last_tray_recording = false;
+            self.last_tray_sec = -1;
+            let _ = tray.set_icon(Some(self.tray_icon_idle.clone()));
+            let _ = tray.set_tooltip(Some("Upscale — Valorant Highlight Recorder"));
+            if let Some(item) = &self.menu_status_item {
+                item.set_text("Idle · Ready");
+            }
+        }
     }
 }
 
@@ -143,6 +197,8 @@ impl eframe::App for UpscaleApp {
             UiCommand::ShowWindow => self.show_window(ctx),
             UiCommand::None => {}
         }
+
+        self.update_tray_status();
 
         ctx.request_repaint_after(Duration::from_millis(250));
     }
@@ -229,13 +285,17 @@ fn render_main_layout(
     }
 }
 
-fn build_system_tray() -> (
+fn build_system_tray(
+    idle_icon: Icon,
+) -> (
     Option<TrayIcon>,
+    Option<MenuItem>,
     Option<tray_icon::menu::MenuId>,
     Option<tray_icon::menu::MenuId>,
     Option<tray_icon::menu::MenuId>,
 ) {
     let menu = Menu::new();
+    let item_status = MenuItem::new("Idle · Ready", false, None);
     let item_open = MenuItem::new("Open Upscale", true, None);
     let item_toggle = MenuItem::new("Start / Stop Recording (F10)", true, None);
     let item_quit = MenuItem::new("Quit Upscale", true, None);
@@ -244,23 +304,30 @@ fn build_system_tray() -> (
     let toggle_id = item_toggle.id().clone();
     let quit_id = item_quit.id().clone();
 
+    let _ = menu.append(&item_status);
+    let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&item_open);
     let _ = menu.append(&item_toggle);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&item_quit);
 
-    let icon = create_tray_icon_rgba();
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("Upscale — Valorant Highlight Recorder")
-        .with_icon(icon)
+        .with_icon(idle_icon)
         .build()
         .ok();
 
-    (tray, Some(open_id), Some(toggle_id), Some(quit_id))
+    (
+        tray,
+        Some(item_status),
+        Some(open_id),
+        Some(toggle_id),
+        Some(quit_id),
+    )
 }
 
-fn create_tray_icon_rgba() -> Icon {
+fn create_tray_icon_rgba(recording: bool) -> Icon {
     let size = 32u32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
     for y in 0..size {
@@ -269,19 +336,38 @@ fn create_tray_icon_rgba() -> Icon {
             let dx = x as i32 - 16;
             let dy = y as i32 - 16;
             let r2 = dx * dx + dy * dy;
-            let is_ring = (64..=144).contains(&r2);
-            let is_cross = (dx.abs() <= 1 && dy.abs() <= 12 && dy.abs() >= 4)
-                || (dy.abs() <= 1 && dx.abs() <= 12 && dx.abs() >= 4);
-            if is_ring || is_cross {
-                rgba[idx] = 255;
-                rgba[idx + 1] = 70;
-                rgba[idx + 2] = 85;
-                rgba[idx + 3] = 255;
+            if recording {
+                if r2 <= 100 {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 60;
+                    rgba[idx + 2] = 75;
+                    rgba[idx + 3] = 255;
+                } else if (144..=210).contains(&r2) {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 70;
+                    rgba[idx + 2] = 85;
+                    rgba[idx + 3] = 255;
+                } else {
+                    rgba[idx] = 12;
+                    rgba[idx + 1] = 14;
+                    rgba[idx + 2] = 18;
+                    rgba[idx + 3] = 255;
+                }
             } else {
-                rgba[idx] = 8;
-                rgba[idx + 1] = 9;
-                rgba[idx + 2] = 12;
-                rgba[idx + 3] = 255;
+                let is_ring = (64..=144).contains(&r2);
+                let is_cross = (dx.abs() <= 1 && dy.abs() <= 12 && dy.abs() >= 4)
+                    || (dy.abs() <= 1 && dx.abs() <= 12 && dx.abs() >= 4);
+                if is_ring || is_cross {
+                    rgba[idx] = 255;
+                    rgba[idx + 1] = 70;
+                    rgba[idx + 2] = 85;
+                    rgba[idx + 3] = 255;
+                } else {
+                    rgba[idx] = 8;
+                    rgba[idx + 1] = 9;
+                    rgba[idx + 2] = 12;
+                    rgba[idx + 3] = 255;
+                }
             }
         }
     }

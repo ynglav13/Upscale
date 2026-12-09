@@ -156,6 +156,13 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
         divider(ui);
         *changed |= setting_toggle_row(
             ui,
+            "In-Game Recording HUD (MM:SS)",
+            "Shows a compact click-through REC timer pill in the top-left corner while recording",
+            &mut coord.settings.show_recording_hud,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
             "Minimize to System Tray",
             "Closing the window keeps Upscale running quietly in the Windows tray",
             &mut coord.settings.minimize_to_tray_on_close,
@@ -721,6 +728,25 @@ fn draw_storage_and_keys_tab(
             }
             keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
         });
+        divider(ui);
+        setting_row(
+            ui,
+            "Toggle Recording HUD",
+            "Show or hide the in-game REC timer pill anytime",
+            |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut coord.settings.hotkeys.toggle_hud_key)
+                            .desired_width(72.0),
+                    )
+                    .changed()
+                {
+                    *changed = true;
+                    *hotkeys_changed = true;
+                }
+                keycap(ui, &coord.settings.hotkeys.toggle_hud_key);
+            },
+        );
     });
 
     section_card(ui, "FFmpeg Clipper", |ui| {

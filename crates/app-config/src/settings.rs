@@ -229,6 +229,12 @@ impl Default for StorageSettings {
 pub struct HotkeySettings {
     pub bookmark_key: String,
     pub manual_toggle_key: String,
+    #[serde(default = "default_toggle_hud_key")]
+    pub toggle_hud_key: String,
+}
+
+fn default_toggle_hud_key() -> String {
+    "Alt+X".to_string()
 }
 
 impl Default for HotkeySettings {
@@ -236,6 +242,7 @@ impl Default for HotkeySettings {
         Self {
             bookmark_key: "F9".to_string(),
             manual_toggle_key: "F10".to_string(),
+            toggle_hud_key: default_toggle_hud_key(),
         }
     }
 }
@@ -245,6 +252,8 @@ pub struct AppSettings {
     pub capture_mode: CaptureMode,
     pub stealth_in_game: bool,
     pub minimize_to_tray_on_close: bool,
+    #[serde(default = "default_true")]
+    pub show_recording_hud: bool,
     #[serde(default)]
     pub update_manifest_url: String,
     pub video: VideoSettings,
@@ -260,6 +269,7 @@ impl Default for AppSettings {
             capture_mode: CaptureMode::FullMatch,
             stealth_in_game: true,
             minimize_to_tray_on_close: true,
+            show_recording_hud: true,
             update_manifest_url: String::new(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),

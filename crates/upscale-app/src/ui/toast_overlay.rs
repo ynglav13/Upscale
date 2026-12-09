@@ -21,6 +21,8 @@ use windows::core::PCWSTR;
 
 const TOAST_W: i32 = 344;
 const TOAST_H: i32 = 68;
+const HUD_W: i32 = 122;
+const HUD_H: i32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -39,19 +41,36 @@ enum ToastCommand {
     Shutdown,
 }
 
+enum HudCommand {
+    Update(Option<(bool, String)>),
+    Shutdown,
+}
+
 pub struct ToastOverlay {
     tx: Sender<ToastCommand>,
+    hud_tx: Sender<HudCommand>,
     handle: Option<JoinHandle<()>>,
+    hud_handle: Option<JoinHandle<()>>,
 }
 
 impl ToastOverlay {
     pub fn spawn() -> Self {
         let (tx, rx) = channel();
+        let (hud_tx, hud_rx) = channel();
         let handle = std::thread::Builder::new()
             .name("upscale-hud-toast".to_string())
             .spawn(move || toast_thread(rx))
             .ok();
-        Self { tx, handle }
+        let hud_handle = std::thread::Builder::new()
+            .name("upscale-mini-hud".to_string())
+            .spawn(move || hud_thread(hud_rx))
+            .ok();
+        Self {
+            tx,
+            hud_tx,
+            handle,
+            hud_handle,
+        }
     }
 
     pub fn show(&self, kind: ToastKind, title: impl Into<String>, subtitle: impl Into<String>) {
@@ -62,9 +81,17 @@ impl ToastOverlay {
         });
     }
 
+    pub fn set_recording_hud(&self, state: Option<(bool, String)>) {
+        let _ = self.hud_tx.send(HudCommand::Update(state));
+    }
+
     pub fn shutdown(mut self) {
         let _ = self.tx.send(ToastCommand::Shutdown);
+        let _ = self.hud_tx.send(HudCommand::Shutdown);
         if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.hud_handle.take() {
             let _ = h.join();
         }
     }
@@ -73,6 +100,7 @@ impl ToastOverlay {
 impl Drop for ToastOverlay {
     fn drop(&mut self) {
         let _ = self.tx.send(ToastCommand::Shutdown);
+        let _ = self.hud_tx.send(HudCommand::Shutdown);
     }
 }
 
@@ -494,5 +522,235 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
         let _ = DeleteDC(mem_dc);
         let _ = DeleteDC(text_dc);
         let _ = DestroyWindow(hwnd);
+    }
+}
+
+fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
+    let class_name = to_wide("UpscaleMiniRecHud");
+    let title_w = to_wide("Upscale REC HUD");
+    let Ok(hmod) = (unsafe { GetModuleHandleW(None) }) else {
+        return;
+    };
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(toast_wnd_proc),
+        hInstance: hmod.into(),
+        lpszClassName: PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
+    unsafe {
+        RegisterClassW(&wc);
+    }
+
+    let ex_style =
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            ex_style,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            WS_POPUP,
+            20,
+            20,
+            HUD_W,
+            HUD_H,
+            None,
+            None,
+            Some(hmod.into()),
+            None,
+        )
+    }) else {
+        return;
+    };
+
+    let mem_dc = unsafe { CreateCompatibleDC(None) };
+    let text_dc = unsafe { CreateCompatibleDC(None) };
+    let Some((out_bmp, out_bits)) = create_dib(mem_dc, HUD_W, HUD_H) else {
+        let _ = unsafe { DestroyWindow(hwnd) };
+        return;
+    };
+    let Some((text_bmp, text_bits)) = create_dib(text_dc, HUD_W, HUD_H) else {
+        let _ = unsafe { DeleteObject(out_bmp.into()) };
+        let _ = unsafe { DestroyWindow(hwnd) };
+        return;
+    };
+    let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
+    let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
+    let hud_font = create_font("Consolas", -14, 700);
+    let mut visible = false;
+
+    loop {
+        match rx.recv_timeout(Duration::from_millis(80)) {
+            Ok(HudCommand::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break;
+            }
+            Ok(HudCommand::Update(mut state)) => {
+                while let Ok(newer) = rx.try_recv() {
+                    match newer {
+                        HudCommand::Shutdown => {
+                            state = None;
+                            break;
+                        }
+                        HudCommand::Update(s) => state = s,
+                    }
+                }
+                if let Some((pulse_on, elapsed_str)) = state {
+                    paint_hud_bitmap(out_bits, text_bits, text_dc, hud_font, pulse_on, &elapsed_str);
+                    if !visible {
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                hwnd,
+                                SW_SHOWNOACTIVATE,
+                            );
+                        }
+                        visible = true;
+                    }
+                    let pt_dst = POINT { x: 20, y: 20 };
+                    let sz = SIZE {
+                        cx: HUD_W,
+                        cy: HUD_H,
+                    };
+                    let pt_src = POINT { x: 0, y: 0 };
+                    let blend = BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: 235,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                    };
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_TOPMOST),
+                            20,
+                            20,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                        let _ = UpdateLayeredWindow(
+                            hwnd,
+                            None,
+                            Some(&pt_dst),
+                            Some(&sz),
+                            Some(mem_dc),
+                            Some(&pt_src),
+                            COLORREF(0),
+                            Some(&blend),
+                            ULW_ALPHA,
+                        );
+                    }
+                } else if visible {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, SW_HIDE);
+                    }
+                    visible = false;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        pump_messages();
+    }
+
+    unsafe {
+        SelectObject(mem_dc, old_out);
+        SelectObject(text_dc, old_text);
+        let _ = DeleteObject(hud_font.into());
+        let _ = DeleteObject(out_bmp.into());
+        let _ = DeleteObject(text_bmp.into());
+        let _ = DeleteDC(mem_dc);
+        let _ = DeleteDC(text_dc);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+fn paint_hud_bitmap(
+    out_bits: *mut u8,
+    text_bits: *mut u8,
+    text_dc: HDC,
+    font: HFONT,
+    pulse_on: bool,
+    elapsed_str: &str,
+) {
+    let w = HUD_W as usize;
+    let h = HUD_H as usize;
+    let len = w * h * 4;
+    let label = format!("REC  {}", elapsed_str);
+
+    unsafe {
+        std::ptr::write_bytes(text_bits, 0, len);
+        let _ = SetBkMode(text_dc, TRANSPARENT);
+        let _ = SetTextColor(text_dc, COLORREF(0x00FF_FFFF));
+        let mut label_u16: Vec<u16> = label.encode_utf16().collect();
+        let mut rc = RECT {
+            left: 28,
+            top: 2,
+            right: HUD_W - 10,
+            bottom: HUD_H - 2,
+        };
+        let old_f = SelectObject(text_dc, font.into());
+        let _ = DrawTextW(
+            text_dc,
+            &mut label_u16,
+            &mut rc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        SelectObject(text_dc, old_f);
+    }
+
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
+    let text_slice = unsafe { std::slice::from_raw_parts(text_bits, len) };
+    let wf = HUD_W as f32;
+    let hf = HUD_H as f32;
+    let (dot_r, dot_g, dot_b) = if pulse_on {
+        (255.0f32, 70.0f32, 85.0f32)
+    } else {
+        (160.0f32, 42.0f32, 54.0f32)
+    };
+
+    for y in 0..h {
+        let yf = y as f32 + 0.5;
+        for x in 0..w {
+            let xf = x as f32 + 0.5;
+            let idx = (y * w + x) * 4;
+            let cov = rounded_rect_coverage(x as f32, y as f32, wf, hf, 14.0);
+            if cov <= 0.001 {
+                out_slice[idx] = 0;
+                out_slice[idx + 1] = 0;
+                out_slice[idx + 2] = 0;
+                out_slice[idx + 3] = 0;
+                continue;
+            }
+            let mut r = 12.0f32;
+            let mut g = 14.0f32;
+            let mut b = 19.0f32;
+            let inner = rounded_rect_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, 13.0);
+            let is_border = (cov - inner).clamp(0.0, 1.0);
+            r += (255.0 - r) * is_border * 0.45;
+            g += (70.0 - g) * is_border * 0.45;
+            b += (85.0 - b) * is_border * 0.45;
+
+            let d_dot = ((xf - 16.0).powi(2) + (yf - hf * 0.5).powi(2)).sqrt();
+            if d_dot <= 5.2 {
+                let da = (5.2 - d_dot).clamp(0.0, 1.0);
+                r = r * (1.0 - da) + dot_r * da;
+                g = g * (1.0 - da) + dot_g * da;
+                b = b * (1.0 - da) + dot_b * da;
+            }
+
+            let txt_lum =
+                (text_slice[idx] as f32).max(text_slice[idx + 1] as f32).max(text_slice[idx + 2] as f32)
+                    / 255.0;
+            if txt_lum > 0.01 {
+                r = r * (1.0 - txt_lum) + 245.0 * txt_lum;
+                g = g * (1.0 - txt_lum) + 247.0 * txt_lum;
+                b = b * (1.0 - txt_lum) + 250.0 * txt_lum;
+            }
+
+            let card_alpha = (cov * 238.0).clamp(0.0, 255.0);
+            let a_norm = card_alpha / 255.0;
+            out_slice[idx] = (b * a_norm).clamp(0.0, 255.0) as u8;
+            out_slice[idx + 1] = (g * a_norm).clamp(0.0, 255.0) as u8;
+            out_slice[idx + 2] = (r * a_norm).clamp(0.0, 255.0) as u8;
+            out_slice[idx + 3] = card_alpha as u8;
+        }
     }
 }

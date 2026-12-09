@@ -8,7 +8,7 @@ use app_config::{
     AppSettings, CaptureMode, ClipRecord, Database, HighlightEventRecord, HighlightKind, MatchRecord,
 };
 use chrono::Utc;
-use global_hotkey::hotkey::{Code, HotKey};
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use media_manager::{
     analyze_match_details_with_t0, build_merged_highlight_ranges, compile_highlight_reel,
@@ -79,12 +79,14 @@ pub struct Coordinator {
     hotkey_manager: Option<GlobalHotKeyManager>,
     bookmark_hotkey: Option<HotKey>,
     manual_hotkey: Option<HotKey>,
+    hud_hotkey: Option<HotKey>,
     toast: Option<ToastOverlay>,
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
     compiling_reel_match_ids: HashSet<i64>,
     last_backfill_check: Option<Instant>,
+    last_hud_update: Option<Instant>,
     started_instant: Instant,
 }
 
@@ -137,12 +139,14 @@ impl Coordinator {
             hotkey_manager: None,
             bookmark_hotkey: None,
             manual_hotkey: None,
+            hud_hotkey: None,
             toast,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
             compiling_reel_match_ids: HashSet::new(),
             last_backfill_check: None,
+            last_hud_update: None,
             started_instant: Instant::now(),
         };
 
@@ -177,14 +181,25 @@ impl Coordinator {
         if let Some(old) = self.manual_hotkey.take() {
             let _ = mgr.unregister(old);
         }
+        if let Some(old) = self.hud_hotkey.take() {
+            let _ = mgr.unregister(old);
+        }
 
-        let bm = parse_hotkey_or(&self.settings.hotkeys.bookmark_key, Code::F9);
+        let bm = parse_hotkey_or(&self.settings.hotkeys.bookmark_key, None, Code::F9);
         if mgr.register(bm).is_ok() {
             self.bookmark_hotkey = Some(bm);
         }
-        let mt = parse_hotkey_or(&self.settings.hotkeys.manual_toggle_key, Code::F10);
+        let mt = parse_hotkey_or(&self.settings.hotkeys.manual_toggle_key, None, Code::F10);
         if mgr.register(mt).is_ok() {
             self.manual_hotkey = Some(mt);
+        }
+        let hud_hk = parse_hotkey_or(
+            &self.settings.hotkeys.toggle_hud_key,
+            Some(Modifiers::ALT),
+            Code::KeyX,
+        );
+        if mgr.register(hud_hk).is_ok() {
+            self.hud_hotkey = Some(hud_hk);
         }
     }
 
@@ -222,6 +237,41 @@ impl Coordinator {
 
     pub fn active_session(&self) -> Option<&RecordingSessionInfo> {
         self.recorder.as_ref().and_then(RecorderEngine::active_session)
+    }
+
+    pub fn sync_recording_hud_now(&self) {
+        let Some(toast) = &self.toast else {
+            return;
+        };
+        if self.settings.show_recording_hud
+            && let Some(session) = self.active_session()
+            && self.is_recording()
+        {
+            let elapsed_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+            let pulse_on = ((elapsed_ms / 500) % 2) == 0;
+            toast.set_recording_hud(Some((pulse_on, format_ms(elapsed_ms))));
+        } else {
+            toast.set_recording_hud(None);
+        }
+    }
+
+    pub fn toggle_recording_hud(&mut self) {
+        self.settings.show_recording_hud = !self.settings.show_recording_hud;
+        let _ = self.settings.save();
+        self.sync_recording_hud_now();
+        let (title, sub) = if self.settings.show_recording_hud {
+            (
+                "Recording HUD Enabled",
+                format!("Press {} anytime to hide", self.settings.hotkeys.toggle_hud_key),
+            )
+        } else {
+            (
+                "Recording HUD Hidden",
+                format!("Press {} to show again", self.settings.hotkeys.toggle_hud_key),
+            )
+        };
+        self.banner_message = Some(format!("{}: {}", title, sub));
+        self.show_toast(ToastKind::Bookmark, title, sub);
     }
 
     pub fn is_match_waiting_on_server(&self, match_db_id: i64) -> bool {
@@ -270,6 +320,7 @@ impl Coordinator {
                 ),
             );
             self.refresh_library();
+        self.sync_recording_hud_now();
             Ok(true)
         }
     }
@@ -559,6 +610,8 @@ impl Coordinator {
                 && let Err(err) = self.toggle_manual_recording()
             {
                 self.banner_message = Some(format!("Recording error: {}", err));
+            } else if self.hud_hotkey.is_some_and(|h| h.id() == hk.id) {
+                self.toggle_recording_hud();
             }
         }
 
@@ -623,6 +676,7 @@ impl Coordinator {
                                         cmd = UiCommand::HideForInGameStealth;
                                     }
                                     self.refresh_library();
+        self.sync_recording_hud_now();
                                 }
                                 Err(err) => {
                                     self.banner_message =
@@ -663,6 +717,7 @@ impl Coordinator {
                         }
                         let _ = self.db.update_match_summary(&m);
                         self.refresh_library();
+        self.sync_recording_hud_now();
                     }
                 }
                 DetectorEvent::MatchEnded { match_id } => {
@@ -704,6 +759,7 @@ impl Coordinator {
                         clip.title.clone(),
                     );
                     self.refresh_library();
+        self.sync_recording_hud_now();
                 }
                 BackgroundResult::ClipExported(Err(err)) => {
                     self.clip_busy = false;
@@ -723,6 +779,7 @@ impl Coordinator {
                         clip.title.clone(),
                     );
                     self.refresh_library();
+        self.sync_recording_hud_now();
                 }
                 BackgroundResult::HighlightReelCompiled(Err(err)) => {
                     self.clip_busy = false;
@@ -781,6 +838,7 @@ impl Coordinator {
                                 }
                                 let _ = self.db.update_match_summary(&m);
                                 self.refresh_library();
+        self.sync_recording_hud_now();
                             }
                             if manual {
                                 self.banner_message = Some(
@@ -912,6 +970,7 @@ impl Coordinator {
                         let _ = self.db.update_match_summary(&m);
                     }
                     self.refresh_library();
+        self.sync_recording_hud_now();
                 }
             }
         }
@@ -941,6 +1000,18 @@ impl Coordinator {
                     self.sync_match_highlights_async(id, false);
                 }
             }
+        }
+
+        if self.is_recording() {
+            if self
+                .last_hud_update
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(450))
+            {
+                self.last_hud_update = Some(Instant::now());
+                self.sync_recording_hud_now();
+            }
+        } else if self.last_hud_update.take().is_some() {
+            self.sync_recording_hud_now();
         }
 
         cmd
@@ -997,6 +1068,7 @@ impl Coordinator {
             let _ = enforce_storage_quota(&self.db, self.settings.storage.max_storage_gb);
         }
         self.refresh_library();
+        self.sync_recording_hud_now();
         if let Some(id) = auto_sync_id {
             self.server_in_progress_ids.insert(id);
             self.sync_match_highlights_async(id, false);
@@ -1286,6 +1358,7 @@ impl Coordinator {
             );
         }
         self.refresh_library();
+        self.sync_recording_hud_now();
     }
 
     pub fn shutdown(&mut self) {
@@ -1330,12 +1403,14 @@ impl Coordinator {
             hotkey_manager: None,
             bookmark_hotkey: None,
             manual_hotkey: None,
+            hud_hotkey: None,
             toast: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
             compiling_reel_match_ids: HashSet::new(),
             last_backfill_check: None,
+            last_hud_update: None,
             started_instant: Instant::now(),
         }
     }
@@ -1358,8 +1433,8 @@ pub fn open_in_explorer(path: &Path) {
     };
 }
 
-fn parse_hotkey_or(spec: &str, fallback: Code) -> HotKey {
+fn parse_hotkey_or(spec: &str, fallback_mods: Option<Modifiers>, fallback: Code) -> HotKey {
     spec.trim()
         .parse::<HotKey>()
-        .unwrap_or_else(|_| HotKey::new(None, fallback))
+        .unwrap_or_else(|_| HotKey::new(fallback_mods, fallback))
 }
