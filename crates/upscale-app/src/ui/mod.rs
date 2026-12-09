@@ -312,7 +312,7 @@ fn draw_startup_updater_splash(ui: &mut egui::Ui, coord: &Coordinator) {
     ui.ctx().request_repaint_after(Duration::from_millis(45));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(BG_PAGE))
-        .show_inside(ui, |ui| {
+        .show(ui, |ui| {
             let avail = ui.available_rect_before_wrap();
             let card_size = egui::vec2(320.0, 190.0);
             let card_rect = egui::Rect::from_center_size(avail.center(), card_size);

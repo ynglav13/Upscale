@@ -7,8 +7,9 @@ use crate::theme::{
 use crate::ui::AppTab;
 use crate::ui::icons::Icon;
 use crate::ui::widgets::{
-    danger_stop_button, keycap, primary_button, secondary_button, status_pill,
+    danger_stop_button, keycap, primary_button, status_pill,
 };
+use crate::updater::APP_VERSION;
 use chrono::Utc;
 use egui::{CornerRadius, Pos2, RichText, Sense, Stroke, Ui, vec2};
 use riot_detector::SessionLoopState;
@@ -27,6 +28,13 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     RichText::new("Upscale")
                         .font(font_semibold(17.0))
                         .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("v{}", APP_VERSION))
+                        .monospace()
+                        .size(11.5)
+                        .color(TEXT_MUTED),
                 );
                 ui.add_space(16.0);
 

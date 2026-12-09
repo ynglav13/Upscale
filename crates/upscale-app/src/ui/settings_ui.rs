@@ -9,6 +9,7 @@ use crate::ui::widgets::{
     icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
     toggle_switch,
 };
+use crate::updater::APP_VERSION;
 use app_config::{
     AudioCaptureMode, CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec,
 };
@@ -20,6 +21,7 @@ pub enum SettingsTab {
     VideoQuality,
     Audio,
     StorageAndKeys,
+    About,
 }
 
 pub struct SettingsUiState {
@@ -68,6 +70,8 @@ pub fn draw_settings_panel(
             settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
             ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::StorageAndKeys, Icon::HardDrive, "Storage & Hotkeys");
+            ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::About, Icon::StarOutline, "About");
         });
 
     egui::CentralPanel::default()
@@ -94,6 +98,9 @@ pub fn draw_settings_panel(
                                 &mut changed,
                                 &mut hotkeys_changed,
                             );
+                        }
+                        SettingsTab::About => {
+                            draw_about_tab(ui, coord);
                         }
                     }
                 });
@@ -853,6 +860,80 @@ fn draw_storage_and_keys_tab(
                 });
             }
         });
+    });
+}
+
+fn draw_about_tab(ui: &mut Ui, coord: &Coordinator) {
+    page_heading(
+        ui,
+        "About Upscale",
+        "Valorant highlight recorder built in Rust with OBS and NVIDIA NVENC",
+    );
+
+    section_card(ui, "Application", |ui| {
+        setting_row(
+            ui,
+            "Upscale",
+            "Automatic match detection, multi-track capture, highlight reels & instant replay",
+            |ui| {
+                ui.label(
+                    RichText::new(format!("v{}", APP_VERSION))
+                        .monospace()
+                        .size(13.0)
+                        .color(SEMANTIC_POS),
+                );
+            },
+        );
+        divider(ui);
+        setting_row(
+            ui,
+            "Hardware & Tools",
+            "Detected capture encoders and media tools",
+            |ui| {
+                let nvenc_count = coord
+                    .capabilities
+                    .video_encoders
+                    .iter()
+                    .filter(|e| e.hardware)
+                    .count();
+                let ffmpeg_state = if coord.ffmpeg_path.is_some() {
+                    "FFmpeg Ready"
+                } else {
+                    "FFmpeg Missing"
+                };
+                ui.label(
+                    RichText::new(format!("{} HW encoders · {}", nvenc_count, ffmpeg_state))
+                        .monospace()
+                        .size(12.0)
+                        .color(TEXT_SECONDARY),
+                );
+            },
+        );
+        divider(ui);
+        setting_row(
+            ui,
+            "GitHub Repository",
+            "Source code, releases, and automatic updates",
+            |ui| {
+                ui.hyperlink_to(
+                    RichText::new("ynglav13/Upscale")
+                        .size(13.0)
+                        .color(ACCENT_CRIMSON),
+                    "https://github.com/ynglav13/Upscale",
+                );
+            },
+        );
+        divider(ui);
+        setting_row(
+            ui,
+            "App Data Folder",
+            "Database, settings.toml, and cached tools",
+            |ui| {
+                if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
+                    open_in_explorer(&app_config::app_data_dir());
+                }
+            },
+        );
     });
 }
 
