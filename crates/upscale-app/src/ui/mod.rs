@@ -149,7 +149,7 @@ impl UpscaleApp {
             self.last_tray_recording = false;
             self.last_tray_sec = -1;
             let _ = tray.set_icon(Some(self.tray_icon_idle.clone()));
-            let _ = tray.set_tooltip(Some("Upscale — Valorant Highlight Recorder"));
+            let _ = tray.set_tooltip(Some("Upscale"));
             if let Some(item) = &self.menu_status_item {
                 item.set_text("Idle · Ready");
             }
@@ -313,7 +313,7 @@ fn build_system_tray(
 
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("Upscale — Valorant Highlight Recorder")
+        .with_tooltip("Upscale")
         .with_icon(idle_icon)
         .build()
         .ok();

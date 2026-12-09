@@ -1,4 +1,7 @@
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Style, Visuals};
+use egui::{
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, Style, TextStyle,
+    Visuals,
+};
 use std::sync::Arc;
 
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(8, 9, 12);
@@ -15,9 +18,9 @@ pub const ACCENT_CRIMSON_HOVER: Color32 = Color32::from_rgb(255, 92, 105);
 pub const ACCENT_CRIMSON_SOFT: Color32 = Color32::from_rgba_premultiplied(36, 10, 12, 36);
 pub const ACCENT_CRIMSON_BORDER: Color32 = Color32::from_rgba_premultiplied(120, 33, 40, 120);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 245, 248);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(166, 174, 190);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(110, 119, 138);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 250);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(182, 190, 204);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(130, 140, 160);
 
 pub const SIGNAL_REC: Color32 = ACCENT_CRIMSON;
 pub const SEMANTIC_POS: Color32 = Color32::from_rgb(43, 217, 138);
@@ -40,7 +43,9 @@ pub fn font_semibold(size: f32) -> FontId {
 
 pub fn install_theme(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\SegUIVar.ttf")
+        .or_else(|_| std::fs::read(r"C:\Windows\Fonts\segoeui.ttf"))
+    {
         fonts
             .font_data
             .insert("segoe_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
@@ -108,6 +113,14 @@ pub fn install_theme(ctx: &egui::Context) {
     visuals.selection.stroke = Stroke::new(1.0, ACCENT_CRIMSON_BORDER);
 
     style.visuals = visuals;
+    style.text_styles = [
+        (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(19.0, semibold_family())),
+        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+    ]
+    .into();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.interact_size.y = 32.0;
