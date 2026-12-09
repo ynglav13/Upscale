@@ -99,6 +99,17 @@ pub fn find_match_t0_epoch_ms(
     round0_barrier_drop_game_time_ms: Option<i64>,
     buy_phase0_ms: i64,
 ) -> Option<i64> {
+    let barriers = [round0_barrier_drop_game_time_ms, round1_barrier_drop_game_time_ms];
+    find_match_t0_from_rounds(log_path, match_id, &barriers, buy_phase0_ms, false)
+}
+
+pub fn find_match_t0_from_rounds(
+    log_path: &Path,
+    match_id: &str,
+    round_barriers_game_time_ms: &[Option<i64>],
+    buy_phase0_ms: i64,
+    is_respawn_mode: bool,
+) -> Option<i64> {
     if match_id.is_empty() || match_id.starts_with("local_") {
         return None;
     }
@@ -136,9 +147,9 @@ pub fn find_match_t0_epoch_ms(
         if let Some(t0) = find_t0_in_reader(
             BufReader::new(file),
             match_id,
-            round1_barrier_drop_game_time_ms,
-            round0_barrier_drop_game_time_ms,
+            round_barriers_game_time_ms,
             buy_phase0_ms,
+            is_respawn_mode,
         ) {
             return Some(t0);
         }
@@ -153,24 +164,54 @@ pub fn find_t0_in_text(
     round0_barrier_drop_game_time_ms: Option<i64>,
     buy_phase0_ms: i64,
 ) -> Option<i64> {
+    let barriers = [round0_barrier_drop_game_time_ms, round1_barrier_drop_game_time_ms];
     find_t0_in_reader(
         std::io::Cursor::new(text.as_bytes()),
         match_id,
-        round1_barrier_drop_game_time_ms,
-        round0_barrier_drop_game_time_ms,
+        &barriers,
         buy_phase0_ms,
+        false,
     )
+}
+
+pub fn find_t0_in_text_rounds(
+    text: &str,
+    match_id: &str,
+    round_barriers_game_time_ms: &[Option<i64>],
+    buy_phase0_ms: i64,
+    is_respawn_mode: bool,
+) -> Option<i64> {
+    find_t0_in_reader(
+        std::io::Cursor::new(text.as_bytes()),
+        match_id,
+        round_barriers_game_time_ms,
+        buy_phase0_ms,
+        is_respawn_mode,
+    )
+}
+
+fn parse_gameplay_started_server_ms(line: &str) -> Option<(i64, i64)> {
+    if !line.contains("Gameplay started at local time") {
+        return None;
+    }
+    let ts = parse_ue_log_timestamp_ms(line)?;
+    let idx = line.find("(server time ")?;
+    let rest = &line[idx + "(server time ".len()..];
+    let end = rest.find(')')?;
+    let sec: f64 = rest[..end].trim().parse().ok()?;
+    Some((ts, (sec * 1000.0).round() as i64))
 }
 
 fn find_t0_in_reader<R: BufRead>(
     reader: R,
     match_id: &str,
-    round1_barrier_drop_game_time_ms: Option<i64>,
-    round0_barrier_drop_game_time_ms: Option<i64>,
+    round_barriers_game_time_ms: &[Option<i64>],
     buy_phase0_ms: i64,
+    is_respawn_mode: bool,
 ) -> Option<i64> {
     let mut load_done_ms: Option<i64> = None;
     let mut r1_buy_start_ms: Option<i64> = None;
+    let mut barrier_drops: Vec<i64> = Vec::new();
 
     for line in reader.lines() {
         let Ok(line) = line else {
@@ -185,21 +226,37 @@ fn find_t0_in_reader<R: BufRead>(
         if line.contains("Loopstate changed from INGAME to ") {
             break;
         }
-        if line.contains("AcknowledgePossession('") && !line.contains("DefaultPawn") {
-            if let (Some(ld), Some(ts)) = (load_done_ms, parse_ue_log_timestamp_ms(&line))
-                && ts >= ld + 15_000
-            {
-                r1_buy_start_ms = Some(ts);
-                break;
+        if let Some((ts, server_ms)) = parse_gameplay_started_server_ms(&line)
+            && server_ms > 5_000
+        {
+            if is_respawn_mode {
+                return Some(ts - server_ms);
             }
+            barrier_drops.push(ts);
+        }
+        if r1_buy_start_ms.is_none()
+            && line.contains("AcknowledgePossession('")
+            && !line.contains("DefaultPawn")
+            && let (Some(ld), Some(ts)) = (load_done_ms, parse_ue_log_timestamp_ms(&line))
+            && ts >= ld + 15_000
+        {
+            r1_buy_start_ms = Some(ts);
         }
     }
 
-    if let (Some(r1_ts), Some(r1_barrier)) = (r1_buy_start_ms, round1_barrier_drop_game_time_ms) {
-        return Some(r1_ts + 30_000 - r1_barrier);
+    for (idx, drop_ts) in barrier_drops.iter().enumerate() {
+        if let Some(Some(barrier_gt)) = round_barriers_game_time_ms.get(idx) {
+            return Some(drop_ts - barrier_gt);
+        }
     }
-    if let (Some(ld_ts), Some(r0_barrier)) = (load_done_ms, round0_barrier_drop_game_time_ms) {
-        return Some(ld_ts + buy_phase0_ms - r0_barrier);
+
+    let r1_barrier = round_barriers_game_time_ms.get(1).copied().flatten();
+    if let (Some(r1_ts), Some(r1_b)) = (r1_buy_start_ms, r1_barrier) {
+        return Some(r1_ts + 30_000 - r1_b);
+    }
+    let r0_barrier = round_barriers_game_time_ms.first().copied().flatten();
+    if let (Some(ld_ts), Some(r0_b)) = (load_done_ms, r0_barrier) {
+        return Some(ld_ts + buy_phase0_ms - r0_b);
     }
     None
 }
@@ -419,5 +476,41 @@ mod tests {
         .unwrap();
         let expected_r1_buy = parse_ue_log_timestamp_ms("[2026.12.09-12.57.22:250][583]").unwrap();
         assert_eq!(t0, expected_r1_buy + 30_000 - 130_657);
+    }
+
+    #[test]
+    fn computes_exact_t0_from_gameplay_started_for_rounds_and_tdm() {
+        let comp_log = "\
+[2026.12.09-12.22.34:658][528]LogLoadTimeMetrics: Display: [Match Load Times] MatchId: 09adc2fb-e32a-44ec-bc99-8b181574c98b, LoadingScreenTime: 16.77
+[2026.12.09-12.23.19:386][417]LogShooterGameState: Warning: Gameplay started at local time 45.062500 (server time 45.292187)
+[2026.12.09-12.23.57:297][630]LogShooterGameState: Warning: Gameplay started at local time 0.070312 (server time 0.000000)
+[2026.12.09-12.24.27:100][846]LogShooterGameState: Warning: Gameplay started at local time 30.015625 (server time 30.292187)
+";
+        let barriers = [None, Some(125_000)];
+        let comp_t0 = find_t0_in_text_rounds(
+            comp_log,
+            "09adc2fb-e32a-44ec-bc99-8b181574c98b",
+            &barriers,
+            45_000,
+            false,
+        )
+        .unwrap();
+        let expected_r1_drop = parse_ue_log_timestamp_ms("[2026.12.09-12.24.27:100][846]").unwrap();
+        assert_eq!(comp_t0, expected_r1_drop - 125_000);
+
+        let tdm_log = "\
+[2026.12.09-15.42.48:461][ 94]LogLoadTimeMetrics: Display: [Match Load Times] MatchId: ce73ba9b-0f19-4ab6-a3ce-0df33b1ac057, LoadingScreenTime: 15.35
+[2026.12.09-15.43.08:104][ 55]LogShooterGameState: Warning: Gameplay started at local time 20.093750 (server time 20.292187)
+";
+        let tdm_t0 = find_t0_in_text_rounds(
+            tdm_log,
+            "ce73ba9b-0f19-4ab6-a3ce-0df33b1ac057",
+            &[],
+            45_000,
+            true,
+        )
+        .unwrap();
+        let expected_tdm_start = parse_ue_log_timestamp_ms("[2026.12.09-15.43.08:104][ 55]").unwrap();
+        assert_eq!(tdm_t0, expected_tdm_start - 20_292);
     }
 }

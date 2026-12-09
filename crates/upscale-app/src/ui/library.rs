@@ -120,7 +120,11 @@ pub fn draw_library_panel(
                                         star_clicked = true;
                                     }
 
-                                    if !m.score_display.is_empty() {
+                                    if coord.converting_match_ids.contains(&m.id) {
+                                        status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Converting MP4…");
+                                    } else if coord.compiling_reel_match_ids.contains(&m.id) {
+                                        status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Compiling…");
+                                    } else if !m.score_display.is_empty() {
                                         let (bg_t, fg_t) = match m.won {
                                             Some(true) => (SEMANTIC_POS_SOFT, SEMANTIC_POS),
                                             Some(false) => (ACCENT_CRIMSON_SOFT, ACCENT_CRIMSON),

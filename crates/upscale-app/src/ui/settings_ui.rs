@@ -566,6 +566,17 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                         }
                     });
             });
+            divider(ui);
+            setting_row(
+                ui,
+                "Mic Noise Suppression",
+                "Filter keyboard clicks and background fan noise (RNNoise)",
+                |ui| {
+                    *changed |= ui
+                        .checkbox(&mut coord.settings.audio.mic_noise_suppression, "Enabled")
+                        .changed();
+                },
+            );
         }
     });
 

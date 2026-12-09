@@ -374,24 +374,37 @@ pub fn convert_to_compact_mp4(
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let tmp_mp4 = output_mp4.with_extension("converting.mp4");
+    let _ = std::fs::remove_file(&tmp_mp4);
+
     let in_str = input_mkv.to_string_lossy().to_string();
-    let out_str = output_mp4.to_string_lossy().to_string();
+    let tmp_str = tmp_mp4.to_string_lossy().to_string();
 
     let nvenc_ok = silent_cmd(ffmpeg_exe)
         .args([
             "-y",
             "-v",
             "error",
+            "-fflags",
+            "+genpts",
             "-i",
             &in_str,
             "-map",
             "0:v:0",
             "-map",
             "0:a:0?",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-fps_mode",
+            "cfr",
             "-c:v",
             "h264_nvenc",
             "-preset",
             "p5",
+            "-profile:v",
+            "high",
+            "-g",
+            "120",
             "-rc",
             "vbr",
             "-cq",
@@ -404,32 +417,49 @@ pub fn convert_to_compact_mp4(
             "aac",
             "-b:a",
             "128k",
+            "-af",
+            "aresample=async=1:first_pts=0",
             "-movflags",
             "+faststart",
-            &out_str,
+            &tmp_str,
         ])
         .output()
         .is_ok_and(|o| o.status.success());
 
-    if nvenc_ok && std::fs::metadata(output_mp4).is_ok_and(|m| m.len() > 0) {
+    if nvenc_ok && std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
+        if output_mp4.exists() {
+            let _ = std::fs::remove_file(output_mp4);
+        }
+        std::fs::rename(&tmp_mp4, output_mp4)?;
         return Ok(());
     }
+    let _ = std::fs::remove_file(&tmp_mp4);
 
     let x264_out = silent_cmd(ffmpeg_exe)
         .args([
             "-y",
             "-v",
             "error",
+            "-fflags",
+            "+genpts",
             "-i",
             &in_str,
             "-map",
             "0:v:0",
             "-map",
             "0:a:0?",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-fps_mode",
+            "cfr",
             "-c:v",
             "libx264",
             "-preset",
             "veryfast",
+            "-profile:v",
+            "high",
+            "-g",
+            "120",
             "-crf",
             "24",
             "-pix_fmt",
@@ -438,19 +468,27 @@ pub fn convert_to_compact_mp4(
             "aac",
             "-b:a",
             "128k",
+            "-af",
+            "aresample=async=1:first_pts=0",
             "-movflags",
             "+faststart",
-            &out_str,
+            &tmp_str,
         ])
         .output()?;
 
     if !x264_out.status.success() {
+        let _ = std::fs::remove_file(&tmp_mp4);
         let stderr = String::from_utf8_lossy(&x264_out.stderr);
         return Err(anyhow!("FFmpeg MP4 conversion failed: {}", stderr));
     }
-    if std::fs::metadata(output_mp4).is_ok_and(|m| m.len() > 0) {
+    if std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
+        if output_mp4.exists() {
+            let _ = std::fs::remove_file(output_mp4);
+        }
+        std::fs::rename(&tmp_mp4, output_mp4)?;
         Ok(())
     } else {
+        let _ = std::fs::remove_file(&tmp_mp4);
         Err(anyhow!("Converted MP4 file is empty"))
     }
 }

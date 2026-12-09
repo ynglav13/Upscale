@@ -2,7 +2,8 @@ use crate::coordinator::{Coordinator, format_ms, open_in_explorer};
 use crate::player_view::VideoPlayerView;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, ACCENT_CRIMSON_SOFT, BG_CARD, BG_HOVER, BG_RAISED,
-    BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_CYAN, PIN_GOLD, RADIUS_CARD, RADIUS_CONTROL,
+    BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_CYAN, PIN_GOLD, PIN_GOLD_SOFT, RADIUS_CARD,
+    RADIUS_CONTROL,
     RADIUS_TAG, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::hero_art::load_blended_hero_texture;
@@ -383,8 +384,23 @@ fn draw_media_header(
                 .color(TEXT_MUTED),
         );
 
+        let is_converting = match sel {
+            SelectedMedia::Match(id) => coord.converting_match_ids.contains(id),
+            SelectedMedia::Clip(_) => false,
+        };
+        let is_compiling = match sel {
+            SelectedMedia::Match(id) => coord.compiling_reel_match_ids.contains(id),
+            SelectedMedia::Clip(_) => false,
+        };
+        let is_busy_media = is_converting || is_compiling;
+        if is_converting {
+            status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Converting MP4…");
+        } else if is_compiling {
+            status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Compiling…");
+        }
+
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let confirming = tl.pending_delete.as_ref() == Some(sel);
+            let confirming = !is_busy_media && tl.pending_delete.as_ref() == Some(sel);
             if confirming {
                 if ui
                     .add(
@@ -407,8 +423,30 @@ fn draw_media_header(
                     .clicked()
                 {
                     player.unload();
+                    let mut remove_err: Option<String> = None;
                     if path.exists() {
-                        let _ = std::fs::remove_file(path);
+                        for attempt in 0..4 {
+                            match std::fs::remove_file(path) {
+                                Ok(()) => {
+                                    remove_err = None;
+                                    break;
+                                }
+                                Err(e) => {
+                                    remove_err = Some(e.to_string());
+                                    if attempt < 3 {
+                                        std::thread::sleep(std::time::Duration::from_millis(45));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(err) = remove_err
+                        && path.exists()
+                    {
+                        coord.banner_message =
+                            Some(format!("Cannot delete file (in use): {}", err));
+                        tl.pending_delete = None;
+                        return;
                     }
                     match sel {
                         SelectedMedia::Match(id) => {
@@ -423,8 +461,20 @@ fn draw_media_header(
                     coord.refresh_library();
                     return;
                 }
-            } else if icon_square_button(ui, Icon::Trash, TEXT_MUTED, "Delete recording").clicked() {
-                tl.pending_delete = Some(sel.clone());
+            } else {
+                let del_clicked = ui
+                    .add_enabled_ui(!is_busy_media, |ui| {
+                        let tip = if is_busy_media {
+                            "Wait for MP4 conversion to finish before deleting"
+                        } else {
+                            "Delete recording"
+                        };
+                        icon_square_button(ui, Icon::Trash, TEXT_MUTED, tip).clicked()
+                    })
+                    .inner;
+                if del_clicked && !is_busy_media {
+                    tl.pending_delete = Some(sel.clone());
+                }
             }
 
             if icon_square_button(ui, Icon::Folder, TEXT_SECONDARY, "Show in Explorer").clicked() {

@@ -6,8 +6,8 @@ pub mod watcher;
 
 pub use lockfile::{LockfileData, default_lockfile_path, read_lockfile};
 pub use log_info::{
-    ValorantLogInfo, default_shooter_log_path, find_match_t0_epoch_ms, is_shooter_log_fresh,
-    read_shooter_log_info,
+    ValorantLogInfo, default_shooter_log_path, find_match_t0_epoch_ms, find_match_t0_from_rounds,
+    is_shooter_log_fresh, read_shooter_log_info,
 };
 pub use models::{
     MatchDetailsResponse, SessionLoopState, ValorantQueueMode, agent_display_name,

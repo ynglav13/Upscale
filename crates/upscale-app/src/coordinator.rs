@@ -18,7 +18,7 @@ use media_manager::{
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
     ActiveMatchContext, DetectorEvent, MatchSyncStatus, SessionLoopState, WakerCallback,
-    default_shooter_log_path, find_match_t0_epoch_ms, probe_match_details_blocking,
+    default_shooter_log_path, find_match_t0_from_rounds, probe_match_details_blocking,
     spawn_riot_watcher_with_waker,
 };
 use std::collections::{HashMap, HashSet};
@@ -84,7 +84,8 @@ pub struct Coordinator {
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
-    compiling_reel_match_ids: HashSet<i64>,
+    pub compiling_reel_match_ids: HashSet<i64>,
+    pub converting_match_ids: HashSet<i64>,
     last_backfill_check: Option<Instant>,
     last_hud_update: Option<Instant>,
     started_instant: Instant,
@@ -145,6 +146,7 @@ impl Coordinator {
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
             compiling_reel_match_ids: HashSet::new(),
+            converting_match_ids: HashSet::new(),
             last_backfill_check: None,
             last_hud_update: None,
             started_instant: Instant::now(),
@@ -945,6 +947,7 @@ impl Coordinator {
                 } => {
                     self.clip_busy = false;
                     self.compiling_reel_match_ids.remove(&match_db_id);
+                    self.converting_match_ids.remove(&match_db_id);
                     for c in &clips {
                         let _ = self.db.insert_clip(c);
                         self.show_toast(
@@ -1076,6 +1079,7 @@ impl Coordinator {
             && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
             && let Some(ffmpeg) = self.ffmpeg_path.clone()
         {
+            self.converting_match_ids.insert(db_id);
             let tx = self.bg_tx.clone();
             std::thread::spawn(move || {
                 let mp4_path = vod_path.with_extension("mp4");
@@ -1157,9 +1161,16 @@ impl Coordinator {
         self.server_in_progress_ids.remove(&target.id);
         self.expired_unsynced_ids.remove(&target.id);
 
-        let exact_t0 = if details.round_results.len() > 1 {
-            let barrier_of = |round_idx: usize| -> Option<i64> {
-                let rr = details.round_results.get(round_idx)?;
+        let q_lower = details.match_info.queue_id.trim().to_ascii_lowercase();
+        let is_respawn_mode = q_lower == "deathmatch"
+            || q_lower == "hurm"
+            || q_lower == "teamdeathmatch"
+            || details.teams.len() > 2
+            || details.round_results.len() <= 1;
+        let round_barriers: Vec<Option<i64>> = details
+            .round_results
+            .iter()
+            .map(|rr| {
                 let mut kills = if !rr.kills.is_empty() {
                     rr.kills.clone()
                 } else {
@@ -1170,23 +1181,20 @@ impl Coordinator {
                 };
                 kills.sort_by_key(|k| k.game_time);
                 kills.first().map(|k| k.game_time - k.round_time)
-            };
-            let q_lower = details.match_info.queue_id.trim().to_ascii_lowercase();
-            let buy_phase0_ms = if q_lower == "swiftplay" || q_lower == "spikerush" {
-                30_000
-            } else {
-                45_000
-            };
-            find_match_t0_epoch_ms(
-                &default_shooter_log_path(),
-                resolved_match_id,
-                barrier_of(1),
-                barrier_of(0),
-                buy_phase0_ms,
-            )
+            })
+            .collect();
+        let buy_phase0_ms = if q_lower == "swiftplay" || q_lower == "spikerush" {
+            30_000
         } else {
-            None
+            45_000
         };
+        let exact_t0 = find_match_t0_from_rounds(
+            &default_shooter_log_path(),
+            resolved_match_id,
+            &round_barriers,
+            buy_phase0_ms,
+            is_respawn_mode,
+        );
 
         let analyzed = analyze_match_details_with_t0(
             details,
@@ -1254,6 +1262,11 @@ impl Coordinator {
             if !ranges_empty && should_compile_reel {
                 self.clip_busy = true;
                 self.compiling_reel_match_ids.insert(match_db_id);
+            }
+            if vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+                && (capture_mode != CaptureMode::HighlightsOnly || ranges_empty || !should_compile_reel)
+            {
+                self.converting_match_ids.insert(match_db_id);
             }
 
             std::thread::spawn(move || {
@@ -1409,6 +1422,7 @@ impl Coordinator {
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
             compiling_reel_match_ids: HashSet::new(),
+            converting_match_ids: HashSet::new(),
             last_backfill_check: None,
             last_hud_update: None,
             started_instant: Instant::now(),

@@ -143,6 +143,8 @@ pub struct AudioSettings {
     #[serde(default = "default_true")]
     pub capture_game_audio_only: bool,
     pub record_microphone: bool,
+    #[serde(default = "default_true")]
+    pub mic_noise_suppression: bool,
     pub mic_device_id: Option<String>,
     pub game_volume_pct: u32,
     pub mic_volume_pct: u32,
@@ -155,6 +157,7 @@ impl Default for AudioSettings {
             capture_mode: AudioCaptureMode::GameOnly,
             capture_game_audio_only: true,
             record_microphone: true,
+            mic_noise_suppression: true,
             mic_device_id: None,
             game_volume_pct: 100,
             mic_volume_pct: 100,

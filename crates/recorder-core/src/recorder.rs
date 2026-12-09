@@ -16,7 +16,7 @@ use libobs_wrapper::data::ObsDataSetters;
 use libobs_wrapper::enums::ObsBoundsType;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsTransformInfoBuilder, SceneItemTrait};
-use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceBuilder, ObsSourceRef};
+use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceBuilder, ObsSourceRef, ObsSourceTrait};
 use libobs_wrapper::utils::{ObsPath, StartupInfo, StartupPaths};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -186,11 +186,12 @@ impl RecorderEngine {
         let mut has_mic = false;
         if settings.audio.record_microphone {
             has_mic = add_mic_audio(
-                &self.context,
+                &mut self.context,
                 &mut scene,
                 settings.audio.mic_device_id.as_deref(),
                 AudioMixMask::empty().with_mix(mix_combined).with_mix(mix_mic),
                 (settings.audio.mic_volume_pct.min(150) as f32) / 100.0,
+                settings.audio.mic_noise_suppression,
             )?;
         }
 
@@ -356,11 +357,12 @@ fn add_desktop_audio(
 }
 
 fn add_mic_audio(
-    context: &ObsContext,
+    context: &mut ObsContext,
     scene: &mut libobs_wrapper::scenes::ObsSceneRef,
     device_id: Option<&str>,
     mix_mask: AudioMixMask,
     volume: f32,
+    noise_suppression: bool,
 ) -> Result<bool> {
     let Some(mic_type) = context.source_type("wasapi_input_capture")? else {
         return Ok(false);
@@ -373,6 +375,34 @@ fn add_mic_audio(
     if let Ok(v) = LinearVolume::new(volume) {
         let _ = source.set_volume(v);
     }
+    if noise_suppression {
+        attach_mic_noise_suppression(context, &source);
+    }
     scene.add(source)?;
     Ok(true)
+}
+
+fn attach_mic_noise_suppression(context: &mut ObsContext, source: &ObsSourceRef) {
+    let Ok(caps) = context.capabilities() else {
+        return;
+    };
+    let filter_type = caps
+        .filter_types()
+        .iter()
+        .find(|f| f.id() == "noise_suppress_filter_v2" || f.id() == "noise_suppress_filter")
+        .cloned();
+    let Some(ft) = filter_type else {
+        return;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
+        return;
+    };
+    if ft.id() == "noise_suppress_filter_v2" {
+        let _ = f_settings.set_string("method", "rnnoise");
+    } else {
+        let _ = f_settings.set_int("suppress_level", -30);
+    }
+    if let Ok(filter) = context.create_filter(&ft, "upscale_mic_noise_suppress", Some(f_settings)) {
+        let _ = source.apply_filter(&filter);
+    }
 }
