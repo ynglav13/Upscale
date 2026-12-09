@@ -1065,14 +1065,9 @@ impl Coordinator {
                 }
                 BackgroundResult::UpdatePrepared(Ok(prepared)) => {
                     self.pending_update = Some(prepared);
-                    self.update_state = UpdateState::Idle;
-                    self.banner_message =
-                        Some("Update verified and ready to install".to_string());
-                    self.show_toast(
-                        ToastKind::RecordingSaved,
-                        "Update Ready",
-                        "Click Restart & Update in Settings when ready",
-                    );
+                    self.update_state = UpdateState::Downloading;
+                    self.banner_message = Some("Installing update...".to_string());
+                    self.apply_pending_update();
                 }
                 BackgroundResult::UpdatePrepared(Err(err)) => {
                     self.update_state = UpdateState::Error(err.clone());

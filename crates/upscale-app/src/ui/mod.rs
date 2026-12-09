@@ -9,11 +9,15 @@ pub mod widgets;
 
 use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
-use crate::theme::{BG_PAGE, BG_SIDEBAR, HAIRLINE, install_theme};
+use crate::theme::{
+    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY, font_semibold, install_theme,
+};
 use crate::ui::library::draw_library_panel;
 use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
 use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
 use crate::ui::top_bar::draw_top_bar;
+use crate::updater::{APP_VERSION, UpdateState};
 use eframe::egui::{self, Stroke, ViewportCommand};
 use std::time::Duration;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -240,6 +244,14 @@ fn render_main_layout(
     timeline: &mut TimelineState,
     settings_ui: &mut SettingsUiState,
 ) {
+    if matches!(
+        coord.update_state,
+        UpdateState::Checking | UpdateState::Available(_) | UpdateState::Downloading
+    ) {
+        draw_startup_updater_splash(ui, coord);
+        return;
+    }
+
     egui::Panel::top("top_bar")
         .frame(egui::Frame::NONE.fill(BG_SIDEBAR))
         .show(ui, |ui| {
@@ -283,6 +295,60 @@ fn render_main_layout(
             draw_settings_panel(ui, coord, settings_ui);
         }
     }
+}
+
+fn draw_startup_updater_splash(ui: &mut egui::Ui, coord: &Coordinator) {
+    let status_text = if coord.pending_update.is_some() {
+        "Installing update & restarting…".to_string()
+    } else {
+        match &coord.update_state {
+            UpdateState::Checking => "Checking for updates…".to_string(),
+            UpdateState::Available(m) => format!("Starting download v{}…", m.version),
+            UpdateState::Downloading => "Downloading & installing update…".to_string(),
+            _ => "Starting Upscale…".to_string(),
+        }
+    };
+
+    ui.ctx().request_repaint_after(Duration::from_millis(45));
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.fill(BG_PAGE))
+        .show_inside(ui, |ui| {
+            let avail = ui.available_rect_before_wrap();
+            let card_size = egui::vec2(320.0, 190.0);
+            let card_rect = egui::Rect::from_center_size(avail.center(), card_size);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect), |ui| {
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, HAIRLINE))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(28.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("UPSCALE")
+                                    .font(font_semibold(22.0))
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.add_space(18.0);
+                            ui.add(egui::Spinner::new().size(30.0).color(ACCENT_CRIMSON));
+                            ui.add_space(16.0);
+                            ui.label(
+                                egui::RichText::new(status_text)
+                                    .size(13.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(format!("v{}", APP_VERSION))
+                                    .monospace()
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
+                    });
+            });
+        });
 }
 
 fn build_system_tray(

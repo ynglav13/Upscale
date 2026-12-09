@@ -96,14 +96,6 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         ui.add_space(4.0);
                         let codec_label = coord.settings.video.codec.label().replace("NVIDIA ", "");
                         status_pill(ui, Some(SEMANTIC_POS), BG_CARD, TEXT_SECONDARY, &codec_label);
-                        if coord.pending_update.is_some() {
-                            ui.add_space(6.0);
-                            if secondary_button(ui, Some(Icon::Download), "Update Ready")
-                                .clicked()
-                            {
-                                coord.apply_pending_update();
-                            }
-                        }
                     }
                 });
             });

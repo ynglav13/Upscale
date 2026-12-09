@@ -9,7 +9,6 @@ use crate::ui::widgets::{
     icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
     toggle_switch,
 };
-use crate::updater::{APP_VERSION, UpdateState};
 use app_config::{
     AudioCaptureMode, CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec,
 };
@@ -854,68 +853,6 @@ fn draw_storage_and_keys_tab(
                 });
             }
         });
-    });
-
-    ui.add_space(12.0);
-    section_card(ui, "App Updates", |ui| {
-        setting_row(
-            ui,
-            &format!("Current Version (v{})", APP_VERSION),
-            "Checks latest.json and verifies SHA-256 before updating",
-            |ui| {
-                if coord.pending_update.is_some() {
-                    if primary_button(ui, Some(Icon::Download), "Restart & Update").clicked() {
-                        coord.apply_pending_update();
-                    }
-                } else {
-                    match &coord.update_state {
-                        UpdateState::Checking => {
-                            ui.label(
-                                RichText::new("Checking...")
-                                    .size(12.5)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        }
-                        UpdateState::Downloading => {
-                            ui.label(
-                                RichText::new("Downloading & Verifying...")
-                                    .size(12.5)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        }
-                        UpdateState::Available(manifest) => {
-                            let label = format!("Install v{}", manifest.version);
-                            if primary_button(ui, Some(Icon::Download), &label).clicked() {
-                                coord.download_update_async();
-                            }
-                        }
-                        UpdateState::UpToDate => {
-                            ui.label(
-                                RichText::new("Up to date")
-                                    .size(12.5)
-                                    .color(SEMANTIC_POS),
-                            );
-                            if secondary_button(ui, Some(Icon::Refresh), "Check").clicked() {
-                                coord.check_for_updates_async();
-                            }
-                        }
-                        UpdateState::Error(err) => {
-                            ui.label(RichText::new(err).size(12.0).color(SIGNAL_REC));
-                            if secondary_button(ui, Some(Icon::Refresh), "Retry").clicked() {
-                                coord.check_for_updates_async();
-                            }
-                        }
-                        UpdateState::Idle => {
-                            if secondary_button(ui, Some(Icon::Refresh), "Check for Updates")
-                                .clicked()
-                            {
-                                coord.check_for_updates_async();
-                            }
-                        }
-                    }
-                }
-            },
-        );
     });
 }
 

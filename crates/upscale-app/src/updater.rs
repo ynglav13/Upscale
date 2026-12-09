@@ -62,7 +62,7 @@ pub fn check_for_updates_blocking(manifest_url: &str) -> Result<Option<UpdateMan
         .build()?;
     let manifest: UpdateManifest = rt.block_on(async {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(6))
             .build()?;
         let text = client.get(url).send().await?.error_for_status()?.text().await?;
         let clean = text.trim_start_matches('\u{feff}').trim();
