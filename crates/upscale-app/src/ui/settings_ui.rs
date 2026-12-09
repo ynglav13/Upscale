@@ -128,6 +128,11 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
                 "Automatically exports kill highlights as MP4 clips and deletes the full VOD",
             ),
             (
+                CaptureMode::InstantReplay,
+                "Instant Replay Buffer",
+                "Keeps the last 30-90s in RAM and saves only when you press your Bookmark hotkey",
+            ),
+            (
                 CaptureMode::Manual,
                 "Manual Only",
                 "Never auto-record; only capture when you trigger Record or press the hotkey",
@@ -143,6 +148,28 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
                 coord.settings.capture_mode = mode;
                 *changed = true;
             }
+        }
+        if coord.settings.capture_mode == CaptureMode::InstantReplay {
+            ui.add_space(10.0);
+            setting_row(
+                ui,
+                "Replay Buffer Length",
+                "Rolling duration kept in memory during matches",
+                |ui| {
+                    for sec in [30u32, 45, 60, 90] {
+                        if ui
+                            .selectable_label(
+                                coord.settings.storage.replay_buffer_sec == sec,
+                                format!("{}s", sec),
+                            )
+                            .clicked()
+                        {
+                            coord.settings.storage.replay_buffer_sec = sec;
+                            *changed = true;
+                        }
+                    }
+                },
+            );
         }
     });
 
@@ -690,6 +717,31 @@ fn draw_storage_and_keys_tab(
             "Auto-compile Match Highlight Reel",
             "Automatically stitches all kills, multi-kills, clutches, and aces into one MP4 video after each match",
             &mut coord.settings.storage.auto_export_highlight_reel,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
+            "Smooth Reel Transitions",
+            "Adds short fade transitions between highlight segments in compiled reels",
+            &mut coord.settings.storage.reel_crossfade,
+        );
+        divider(ui);
+        setting_row(
+            ui,
+            "Discord Webhook URL",
+            "Optional webhook for 1-click clip upload (files under 25 MB)",
+            |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut coord.settings.storage.discord_webhook_url)
+                            .desired_width(240.0)
+                            .hint_text("https://discord.com/api/webhooks/..."),
+                    )
+                    .changed()
+                {
+                    *changed = true;
+                }
+            },
         );
     });
 

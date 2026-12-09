@@ -5,6 +5,7 @@ pub static NvOptimusEnablement: u32 = 1;
 
 mod coordinator;
 mod player_view;
+mod share;
 mod theme;
 mod ui;
 mod updater;

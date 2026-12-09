@@ -281,6 +281,22 @@ pub fn draw_library_panel(
                                         .color(TEXT_SECONDARY),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .small_button("Copy")
+                                        .on_hover_text("Copy clip to clipboard (Ctrl+V in Discord)")
+                                        .clicked()
+                                    {
+                                        if let Err(e) = crate::share::copy_file_to_clipboard(
+                                            std::path::Path::new(&c.file_path),
+                                        ) {
+                                            coord.banner_message = Some(format!("Copy failed: {}", e));
+                                        } else {
+                                            coord.banner_message = Some(
+                                                "Clip copied to clipboard — Ctrl+V in Discord!"
+                                                    .to_string(),
+                                            );
+                                        }
+                                    }
                                     ui.label(
                                         RichText::new(format_timestamp(c.created_at_ms))
                                             .monospace()

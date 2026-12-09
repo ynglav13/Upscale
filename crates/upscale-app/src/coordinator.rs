@@ -11,9 +11,9 @@ use chrono::Utc;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use media_manager::{
-    analyze_match_details_with_t0, build_merged_highlight_ranges, compile_highlight_reel,
-    convert_to_compact_mp4, cut_clip_accurate, download_ffmpeg_blocking, enforce_storage_quota,
-    find_ffmpeg_exe, total_recordings_bytes,
+    ClipExportOptions, analyze_match_details_with_t0, build_merged_highlight_ranges,
+    compile_highlight_reel_with_options, convert_to_compact_mp4, cut_clip_with_options,
+    download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe, total_recordings_bytes,
 };
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
@@ -45,6 +45,8 @@ pub enum BackgroundResult {
         deleted_vod: Option<PathBuf>,
         remuxed_vod: Option<PathBuf>,
     },
+    ReplaySaved(Result<(PathBuf, i64, String, String, String), String>),
+    DiscordShared(Result<String, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +90,8 @@ pub struct Coordinator {
     pub converting_match_ids: HashSet<i64>,
     last_backfill_check: Option<Instant>,
     last_hud_update: Option<Instant>,
+    last_health_sample: Option<(Instant, u64)>,
+    current_obs_fps: Option<f64>,
     started_instant: Instant,
 }
 
@@ -149,6 +153,8 @@ impl Coordinator {
             converting_match_ids: HashSet::new(),
             last_backfill_check: None,
             last_hud_update: None,
+            last_health_sample: None,
+            current_obs_fps: None,
             started_instant: Instant::now(),
         };
 
@@ -241,17 +247,53 @@ impl Coordinator {
         self.recorder.as_ref().and_then(RecorderEngine::active_session)
     }
 
-    pub fn sync_recording_hud_now(&self) {
+    pub fn is_replay_active(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(RecorderEngine::is_replay_active)
+    }
+
+    pub fn sync_recording_hud_now(&mut self) {
         let Some(toast) = &self.toast else {
             return;
         };
+        if self.is_recording() {
+            if let Some(health) = self.recorder.as_ref().and_then(|r| r.health_stats()) {
+                let now = Instant::now();
+                if let Some((prev_t, prev_f)) = self.last_health_sample {
+                    let dt = now.duration_since(prev_t).as_secs_f64();
+                    if dt >= 0.4 {
+                        let df = health.total_frames.saturating_sub(prev_f);
+                        self.current_obs_fps = Some((df as f64) / dt);
+                        self.last_health_sample = Some((now, health.total_frames));
+                    }
+                } else {
+                    self.last_health_sample = Some((now, health.total_frames));
+                }
+            }
+        } else {
+            self.last_health_sample = None;
+            self.current_obs_fps = None;
+        }
+
         if self.settings.show_recording_hud
             && let Some(session) = self.active_session()
             && self.is_recording()
         {
             let elapsed_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
             let pulse_on = ((elapsed_ms / 500) % 2) == 0;
-            toast.set_recording_hud(Some((pulse_on, format_ms(elapsed_ms))));
+            let prefix = if self.is_replay_active() { "BUF" } else { "REC" };
+            let text = if let Some(fps) = self.current_obs_fps {
+                let target = self.settings.video.fps as f64;
+                if fps > 1.0 && fps < target * 0.85 {
+                    format!("{} {} · {:.0}fps!", prefix, format_ms(elapsed_ms), fps)
+                } else {
+                    format!("{} {} · {:.0}fps", prefix, format_ms(elapsed_ms), fps)
+                }
+            } else {
+                format!("{} {}", prefix, format_ms(elapsed_ms))
+            };
+            toast.set_recording_hud(Some((pulse_on, text)));
         } else {
             toast.set_recording_hud(None);
         }
@@ -328,6 +370,10 @@ impl Coordinator {
     }
 
     pub fn add_live_bookmark(&mut self) {
+        if self.is_replay_active() {
+            self.save_instant_replay();
+            return;
+        }
         let Some(session) = self
             .recorder
             .as_ref()
@@ -424,13 +470,68 @@ impl Coordinator {
         }
     }
 
-    pub fn export_clip_async(
+    pub fn save_instant_replay(&mut self) {
+        let Some(replay) = self.recorder.as_ref().and_then(|r| r.replay_handle()) else {
+            return;
+        };
+        let duration_ms = (self.settings.storage.replay_buffer_sec as i64) * 1000;
+        let map_name = self
+            .active_match
+            .as_ref()
+            .map(|m| m.map_name.clone())
+            .unwrap_or_else(|| "Instant Replay".to_string());
+        let game_mode = self
+            .active_match
+            .as_ref()
+            .map(|m| m.queue_mode.display_name().to_string())
+            .unwrap_or_else(|| "Replay".to_string());
+        let agent_name = self
+            .active_match
+            .as_ref()
+            .map(|m| m.agent_name.clone())
+            .unwrap_or_else(|| "Valorant".to_string());
+        let tx = self.bg_tx.clone();
+        self.banner_message = Some("Saving Instant Replay...".to_string());
+        self.show_toast(ToastKind::Bookmark, "Saving Replay...", "Writing buffer to disk");
+        std::thread::spawn(move || {
+            let res = replay
+                .save_buffer()
+                .map(|p| (p.to_path_buf(), duration_ms, map_name, game_mode, agent_name))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::ReplaySaved(res));
+        });
+    }
+
+    pub fn share_clip_to_discord_async(&mut self, file_path: PathBuf, title: String) {
+        let webhook = self.settings.storage.discord_webhook_url.clone();
+        if webhook.trim().is_empty() {
+            self.banner_message =
+                Some("Set Discord Webhook URL in Settings -> Storage & Hotkeys".to_string());
+            self.show_toast(
+                ToastKind::Warning,
+                "Webhook Not Set",
+                "Configure Discord Webhook in Settings",
+            );
+            return;
+        }
+        let tx = self.bg_tx.clone();
+        self.banner_message = Some(format!("Uploading {} to Discord...", title));
+        std::thread::spawn(move || {
+            let res = crate::share::upload_to_discord_webhook(&webhook, &file_path, &title)
+                .map(|_| title)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::DiscordShared(res));
+        });
+    }
+
+    pub fn export_clip_with_options_async(
         &mut self,
         match_db_id: Option<i64>,
         source_video: PathBuf,
         title: String,
         start_ms: i64,
         end_ms: i64,
+        opts: ClipExportOptions,
     ) {
         let Some(ffmpeg) = self.ffmpeg_path.clone() else {
             self.banner_message =
@@ -455,7 +556,7 @@ impl Coordinator {
         self.show_toast(ToastKind::Bookmark, "Cutting Clip...", title.clone());
 
         std::thread::spawn(move || {
-            let res = cut_clip_accurate(&ffmpeg, &source_video, &out_path, start_ms, end_ms)
+            let res = cut_clip_with_options(&ffmpeg, &source_video, &out_path, start_ms, end_ms, opts)
                 .map(|_| {
                     let size = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
                     ClipRecord {
@@ -541,8 +642,13 @@ impl Coordinator {
             format!("{} · {} clips", m.map_name, ranges.len()),
         );
 
+        let crossfade = self.settings.storage.reel_crossfade;
         std::thread::spawn(move || {
-            let res = compile_highlight_reel(&ffmpeg, &vod_path, &out_path, &ranges)
+            let opts = ClipExportOptions {
+                crossfade,
+                ..ClipExportOptions::default()
+            };
+            let res = compile_highlight_reel_with_options(&ffmpeg, &vod_path, &out_path, &ranges, opts)
                 .map(|compiled_ms| {
                     let size = std::fs::metadata(&out_path).map(|meta| meta.len()).unwrap_or(0);
                     ClipRecord {
@@ -633,6 +739,38 @@ impl Coordinator {
                     let should_record = self.settings.capture_mode != CaptureMode::Manual
                         && ctx.queue_mode.is_enabled(&self.settings.modes);
                     if should_record && !self.is_recording() {
+                        if self.settings.capture_mode == CaptureMode::InstantReplay {
+                            if let Some(rec) = &mut self.recorder {
+                                match rec.start_replay_buffer(
+                                    &self.settings,
+                                    &self.settings.storage.recordings_dir,
+                                    true,
+                                    None,
+                                ) {
+                                    Ok(session) => {
+                                        self.active_match_db_id = None;
+                                        self.show_toast(
+                                            ToastKind::RecordingStarted,
+                                            "Replay Buffer Active",
+                                            format!(
+                                                "{} ({}s) · Press {} to save clip",
+                                                crate::theme::friendly_encoder_name(&session.encoder_id),
+                                                self.settings.storage.replay_buffer_sec,
+                                                self.settings.hotkeys.bookmark_key
+                                            ),
+                                        );
+                                        if self.settings.stealth_in_game {
+                                            cmd = UiCommand::HideForInGameStealth;
+                                        }
+                                        self.sync_recording_hud_now();
+                                    }
+                                    Err(err) => {
+                                        self.banner_message =
+                                            Some(format!("Replay buffer failed: {}", err));
+                                    }
+                                }
+                            }
+                        } else {
                         let stamp = Utc::now().format("%Y%m%d_%H%M%S");
                         let file_name = format!(
                             "valorant_{}_{}.mkv",
@@ -678,7 +816,7 @@ impl Coordinator {
                                         cmd = UiCommand::HideForInGameStealth;
                                     }
                                     self.refresh_library();
-        self.sync_recording_hud_now();
+                                    self.sync_recording_hud_now();
                                 }
                                 Err(err) => {
                                     self.banner_message =
@@ -690,6 +828,7 @@ impl Coordinator {
                                     );
                                 }
                             }
+                        }
                         }
                     } else if !should_record && self.settings.capture_mode != CaptureMode::Manual {
                         self.show_toast(
@@ -973,7 +1112,70 @@ impl Coordinator {
                         let _ = self.db.update_match_summary(&m);
                     }
                     self.refresh_library();
-        self.sync_recording_hud_now();
+                    self.sync_recording_hud_now();
+                }
+                BackgroundResult::ReplaySaved(Ok((vod_path, duration_ms, map_name, game_mode, agent_name))) => {
+                    let size = std::fs::metadata(&vod_path).map(|m| m.len()).unwrap_or(0);
+                    let now_ms = Utc::now().timestamp_millis();
+                    let rec = MatchRecord {
+                        id: 0,
+                        match_id: format!("replay_{}", now_ms),
+                        map_name: map_name.clone(),
+                        game_mode,
+                        agent_name,
+                        score_display: "Replay".to_string(),
+                        won: None,
+                        kills: 0,
+                        deaths: 0,
+                        assists: 0,
+                        video_path: vod_path.to_string_lossy().to_string(),
+                        started_at_ms: now_ms,
+                        duration_ms,
+                        file_size_bytes: size,
+                        starred: false,
+                        is_manual: true,
+                    };
+                    if let Ok(db_id) = self.db.insert_match(&rec)
+                        && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+                        && let Some(ffmpeg) = self.ffmpeg_path.clone()
+                    {
+                        self.converting_match_ids.insert(db_id);
+                        let tx = self.bg_tx.clone();
+                        std::thread::spawn(move || {
+                            let mp4_path = vod_path.with_extension("mp4");
+                            let remuxed_vod = if convert_to_compact_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
+                                let _ = std::fs::remove_file(&vod_path);
+                                Some(mp4_path)
+                            } else {
+                                None
+                            };
+                            let _ = tx.send(BackgroundResult::AutoHighlightsProcessed {
+                                match_db_id: db_id,
+                                clips: Vec::new(),
+                                deleted_vod: None,
+                                remuxed_vod,
+                            });
+                        });
+                    }
+                    self.banner_message = Some(format!("Instant Replay saved ({})", map_name));
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "Replay Saved",
+                        format!("{} · {}s", map_name, duration_ms / 1000),
+                    );
+                    self.refresh_library();
+                }
+                BackgroundResult::ReplaySaved(Err(err)) => {
+                    self.banner_message = Some(format!("Replay save failed: {}", err));
+                    self.show_toast(ToastKind::Warning, "Replay Failed", err);
+                }
+                BackgroundResult::DiscordShared(Ok(title)) => {
+                    self.banner_message = Some(format!("Shared to Discord: {}", title));
+                    self.show_toast(ToastKind::RecordingSaved, "Shared to Discord", title);
+                }
+                BackgroundResult::DiscordShared(Err(err)) => {
+                    self.banner_message = Some(format!("Discord share failed: {}", err));
+                    self.show_toast(ToastKind::Warning, "Discord Share Failed", err);
                 }
             }
         }
@@ -1251,6 +1453,7 @@ impl Coordinator {
             && (capture_mode == CaptureMode::HighlightsOnly
                 || self.settings.storage.auto_export_highlight_reel);
 
+        let crossfade = self.settings.storage.reel_crossfade;
         if let Some(ffmpeg) = ffmpeg
             && ((!ranges_empty && should_compile_reel) || convert_mp4)
         {
@@ -1290,8 +1493,12 @@ impl Coordinator {
                         safe_map,
                         Utc::now().format("%Y%m%d_%H%M%S")
                     ));
+                    let opts = ClipExportOptions {
+                        crossfade,
+                        ..ClipExportOptions::default()
+                    };
                     if let Ok(compiled_ms) =
-                        compile_highlight_reel(&ffmpeg, &vod_path, &reel_mp4, &ranges)
+                        compile_highlight_reel_with_options(&ffmpeg, &vod_path, &reel_mp4, &ranges, opts)
                     {
                         let size = std::fs::metadata(&reel_mp4).map(|m| m.len()).unwrap_or(0);
                         let title = if kills > 0 {
@@ -1425,6 +1632,8 @@ impl Coordinator {
             converting_match_ids: HashSet::new(),
             last_backfill_check: None,
             last_hud_update: None,
+            last_health_sample: None,
+            current_obs_fps: None,
             started_instant: Instant::now(),
         }
     }

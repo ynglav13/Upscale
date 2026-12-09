@@ -43,6 +43,9 @@ pub struct TimelineState {
     pub hero_load_attempted: bool,
     pub previewing_trim: bool,
     pub last_drag_seek: Option<Instant>,
+    pub export_game_audio: bool,
+    pub export_mic_audio: bool,
+    pub export_vertical_9_16: bool,
 }
 
 impl Default for TimelineState {
@@ -63,6 +66,9 @@ impl Default for TimelineState {
             hero_load_attempted: false,
             previewing_trim: false,
             last_drag_seek: None,
+            export_game_audio: true,
+            export_mic_audio: true,
+            export_vertical_9_16: false,
         }
     }
 }
@@ -479,6 +485,29 @@ fn draw_media_header(
 
             if icon_square_button(ui, Icon::Folder, TEXT_SECONDARY, "Show in Explorer").clicked() {
                 open_in_explorer(path);
+            }
+
+            if matches!(sel, SelectedMedia::Clip(_)) {
+                if secondary_button(ui, None, "Discord")
+                    .on_hover_text("Upload clip to Discord Webhook")
+                    .clicked()
+                {
+                    coord.share_clip_to_discord_async(path.to_path_buf(), title.to_string());
+                }
+                if secondary_button(ui, None, "Copy")
+                    .on_hover_text("Copy clip file to clipboard (Ctrl+V in Discord)")
+                    .clicked()
+                {
+                    match crate::share::copy_file_to_clipboard(path) {
+                        Ok(()) => {
+                            coord.banner_message =
+                                Some("Clip copied to clipboard — Ctrl+V in Discord!".to_string());
+                        }
+                        Err(e) => {
+                            coord.banner_message = Some(format!("Copy failed: {}", e));
+                        }
+                    }
+                }
             }
 
             if let SelectedMedia::Match(id) = sel {
@@ -927,13 +956,40 @@ fn draw_transport_and_export_bar(
                     if primary_button(ui, Some(Icon::Scissors), cut_label).clicked()
                         && !coord.clip_busy
                     {
-                        coord.export_clip_async(
+                        let opts = media_manager::ClipExportOptions {
+                            include_game_audio: tl.export_game_audio,
+                            include_mic_audio: tl.export_mic_audio,
+                            mic_gain: 1.0,
+                            vertical_9_16: tl.export_vertical_9_16,
+                            crossfade: coord.settings.storage.reel_crossfade,
+                        };
+                        coord.export_clip_with_options_async(
                             match_db_id,
                             path.clone(),
                             tl.clip_title.clone(),
                             tl.trim_in_ms,
                             tl.trim_out_ms,
+                            opts,
                         );
+                    }
+
+                    if small_chip_button(ui, "9:16", tl.export_vertical_9_16)
+                        .on_hover_text("Export vertical 9:16 video for TikTok / Shorts")
+                        .clicked()
+                    {
+                        tl.export_vertical_9_16 = !tl.export_vertical_9_16;
+                    }
+                    if small_chip_button(ui, "Mic", tl.export_mic_audio)
+                        .on_hover_text("Include Microphone track when exporting")
+                        .clicked()
+                    {
+                        tl.export_mic_audio = !tl.export_mic_audio;
+                    }
+                    if small_chip_button(ui, "Game", tl.export_game_audio)
+                        .on_hover_text("Include Game audio track when exporting")
+                        .clicked()
+                    {
+                        tl.export_game_audio = !tl.export_game_audio;
                     }
 
                     ui.add(

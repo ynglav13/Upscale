@@ -3,7 +3,8 @@ pub mod highlights;
 pub mod storage;
 
 pub use clipper::{
-    compile_highlight_reel, convert_to_compact_mp4, cut_clip_accurate, cut_clip_stream_copy,
+    ClipExportOptions, compile_highlight_reel, compile_highlight_reel_with_options,
+    convert_to_compact_mp4, cut_clip_accurate, cut_clip_stream_copy, cut_clip_with_options,
     download_ffmpeg_async, download_ffmpeg_blocking, find_ffmpeg_exe, remux_to_mp4, tools_dir,
 };
 pub use highlights::{

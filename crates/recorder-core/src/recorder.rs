@@ -10,15 +10,20 @@ use libobs_simple::sources::windows::{
 };
 use libobs_wrapper::context::ObsContext;
 use libobs_wrapper::data::audio::{AudioEncoderSlot, AudioMixIndex, AudioMixMask, LinearVolume};
-use libobs_wrapper::data::output::{ObsOutputPipeline, ObsOutputTrait};
+use libobs_wrapper::data::output::{
+    ObsOutputPipeline, ObsOutputStatisticsExt, ObsOutputTrait, ObsReplayBufferOutputRef,
+};
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
 use libobs_wrapper::data::ObsDataSetters;
+use libobs_wrapper::encoders::audio::ObsAudioEncoder;
+use libobs_wrapper::encoders::video::ObsVideoEncoder;
 use libobs_wrapper::enums::ObsBoundsType;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsTransformInfoBuilder, SceneItemTrait};
 use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceBuilder, ObsSourceRef, ObsSourceTrait};
-use libobs_wrapper::utils::{ObsPath, StartupInfo, StartupPaths};
+use libobs_wrapper::utils::{ObsPath, OutputInfo, StartupInfo, StartupPaths};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -29,9 +34,17 @@ pub struct RecordingSessionInfo {
     pub capture_source: String,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecorderHealthStats {
+    pub total_frames: u64,
+    pub total_bytes: u64,
+    pub is_replay: bool,
+}
+
 pub struct RecorderEngine {
     context: ObsContext,
     active_pipeline: Option<ObsOutputPipeline>,
+    active_replay: Option<ObsReplayBufferOutputRef>,
     active_session: Option<RecordingSessionInfo>,
 }
 
@@ -41,6 +54,7 @@ impl RecorderEngine {
         Ok(Self {
             context,
             active_pipeline: None,
+            active_replay: None,
             active_session: None,
         })
     }
@@ -54,26 +68,57 @@ impl RecorderEngine {
             .as_ref()
             .and_then(|p| p.is_active().ok())
             .unwrap_or(false)
+            || self.is_replay_active()
+    }
+
+    pub fn is_replay_active(&self) -> bool {
+        self.active_replay
+            .as_ref()
+            .and_then(|r| r.is_active().ok())
+            .unwrap_or(false)
+    }
+
+    pub fn replay_handle(&self) -> Option<ObsReplayBufferOutputRef> {
+        self.active_replay.clone()
+    }
+
+    pub fn health_stats(&self) -> Option<RecorderHealthStats> {
+        if let Some(p) = &self.active_pipeline
+            && let Ok(snap) = p.output().status_snapshot()
+        {
+            return Some(RecorderHealthStats {
+                total_frames: snap.total_output_frames,
+                total_bytes: snap.total_bytes.value().copied().unwrap_or(0),
+                is_replay: false,
+            });
+        }
+        if let Some(r) = &self.active_replay
+            && let Ok(snap) = r.status_snapshot()
+        {
+            return Some(RecorderHealthStats {
+                total_frames: snap.total_output_frames,
+                total_bytes: snap.total_bytes.value().copied().unwrap_or(0),
+                is_replay: true,
+            });
+        }
+        None
     }
 
     pub fn active_session(&self) -> Option<&RecordingSessionInfo> {
         self.active_session.as_ref()
     }
 
-    pub fn start_recording(
+    fn setup_capture_scene_and_encoders(
         &mut self,
         settings: &AppSettings,
-        output_path: &Path,
         prefer_valorant: bool,
         fallback_window: Option<&CapturableWindow>,
-    ) -> Result<RecordingSessionInfo> {
-        if self.is_recording() {
-            return Err(anyhow!("Phien quay dang hoat dong"));
-        }
-
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+    ) -> Result<(
+        String,
+        String,
+        Arc<ObsVideoEncoder>,
+        Vec<Arc<ObsAudioEncoder>>,
+    )> {
 
         let target_window = if prefer_valorant {
             find_valorant_window().or_else(|| fallback_window.cloned())
@@ -212,6 +257,33 @@ impl RecorderEngine {
         let enc_combined = create_aac_encoder(&self.context, &aac_type, "upscale_aac_0", audio_bitrate, mix_combined)?;
         let enc_game = create_aac_encoder(&self.context, &aac_type, "upscale_aac_1", audio_bitrate, mix_game)?;
 
+        let mut audio_encoders = vec![enc_combined, enc_game];
+        if has_mic {
+            let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
+            audio_encoders.push(enc_mic);
+        }
+
+        Ok((capture_source_label, encoder_id, video_encoder, audio_encoders))
+    }
+
+    pub fn start_recording(
+        &mut self,
+        settings: &AppSettings,
+        output_path: &Path,
+        prefer_valorant: bool,
+        fallback_window: Option<&CapturableWindow>,
+    ) -> Result<RecordingSessionInfo> {
+        if self.is_recording() {
+            return Err(anyhow!("Phien quay dang hoat dong"));
+        }
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
+            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window)?;
+
+        let caps = self.context.capabilities()?;
         let output_type = caps
             .outputs()
             .iter()
@@ -225,13 +297,10 @@ impl RecorderEngine {
         let mut pipeline = self
             .context
             .output_pipeline(&output_type, format!("upscale_out_{}", Utc::now().timestamp_millis()), Some(out_settings))
-            .video_encoder(video_encoder)
-            .audio_encoder_at_slot(AudioEncoderSlot::new(0).map_err(|e| anyhow!("{e}"))?, enc_combined)
-            .audio_encoder_at_slot(AudioEncoderSlot::new(1).map_err(|e| anyhow!("{e}"))?, enc_game);
+            .video_encoder(video_encoder);
 
-        if has_mic {
-            let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
-            pipeline = pipeline.audio_encoder_at_slot(AudioEncoderSlot::new(2).map_err(|e| anyhow!("{e}"))?, enc_mic);
+        for (idx, enc) in audio_encoders.into_iter().enumerate() {
+            pipeline = pipeline.audio_encoder_at_slot(AudioEncoderSlot::new(idx).map_err(|e| anyhow!("{e}"))?, enc);
         }
 
         let built = pipeline.build()?;
@@ -248,7 +317,67 @@ impl RecorderEngine {
         Ok(info)
     }
 
+    pub fn start_replay_buffer(
+        &mut self,
+        settings: &AppSettings,
+        output_dir: &Path,
+        prefer_valorant: bool,
+        fallback_window: Option<&CapturableWindow>,
+    ) -> Result<RecordingSessionInfo> {
+        if self.is_recording() {
+            return Err(anyhow!("Phien quay dang hoat dong"));
+        }
+        std::fs::create_dir_all(output_dir)?;
+
+        let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
+            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window)?;
+
+        let caps = self.context.capabilities()?;
+        let replay_type = caps
+            .outputs()
+            .iter()
+            .find(|o| o.id() == "replay_buffer")
+            .cloned()
+            .ok_or_else(|| anyhow!("Khong tim thay replay_buffer trong OBS"))?;
+
+        let mut out_settings = replay_type.default_settings_mut()?;
+        out_settings.set_string("directory", ObsPath::new(output_dir.to_string_lossy().as_ref()).build())?;
+        out_settings.set_string("format", "Replay_%CCYY%MM%DD_%hh%mm%ss")?;
+        out_settings.set_string("extension", "mkv")?;
+        out_settings.set_int("max_time_sec", settings.storage.replay_buffer_sec.clamp(15, 300) as i64)?;
+        out_settings.set_int("max_size_mb", 2048)?;
+
+        let replay = self.context.replay_buffer(OutputInfo::new(
+            "replay_buffer",
+            format!("upscale_replay_{}", Utc::now().timestamp_millis()),
+            Some(out_settings),
+            None,
+        ))?;
+
+        replay.set_video_encoder(video_encoder)?;
+        for (idx, enc) in audio_encoders.into_iter().enumerate() {
+            replay.set_audio_encoder(enc, idx)?;
+        }
+        replay.start()?;
+
+        let info = RecordingSessionInfo {
+            output_path: output_dir.to_path_buf(),
+            started_at_epoch_ms: Utc::now().timestamp_millis(),
+            encoder_id,
+            capture_source: format!("{} · Replay Buffer", capture_source_label),
+        };
+        self.active_replay = Some(replay);
+        self.active_session = Some(info.clone());
+        Ok(info)
+    }
+
     pub fn stop_recording(&mut self) -> Result<Option<RecordingSessionInfo>> {
+        if let Some(replay) = self.active_replay.take() {
+            if replay.is_active().unwrap_or(false) {
+                replay.stop_with_timeout(Duration::from_secs(10))?;
+            }
+            return Ok(self.active_session.take());
+        }
         let Some(pipeline) = self.active_pipeline.take() else {
             return Ok(self.active_session.take());
         };

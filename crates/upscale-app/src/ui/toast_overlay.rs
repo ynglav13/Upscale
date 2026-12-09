@@ -21,7 +21,7 @@ use windows::core::PCWSTR;
 
 const TOAST_W: i32 = 344;
 const TOAST_H: i32 = 68;
-const HUD_W: i32 = 122;
+const HUD_W: i32 = 178;
 const HUD_H: i32 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,7 +673,7 @@ fn paint_hud_bitmap(
     let w = HUD_W as usize;
     let h = HUD_H as usize;
     let len = w * h * 4;
-    let label = format!("REC  {}", elapsed_str);
+    let label = elapsed_str;
 
     unsafe {
         std::ptr::write_bytes(text_bits, 0, len);

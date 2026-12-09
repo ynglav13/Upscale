@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub enum CaptureMode {
     FullMatch,
     HighlightsOnly,
+    InstantReplay,
     Manual,
 }
 
@@ -204,6 +205,12 @@ pub struct StorageSettings {
     pub auto_convert_mp4: bool,
     #[serde(default = "default_true")]
     pub auto_export_highlight_reel: bool,
+    #[serde(default = "default_true")]
+    pub reel_crossfade: bool,
+    #[serde(default = "default_replay_buffer_sec")]
+    pub replay_buffer_sec: u32,
+    #[serde(default)]
+    pub discord_webhook_url: String,
     pub highlight_lead_in_sec: f32,
     pub highlight_lead_out_sec: f32,
     pub merge_gap_sec: f32,
@@ -211,6 +218,10 @@ pub struct StorageSettings {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_replay_buffer_sec() -> u32 {
+    45
 }
 
 impl Default for StorageSettings {
@@ -221,6 +232,9 @@ impl Default for StorageSettings {
             auto_cleanup: true,
             auto_convert_mp4: true,
             auto_export_highlight_reel: true,
+            reel_crossfade: true,
+            replay_buffer_sec: default_replay_buffer_sec(),
+            discord_webhook_url: String::new(),
             highlight_lead_in_sec: 5.0,
             highlight_lead_out_sec: 3.5,
             merge_gap_sec: 6.0,

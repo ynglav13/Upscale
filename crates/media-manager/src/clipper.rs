@@ -98,12 +98,109 @@ pub fn cut_clip_stream_copy(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ClipExportOptions {
+    pub include_game_audio: bool,
+    pub include_mic_audio: bool,
+    pub mic_gain: f32,
+    pub vertical_9_16: bool,
+    pub crossfade: bool,
+}
+
+impl Default for ClipExportOptions {
+    fn default() -> Self {
+        Self {
+            include_game_audio: true,
+            include_mic_audio: true,
+            mic_gain: 1.0,
+            vertical_9_16: false,
+            crossfade: true,
+        }
+    }
+}
+
+pub fn probe_audio_stream_count(ffmpeg_exe: &Path, input: &Path) -> usize {
+    let Ok(out) = silent_cmd(ffmpeg_exe)
+        .args(["-hide_banner", "-i", input.to_string_lossy().as_ref()])
+        .output()
+    else {
+        return 1;
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    stderr.lines().filter(|l| l.contains("Audio:")).count()
+}
+
+fn build_audio_filter_and_map(
+    input_idx: usize,
+    audio_count: usize,
+    opts: ClipExportOptions,
+) -> (Option<String>, String) {
+    if audio_count == 0 || (!opts.include_game_audio && !opts.include_mic_audio) {
+        return (None, String::new());
+    }
+    let gain = opts.mic_gain.clamp(0.0, 2.0);
+    if audio_count >= 3 {
+        match (opts.include_game_audio, opts.include_mic_audio) {
+            (true, false) => (None, format!("{}:a:1", input_idx)),
+            (false, true) => {
+                if (gain - 1.0).abs() > 0.02 {
+                    let lbl = format!("aout{}", input_idx);
+                    (
+                        Some(format!("[{}:a:2]volume={:.2}[{}]", input_idx, gain, lbl)),
+                        format!("[{}]", lbl),
+                    )
+                } else {
+                    (None, format!("{}:a:2", input_idx))
+                }
+            }
+            (true, true) => {
+                if (gain - 1.0).abs() > 0.02 {
+                    let mic_lbl = format!("amic{}", input_idx);
+                    let mix_lbl = format!("amix{}", input_idx);
+                    (
+                        Some(format!(
+                            "[{}:a:2]volume={:.2}[{}];[{}:a:1][{}]amix=inputs=2:duration=longest:normalize=0[{}]",
+                            input_idx, gain, mic_lbl, input_idx, mic_lbl, mix_lbl
+                        )),
+                        format!("[{}]", mix_lbl),
+                    )
+                } else {
+                    (None, format!("{}:a:0", input_idx))
+                }
+            }
+            (false, false) => (None, String::new()),
+        }
+    } else if audio_count == 2 && opts.include_game_audio && !opts.include_mic_audio {
+        (None, format!("{}:a:1", input_idx))
+    } else {
+        (None, format!("{}:a:0", input_idx))
+    }
+}
+
 pub fn cut_clip_accurate(
     ffmpeg_exe: &Path,
     input_path: &Path,
     output_mp4: &Path,
     start_ms: i64,
     end_ms: i64,
+) -> Result<()> {
+    cut_clip_with_options(
+        ffmpeg_exe,
+        input_path,
+        output_mp4,
+        start_ms,
+        end_ms,
+        ClipExportOptions::default(),
+    )
+}
+
+pub fn cut_clip_with_options(
+    ffmpeg_exe: &Path,
+    input_path: &Path,
+    output_mp4: &Path,
+    start_ms: i64,
+    end_ms: i64,
+    opts: ClipExportOptions,
 ) -> Result<()> {
     if end_ms <= start_ms {
         return Err(anyhow!("Invalid cut range"));
@@ -116,83 +213,82 @@ pub fn cut_clip_accurate(
     let dur_sec = format!("{:.3}", ((end_ms - start_ms) as f64) / 1000.0);
     let in_str = input_path.to_string_lossy().to_string();
     let out_str = output_mp4.to_string_lossy().to_string();
+    let audio_count = probe_audio_stream_count(ffmpeg_exe, input_path);
+    let (audio_filter, audio_map) = build_audio_filter_and_map(0, audio_count, opts);
 
-    let nvenc_ok = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-ss",
-            &start_sec,
-            "-t",
-            &dur_sec,
-            "-i",
-            &in_str,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-c:v",
-            "h264_nvenc",
-            "-preset",
-            "p4",
-            "-rc",
-            "vbr",
-            "-cq",
-            "19",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            &out_str,
-        ])
-        .output()
-        .is_ok_and(|o| o.status.success());
-
-    if nvenc_ok {
-        return Ok(());
+    let mut filter_parts = Vec::new();
+    let video_map = if opts.vertical_9_16 {
+        filter_parts.push(
+            "[0:v:0]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]".to_string()
+        );
+        "[outv]".to_string()
+    } else {
+        "0:v:0".to_string()
+    };
+    if let Some(af) = audio_filter {
+        filter_parts.push(af);
     }
 
-    let x264_ok = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-ss",
-            &start_sec,
-            "-t",
-            &dur_sec,
-            "-i",
-            &in_str,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "19",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            &out_str,
-        ])
-        .output()
-        .is_ok_and(|o| o.status.success());
-
-    if x264_ok {
-        return Ok(());
+    for encoder in ["h264_nvenc", "libx264"] {
+        let mut args = vec![
+            "-y".to_string(),
+            "-v".to_string(),
+            "error".to_string(),
+            "-ss".to_string(),
+            start_sec.clone(),
+            "-t".to_string(),
+            dur_sec.clone(),
+            "-i".to_string(),
+            in_str.clone(),
+        ];
+        if !filter_parts.is_empty() {
+            args.push("-filter_complex".to_string());
+            args.push(filter_parts.join(";"));
+        }
+        args.push("-map".to_string());
+        args.push(video_map.clone());
+        if !audio_map.is_empty() {
+            args.push("-map".to_string());
+            args.push(audio_map.clone());
+            args.extend(["-c:a".to_string(), "aac".to_string(), "-b:a".to_string(), "192k".to_string()]);
+        }
+        if encoder == "h264_nvenc" {
+            args.extend([
+                "-c:v".to_string(),
+                "h264_nvenc".to_string(),
+                "-preset".to_string(),
+                "p4".to_string(),
+                "-profile:v".to_string(),
+                "high".to_string(),
+                "-rc".to_string(),
+                "vbr".to_string(),
+                "-cq".to_string(),
+                "19".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+            ]);
+        } else {
+            args.extend([
+                "-c:v".to_string(),
+                "libx264".to_string(),
+                "-preset".to_string(),
+                "veryfast".to_string(),
+                "-profile:v".to_string(),
+                "high".to_string(),
+                "-crf".to_string(),
+                "19".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+            ]);
+        }
+        args.extend(["-movflags".to_string(), "+faststart".to_string(), out_str.clone()]);
+        if silent_cmd(ffmpeg_exe)
+            .args(&args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Ok(());
+        }
     }
 
     cut_clip_stream_copy(ffmpeg_exe, input_path, output_mp4, start_ms, end_ms)
@@ -203,6 +299,22 @@ pub fn compile_highlight_reel(
     input_path: &Path,
     output_mp4: &Path,
     ranges: &[HighlightClipRange],
+) -> Result<i64> {
+    compile_highlight_reel_with_options(
+        ffmpeg_exe,
+        input_path,
+        output_mp4,
+        ranges,
+        ClipExportOptions::default(),
+    )
+}
+
+pub fn compile_highlight_reel_with_options(
+    ffmpeg_exe: &Path,
+    input_path: &Path,
+    output_mp4: &Path,
+    ranges: &[HighlightClipRange],
+    opts: ClipExportOptions,
 ) -> Result<i64> {
     if ranges.is_empty() {
         return Err(anyhow!("No highlight segments to compile"));
@@ -216,12 +328,13 @@ pub fn compile_highlight_reel(
     }
 
     if ranges.len() == 1 {
-        cut_clip_accurate(
+        cut_clip_with_options(
             ffmpeg_exe,
             input_path,
             output_mp4,
             ranges[0].start_ms,
             ranges[0].end_ms,
+            opts,
         )?;
         return Ok(total_ms);
     }
@@ -231,34 +344,42 @@ pub fn compile_highlight_reel(
     }
 
     let in_str = input_path.to_string_lossy().to_string();
+    let audio_count = probe_audio_stream_count(ffmpeg_exe, input_path);
     let mut input_args = Vec::with_capacity(ranges.len() * 6);
+    let mut dur_secs = Vec::with_capacity(ranges.len());
     for r in ranges {
         let dur_ms = (r.end_ms - r.start_ms).max(500);
+        let dur_s = (dur_ms as f64) / 1000.0;
+        dur_secs.push(dur_s);
         input_args.push("-ss".to_string());
         input_args.push(format!("{:.3}", (r.start_ms.max(0) as f64) / 1000.0));
         input_args.push("-t".to_string());
-        input_args.push(format!("{:.3}", (dur_ms as f64) / 1000.0));
+        input_args.push(format!("{:.3}", dur_s));
         input_args.push("-i".to_string());
         input_args.push(in_str.clone());
     }
 
     let mut last_err = anyhow!("Failed to compile highlight reel");
-    for (with_audio, encoder) in [
-        (true, "h264_nvenc"),
-        (false, "h264_nvenc"),
-        (true, "libx264"),
-        (false, "libx264"),
-    ] {
-        match run_concat_ffmpeg(
-            ffmpeg_exe,
-            &input_args,
-            ranges.len(),
-            with_audio,
-            encoder,
-            output_mp4,
-        ) {
-            Ok(()) => return Ok(total_ms),
-            Err(e) => last_err = e,
+    let audio_attempts: &[bool] = if audio_count > 0 && (opts.include_game_audio || opts.include_mic_audio) {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    for &with_audio in audio_attempts {
+        for encoder in ["h264_nvenc", "libx264"] {
+            match run_concat_ffmpeg(
+                ffmpeg_exe,
+                &input_args,
+                &dur_secs,
+                audio_count,
+                with_audio,
+                opts,
+                encoder,
+                output_mp4,
+            ) {
+                Ok(()) => return Ok(total_ms),
+                Err(e) => last_err = e,
+            }
         }
     }
 
@@ -268,23 +389,80 @@ pub fn compile_highlight_reel(
 fn run_concat_ffmpeg(
     ffmpeg_exe: &Path,
     input_args: &[String],
-    segment_count: usize,
+    dur_secs: &[f64],
+    audio_count: usize,
     with_audio: bool,
+    opts: ClipExportOptions,
     encoder: &str,
     output_mp4: &Path,
 ) -> Result<()> {
+    let segment_count = dur_secs.len();
     let mut filter = String::new();
-    for i in 0..segment_count {
-        if with_audio {
-            filter.push_str(&format!("[{}:v:0][{}:a:0]", i, i));
+    let mut concat_inputs = String::new();
+    let fade_d = 0.22_f64;
+
+    for (i, &dur_s) in dur_secs.iter().enumerate() {
+        let v_lbl = if opts.crossfade && dur_s > 0.8 {
+            let fade_out_st = (dur_s - fade_d).max(0.1);
+            let out_v = format!("vf{}", i);
+            filter.push_str(&format!(
+                "[{}:v:0]fade=t=in:st=0:d={:.2},fade=t=out:st={:.2}:d={:.2}[{}];",
+                i, fade_d, fade_out_st, fade_d, out_v
+            ));
+            format!("[{}]", out_v)
         } else {
-            filter.push_str(&format!("[{}:v:0]", i));
+            format!("[{}:v:0]", i)
+        };
+        concat_inputs.push_str(&v_lbl);
+
+        if with_audio {
+            let (pre_af, amap) = build_audio_filter_and_map(i, audio_count, opts);
+            if let Some(af) = pre_af {
+                filter.push_str(&af);
+                filter.push(';');
+            }
+            let raw_a = if amap.starts_with('[') {
+                amap
+            } else {
+                format!("[{}]", amap)
+            };
+            let a_lbl = if opts.crossfade && dur_s > 0.8 {
+                let fade_out_st = (dur_s - fade_d).max(0.1);
+                let out_a = format!("af{}", i);
+                filter.push_str(&format!(
+                    "{}afade=t=in:st=0:d={:.2},afade=t=out:st={:.2}:d={:.2}[{}];",
+                    raw_a, fade_d, fade_out_st, fade_d, out_a
+                ));
+                format!("[{}]", out_a)
+            } else {
+                raw_a
+            };
+            concat_inputs.push_str(&a_lbl);
         }
     }
+
     if with_audio {
-        filter.push_str(&format!("concat=n={}:v=1:a=1[outv][outa]", segment_count));
+        if opts.vertical_9_16 {
+            filter.push_str(&format!(
+                "{}concat=n={}:v=1:a=1[cv][outa];[cv]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]",
+                concat_inputs, segment_count
+            ));
+        } else {
+            filter.push_str(&format!(
+                "{}concat=n={}:v=1:a=1[outv][outa]",
+                concat_inputs, segment_count
+            ));
+        }
+    } else if opts.vertical_9_16 {
+        filter.push_str(&format!(
+            "{}concat=n={}:v=1:a=0[cv];[cv]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]",
+            concat_inputs, segment_count
+        ));
     } else {
-        filter.push_str(&format!("concat=n={}:v=1:a=0[outv]", segment_count));
+        filter.push_str(&format!(
+            "{}concat=n={}:v=1:a=0[outv]",
+            concat_inputs, segment_count
+        ));
     }
 
     let mut args = vec!["-y".to_string(), "-v".to_string(), "error".to_string()];
@@ -392,7 +570,7 @@ pub fn convert_to_compact_mp4(
             "-map",
             "0:v:0",
             "-map",
-            "0:a:0?",
+            "0:a?",
             "-avoid_negative_ts",
             "make_zero",
             "-fps_mode",
@@ -447,7 +625,7 @@ pub fn convert_to_compact_mp4(
             "-map",
             "0:v:0",
             "-map",
-            "0:a:0?",
+            "0:a?",
             "-avoid_negative_ts",
             "make_zero",
             "-fps_mode",

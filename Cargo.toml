@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 
 [workspace.dependencies]
@@ -29,7 +29,7 @@ tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 libobs-wrapper = "10.0.2"
 libobs-simple = "9.0.1"
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset", "http2", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "multipart", "native-tls", "charset", "http2", "stream"] }
 tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 notify = "9"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts"] }
@@ -38,10 +38,14 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 alhazen-core = { version = "0.7.3", default-features = false, features = ["media-foundation", "audio-output", "ffmpeg-cli", "native-aac", "native-mp3"] }
 tray-icon = "0.28"
 global-hotkey = "0.11"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 opt-level = 1
+
+[profile.dev.package.windows]
+opt-level = 0
+debug = false
 
 [profile.release]
 lto = "thin"
