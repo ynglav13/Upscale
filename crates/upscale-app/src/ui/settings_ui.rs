@@ -683,13 +683,6 @@ fn draw_storage_and_keys_tab(
             "Automatically stitches all kills, multi-kills, clutches, and aces into one MP4 video after each match",
             &mut coord.settings.storage.auto_export_highlight_reel,
         );
-        divider(ui);
-        *changed |= setting_toggle_row(
-            ui,
-            "Auto-convert MKV to Compact MP4",
-            "Compress recordings to smaller MP4 and delete original MKV (requires FFmpeg below)",
-            &mut coord.settings.storage.auto_convert_mp4,
-        );
     });
 
     section_card(ui, "Highlight Padding & Hotkeys", |ui| {
@@ -844,23 +837,6 @@ fn draw_storage_and_keys_tab(
                 }
             },
         );
-        divider(ui);
-        ui.label(
-            RichText::new("Update Manifest URL (latest.json)")
-                .size(12.5)
-                .color(TEXT_SECONDARY),
-        );
-        ui.add_space(4.0);
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut coord.settings.update_manifest_url)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("https://github.com/<user>/Upscale/releases/latest/download/latest.json"),
-            )
-            .changed()
-        {
-            *changed = true;
-        }
     });
 }
 

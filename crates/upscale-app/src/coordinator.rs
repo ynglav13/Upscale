@@ -90,10 +90,7 @@ pub struct Coordinator {
 
 impl Coordinator {
     pub fn init(with_desktop_integrations: bool, waker: Option<WakerCallback>) -> Result<Self> {
-        let mut settings = AppSettings::load();
-        if settings.update_manifest_url.trim().is_empty() {
-            settings.update_manifest_url = crate::updater::default_update_manifest_url();
-        }
+        let settings = AppSettings::load();
         std::fs::create_dir_all(&settings.storage.recordings_dir)?;
         let db = Database::open_default()?;
         let recorder = RecorderEngine::new(&settings)?;
@@ -151,9 +148,7 @@ impl Coordinator {
 
         if with_desktop_integrations {
             coord.reload_hotkeys();
-            if !coord.settings.update_manifest_url.trim().is_empty() {
-                coord.check_for_updates_async();
-            }
+            coord.check_for_updates_async();
         }
         Ok(coord)
     }
@@ -331,11 +326,7 @@ impl Coordinator {
         ) {
             return;
         }
-        let url = self.settings.update_manifest_url.trim().to_string();
-        if url.is_empty() {
-            self.update_state = UpdateState::Error("Set Update Manifest URL first".to_string());
-            return;
-        }
+        let url = crate::updater::default_update_manifest_url();
         self.update_state = UpdateState::Checking;
         let tx = self.bg_tx.clone();
         std::thread::spawn(move || {
@@ -862,13 +853,10 @@ impl Coordinator {
                     self.banner_message = Some(format!("FFmpeg download failed: {}", err));
                 }
                 BackgroundResult::UpdateChecked(Ok(Some(manifest))) => {
-                    self.banner_message = Some(format!("Update available: v{}", manifest.version));
-                    self.show_toast(
-                        ToastKind::Bookmark,
-                        format!("Update Available (v{})", manifest.version),
-                        "Open Settings -> Storage & Hotkeys to update",
-                    );
+                    self.banner_message =
+                        Some(format!("Downloading update v{}...", manifest.version));
                     self.update_state = UpdateState::Available(manifest);
+                    self.download_update_async();
                 }
                 BackgroundResult::UpdateChecked(Ok(None)) => {
                     self.update_state = UpdateState::UpToDate;
@@ -1013,7 +1001,6 @@ impl Coordinator {
             self.server_in_progress_ids.insert(id);
             self.sync_match_highlights_async(id, false);
         } else if let Some((db_id, vod_path)) = manual_convert_target
-            && self.settings.storage.auto_convert_mp4
             && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
             && let Some(ffmpeg) = self.ffmpeg_path.clone()
         {
@@ -1161,7 +1148,7 @@ impl Coordinator {
 
         let ffmpeg = self.ffmpeg_path.clone();
         let capture_mode = self.settings.capture_mode;
-        let convert_mp4 = self.settings.storage.auto_convert_mp4;
+        let convert_mp4 = true;
         let lead_in = self.settings.storage.highlight_lead_in_sec;
         let lead_out = self.settings.storage.highlight_lead_out_sec;
         let merge_gap = self.settings.storage.merge_gap_sec;

@@ -105,7 +105,7 @@ $Manifest = [ordered]@{
 } | ConvertTo-Json -Depth 4
 
 $ManifestPath = Join-Path $DistRoot "latest.json"
-$Manifest | Set-Content -Path $ManifestPath -Encoding UTF8
+[System.IO.File]::WriteAllText($ManifestPath, $Manifest, [System.Text.UTF8Encoding]::new($false))
 
 Write-Host ""
 Write-Host "Release artifacts ready in ${DistRoot}:" -ForegroundColor Green

@@ -9,7 +9,8 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn default_update_manifest_url() -> String {
     option_env!("UPSCALE_UPDATE_MANIFEST_URL")
-        .unwrap_or("")
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("https://github.com/ynglav13/Upscale/releases/latest/download/latest.json")
         .to_string()
 }
 
@@ -63,8 +64,9 @@ pub fn check_for_updates_blocking(manifest_url: &str) -> Result<Option<UpdateMan
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .build()?;
-        let resp = client.get(url).send().await?.error_for_status()?;
-        Ok::<UpdateManifest, anyhow::Error>(resp.json::<UpdateManifest>().await?)
+        let text = client.get(url).send().await?.error_for_status()?.text().await?;
+        let clean = text.trim_start_matches('\u{feff}').trim();
+        Ok::<UpdateManifest, anyhow::Error>(serde_json::from_str::<UpdateManifest>(clean)?)
     })?;
 
     if is_newer_version(APP_VERSION, &manifest.version) {
