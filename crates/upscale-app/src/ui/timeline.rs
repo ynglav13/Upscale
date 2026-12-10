@@ -538,14 +538,23 @@ fn draw_media_header(
                     .iter()
                     .find(|c| c.match_db_id == Some(*id) && c.title.contains("Highlight Reel"))
                     .cloned();
-                if let Some(reel) = existing_reel {
-                    if secondary_button(ui, Some(Icon::Play), "Highlight Reel").clicked() {
-                        player.unload();
-                        *active_filter = LibraryFilter::Clips;
-                        *selected = Some(SelectedMedia::Clip(reel.id));
-                    }
-                } else if (!is_manual || !highlights.is_empty())
-                    && secondary_button(ui, Some(Icon::Scissors), "Build Reel").clicked()
+                if let Some(reel) = existing_reel
+                    && secondary_button(ui, Some(Icon::Play), "View Reel")
+                        .on_hover_text("Open compiled Highlight Reel")
+                        .clicked()
+                {
+                    player.unload();
+                    *active_filter = LibraryFilter::Clips;
+                    *selected = Some(SelectedMedia::Clip(reel.id));
+                }
+                if (!is_manual || !highlights.is_empty())
+                    && ui
+                        .add_enabled_ui(!coord.clip_busy && !is_busy_media, |ui| {
+                            secondary_button(ui, Some(Icon::Scissors), "Create Highlight")
+                                .on_hover_text("Compile all kills & bookmarks from this video into a Highlight Reel")
+                        })
+                        .inner
+                        .clicked()
                 {
                     coord.compile_match_reel_async(*id);
                 }

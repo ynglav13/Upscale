@@ -127,7 +127,6 @@ impl UpscaleApp {
         if is_rec {
             if !self.last_tray_recording {
                 self.last_tray_recording = true;
-                let _ = tray.set_icon(Some(self.tray_icon_rec.clone()));
             }
             if let Some(session) = self.coord.active_session() {
                 let elapsed_ms =
@@ -152,7 +151,6 @@ impl UpscaleApp {
         } else if self.last_tray_recording {
             self.last_tray_recording = false;
             self.last_tray_sec = -1;
-            let _ = tray.set_icon(Some(self.tray_icon_idle.clone()));
             let _ = tray.set_tooltip(Some("Upscale"));
             if let Some(item) = &self.menu_status_item {
                 item.set_text("Idle · Ready");
