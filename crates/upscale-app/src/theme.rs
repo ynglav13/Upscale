@@ -43,8 +43,8 @@ pub fn font_semibold(size: f32) -> FontId {
 
 pub fn install_theme(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\SegUIVar.ttf")
-        .or_else(|_| std::fs::read(r"C:\Windows\Fonts\segoeui.ttf"))
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf")
+        .or_else(|_| std::fs::read(r"C:\Windows\Fonts\SegUIVar.ttf"))
     {
         fonts
             .font_data
@@ -121,9 +121,10 @@ pub fn install_theme(ctx: &egui::Context) {
         (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size.y = 32.0;
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.interact_size.y = 30.0;
+    ctx.set_theme(egui::Theme::Dark);
     ctx.set_style_of(egui::Theme::Dark, style);
 }
 

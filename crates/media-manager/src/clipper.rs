@@ -558,6 +558,35 @@ pub fn convert_to_compact_mp4(
     let in_str = input_mkv.to_string_lossy().to_string();
     let tmp_str = tmp_mp4.to_string_lossy().to_string();
 
+    let remux_ok = silent_cmd(ffmpeg_exe)
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            &in_str,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            &tmp_str,
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success());
+
+    if remux_ok && std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
+        if output_mp4.exists() {
+            let _ = std::fs::remove_file(output_mp4);
+        }
+        std::fs::rename(&tmp_mp4, output_mp4)?;
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&tmp_mp4);
+
     let nvenc_ok = silent_cmd(ffmpeg_exe)
         .args([
             "-y",

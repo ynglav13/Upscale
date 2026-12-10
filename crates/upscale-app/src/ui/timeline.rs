@@ -833,9 +833,10 @@ fn draw_transport_and_export_bar(
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(egui::Margin::symmetric(12, 8))
+        .inner_margin(egui::Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let play_icon = if player.is_playing() {
                     Icon::Pause
                 } else {
@@ -873,27 +874,34 @@ fn draw_transport_and_export_bar(
                     player.set_volume(vol);
                 }
 
+                if let Some(m_id) = match_db_id
+                    && small_chip_button(ui, "+ Bookmark", false)
+                        .on_hover_text("Pin a bookmark at the current playhead")
+                        .clicked()
+                {
+                    coord.add_bookmark_at_ms(m_id, pos_ms);
+                }
+
                 if !highlights.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         filter_pill(ui, &mut tl.show_deaths, "Deaths", ACCENT_CRIMSON);
                         filter_pill(ui, &mut tl.show_bookmarks, "Bookmarks", TEXT_PRIMARY);
                         filter_pill(ui, &mut tl.show_kills, "1K", SEMANTIC_POS);
                         filter_pill(ui, &mut tl.show_clutch, "Clutch", PIN_CYAN);
-                        filter_pill(ui, &mut tl.show_multi, "Multi-kill / Ace", PIN_GOLD);
-                        ui.label(RichText::new("Markers:").size(12.0).color(TEXT_MUTED));
+                        filter_pill(ui, &mut tl.show_multi, "Multi-kill", PIN_GOLD);
                     });
                 }
             });
 
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             let div_w = ui.available_width();
             let (div_r, _) = ui.allocate_exact_size(vec2(div_w, 1.0), Sense::hover());
             ui.painter().rect_filled(div_r, 0.0, HAIRLINE);
-            ui.add_space(6.0);
+            ui.add_space(8.0);
 
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if small_chip_button(ui, "[ Set Start", false)
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if small_chip_button(ui, "[ Start", false)
                     .on_hover_text("Set Clip Start at current playhead (I)")
                     .clicked()
                 {
@@ -939,12 +947,52 @@ fn draw_transport_and_export_bar(
                     set_trim_end(tl, pos_ms, duration_ms);
                 }
 
-                if small_chip_button(ui, "±7s Here", false)
-                    .on_hover_text("Select 7s before and after playhead")
+                if small_chip_button(ui, "±5s", false)
+                    .on_hover_text("Select 5s before and after playhead")
                     .clicked()
                 {
-                    tl.trim_in_ms = (pos_ms - 7_000).max(0);
-                    tl.trim_out_ms = (pos_ms + 7_000).min(duration_ms).max(tl.trim_in_ms + 500);
+                    tl.trim_in_ms = (pos_ms - 5_000).max(0);
+                    tl.trim_out_ms = (pos_ms + 5_000).min(duration_ms).max(tl.trim_in_ms + 500);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let clip_len = (tl.trim_out_ms - tl.trim_in_ms).max(0);
+                    status_pill(
+                        ui,
+                        None,
+                        ACCENT_CRIMSON_SOFT,
+                        ACCENT_CRIMSON,
+                        &format!("Clip {}", format_ms_tenths(clip_len)),
+                    );
+                });
+            });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add(
+                    egui::TextEdit::singleline(&mut tl.clip_title)
+                        .desired_width(180.0)
+                        .hint_text("Clip title"),
+                );
+
+                if small_chip_button(ui, "Game", tl.export_game_audio)
+                    .on_hover_text("Include Game audio track when exporting")
+                    .clicked()
+                {
+                    tl.export_game_audio = !tl.export_game_audio;
+                }
+                if small_chip_button(ui, "Mic", tl.export_mic_audio)
+                    .on_hover_text("Include Microphone track when exporting")
+                    .clicked()
+                {
+                    tl.export_mic_audio = !tl.export_mic_audio;
+                }
+                if small_chip_button(ui, "9:16", tl.export_vertical_9_16)
+                    .on_hover_text("Export vertical 9:16 video for TikTok / Shorts")
+                    .clicked()
+                {
+                    tl.export_vertical_9_16 = !tl.export_vertical_9_16;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -973,31 +1021,6 @@ fn draw_transport_and_export_bar(
                         );
                     }
 
-                    if small_chip_button(ui, "9:16", tl.export_vertical_9_16)
-                        .on_hover_text("Export vertical 9:16 video for TikTok / Shorts")
-                        .clicked()
-                    {
-                        tl.export_vertical_9_16 = !tl.export_vertical_9_16;
-                    }
-                    if small_chip_button(ui, "Mic", tl.export_mic_audio)
-                        .on_hover_text("Include Microphone track when exporting")
-                        .clicked()
-                    {
-                        tl.export_mic_audio = !tl.export_mic_audio;
-                    }
-                    if small_chip_button(ui, "Game", tl.export_game_audio)
-                        .on_hover_text("Include Game audio track when exporting")
-                        .clicked()
-                    {
-                        tl.export_game_audio = !tl.export_game_audio;
-                    }
-
-                    ui.add(
-                        egui::TextEdit::singleline(&mut tl.clip_title)
-                            .desired_width(140.0)
-                            .hint_text("Clip title"),
-                    );
-
                     let preview_label = if tl.previewing_trim { "Stop" } else { "Preview" };
                     if secondary_button(ui, Some(Icon::Play), preview_label)
                         .on_hover_text("Play selected clip segment")
@@ -1016,15 +1039,6 @@ fn draw_transport_and_export_bar(
                             tl.previewing_trim = true;
                         }
                     }
-
-                    let clip_len = (tl.trim_out_ms - tl.trim_in_ms).max(0);
-                    status_pill(
-                        ui,
-                        None,
-                        ACCENT_CRIMSON_SOFT,
-                        ACCENT_CRIMSON,
-                        &format!("Clip {}", format_ms_tenths(clip_len)),
-                    );
                 });
             });
         });

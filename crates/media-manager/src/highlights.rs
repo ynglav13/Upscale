@@ -414,15 +414,26 @@ pub fn build_merged_highlight_ranges(
     let mut targets: Vec<&HighlightEventRecord> = events
         .iter()
         .filter(|e| {
-            !matches!(
+            matches!(
                 e.kind,
-                HighlightKind::Death | HighlightKind::RoundStart
+                HighlightKind::Kill
+                    | HighlightKind::MultiKill2
+                    | HighlightKind::MultiKill3
+                    | HighlightKind::MultiKill4
+                    | HighlightKind::Ace
             )
         })
         .collect();
+    if targets.is_empty() {
+        targets = events
+            .iter()
+            .filter(|e| e.kind == HighlightKind::Bookmark)
+            .collect();
+    }
     targets.sort_by_key(|e| e.video_offset_ms);
 
     let mut merged: Vec<HighlightClipRange> = Vec::new();
+    let mut last_event_ms: Option<i64> = None;
     for ev in targets {
         let mut start = (ev.video_offset_ms - lead_in_ms).max(0);
         if let Some(prev_death) = death_offsets
@@ -431,7 +442,7 @@ pub fn build_merged_highlight_ranges(
             .filter(|&d| d >= start && d <= ev.video_offset_ms - 400)
             .max()
         {
-            let after_respawn = (prev_death + 2_600).min((ev.video_offset_ms - 1_200).max(0));
+            let after_respawn = (prev_death + 2_000).min((ev.video_offset_ms - 1_000).max(0));
             start = start.max(after_respawn);
         }
 
@@ -442,7 +453,7 @@ pub fn build_merged_highlight_ranges(
             .filter(|&d| d >= ev.video_offset_ms && d <= end)
             .min()
         {
-            end = end.min(next_death + 900);
+            end = end.min(next_death + 600);
         }
         if video_duration_ms > 0 {
             end = end.min(video_duration_ms);
@@ -451,7 +462,14 @@ pub fn build_merged_highlight_ranges(
             continue;
         }
 
-        if let Some(last) = merged.last_mut()
+        let has_death_between = last_event_ms.is_some_and(|prev_ev| {
+            death_offsets
+                .iter()
+                .any(|&d| d > prev_ev && d < ev.video_offset_ms)
+        });
+
+        if !has_death_between
+            && let Some(last) = merged.last_mut()
             && start <= last.end_ms + merge_gap_ms
         {
             last.end_ms = last.end_ms.max(end);
@@ -466,6 +484,7 @@ pub fn build_merged_highlight_ranges(
                 round_num: ev.round_num,
             });
         }
+        last_event_ms = Some(ev.video_offset_ms);
     }
 
     if merged.len() > 24 {
@@ -619,7 +638,7 @@ mod tests {
 
         let ranges = build_merged_highlight_ranges(&analyzed.events, 5.0, 3.0, 6.0, 120_000);
         assert_eq!(ranges.len(), 2);
-        assert_eq!(ranges[0].start_ms, 10_000);
+        assert_eq!(ranges[0].start_ms, 15_000);
         assert_eq!(ranges[0].end_ms, 27_000);
         assert_eq!(ranges[1].start_ms, 35_000);
         assert_eq!(ranges[1].end_ms, 45_000);
@@ -776,8 +795,8 @@ mod tests {
         let ranges = build_merged_highlight_ranges(&events, 5.0, 3.0, 6.0, 126_000);
         assert_eq!(ranges.len(), 2);
         assert_eq!(ranges[0].start_ms, 65_800);
-        assert_eq!(ranges[0].end_ms, 71_850);
-        assert_eq!(ranges[1].start_ms, 109_600);
+        assert_eq!(ranges[0].end_ms, 71_550);
+        assert_eq!(ranges[1].start_ms, 109_000);
         assert_eq!(ranges[1].end_ms, 114_000);
     }
 }

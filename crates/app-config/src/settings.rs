@@ -235,9 +235,9 @@ impl Default for StorageSettings {
             reel_crossfade: true,
             replay_buffer_sec: default_replay_buffer_sec(),
             discord_webhook_url: String::new(),
-            highlight_lead_in_sec: 5.0,
-            highlight_lead_out_sec: 3.5,
-            merge_gap_sec: 6.0,
+            highlight_lead_in_sec: 2.5,
+            highlight_lead_out_sec: 1.5,
+            merge_gap_sec: 1.5,
         }
     }
 }

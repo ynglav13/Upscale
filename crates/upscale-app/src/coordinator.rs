@@ -385,6 +385,11 @@ impl Coordinator {
             return;
         };
         let offset = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+        self.add_bookmark_at_ms(match_db_id, offset);
+    }
+
+    pub fn add_bookmark_at_ms(&mut self, match_db_id: i64, offset_ms: i64) {
+        let offset = offset_ms.max(0);
         let ev = HighlightEventRecord {
             id: 0,
             match_db_id,
@@ -392,7 +397,7 @@ impl Coordinator {
             round_num: 0,
             video_offset_ms: offset,
             title: "Bookmark".to_string(),
-            detail: format!("Manual bookmark at {}", format_ms(offset)),
+            detail: format!("Bookmark at {}", format_ms(offset)),
         };
         if self.db.add_highlight(&ev).is_ok() {
             self.highlights_cache.entry(match_db_id).or_default().push(ev);

@@ -261,7 +261,7 @@ fn render_main_layout(
     match *active_tab {
         AppTab::Library => {
             egui::Panel::left("library_sidebar")
-                .exact_size(280.0)
+                .exact_size(308.0)
                 .resizable(false)
                 .frame(
                     egui::Frame::NONE
