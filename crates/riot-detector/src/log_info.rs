@@ -259,6 +259,7 @@ fn find_t0_in_reader<R: BufRead>(
     let mut load_done_ms: Option<i64> = None;
     let mut r1_buy_start_ms: Option<i64> = None;
     let mut barrier_drops: Vec<i64> = Vec::new();
+    let mut respawn_gameplay_t0: Option<i64> = None;
     let mut respawns: Vec<i64> = Vec::new();
 
     for line in reader.lines() {
@@ -278,9 +279,12 @@ fn find_t0_in_reader<R: BufRead>(
             && server_ms > 5_000
         {
             if is_respawn_mode {
-                return Some(ts - server_ms);
+                if respawn_gameplay_t0.is_none() {
+                    respawn_gameplay_t0 = Some(ts - server_ms);
+                }
+            } else {
+                barrier_drops.push(ts);
             }
-            barrier_drops.push(ts);
         }
         if is_respawn_mode
             && line.contains("ClientRestart_Implementation('")
@@ -300,10 +304,13 @@ fn find_t0_in_reader<R: BufRead>(
         }
     }
 
-    if is_respawn_mode
-        && let Some(t0) = match_respawns_to_deaths(&respawns, player_death_game_times_ms)
-    {
-        return Some(t0);
+    if is_respawn_mode {
+        if let Some(t0) = match_respawns_to_deaths(&respawns, player_death_game_times_ms) {
+            return Some(t0);
+        }
+        if let Some(t0) = respawn_gameplay_t0 {
+            return Some(t0);
+        }
     }
 
     for (idx, drop_ts) in barrier_drops.iter().enumerate() {
@@ -596,5 +603,26 @@ mod tests {
         .unwrap();
         let expected_r1 = parse_ue_log_timestamp_ms("[2026.12.10-07.16.53:303][774]").unwrap();
         assert!((dm_t0 - (expected_r1 - 1_500 - 58_370)).abs() <= 20);
+
+        let dm_with_gameplay_log = "\
+[2026.12.10-10.51.56:448][823]LogLoadTimeMetrics: Display: [Match Load Times] MatchId: c23e4663-b348-4d58-8ce2-fc26dec11ccd, LoadingScreenTime: 13.31
+[2026.12.10-10.51.56:599][824]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Sprinter_PC_C_2147406542')
+[2026.12.10-10.51.56:952][826]LogShooterGameState: Warning: Gameplay started at local time 0.687500 (server time 10.300000)
+[2026.12.10-10.52.11:400][259]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Sprinter_PC_C_2147406542')
+[2026.12.10-10.52.21:319][ 16]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Sprinter_PC_C_2147406542')
+[2026.12.10-10.52.35:662][728]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Sprinter_PC_C_2147406542')
+";
+        let dm2_deaths = [36_865, 51_202];
+        let dm2_t0 = find_t0_in_text_rounds(
+            dm_with_gameplay_log,
+            "c23e4663-b348-4d58-8ce2-fc26dec11ccd",
+            &[],
+            45_000,
+            true,
+            &dm2_deaths,
+        )
+        .unwrap();
+        let expected_d0 = parse_ue_log_timestamp_ms("[2026.12.10-10.52.21:319][ 16]").unwrap();
+        assert!((dm2_t0 - (expected_d0 - 1_500 - 36_865)).abs() <= 20);
     }
 }

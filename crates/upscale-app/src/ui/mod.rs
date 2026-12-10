@@ -347,7 +347,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Synced Deathmatch FFA kill/death timeline offsets accurately via respawn log matching",
+                "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment over warmup server time",
                 "Instant lossless MP4 remuxing after matches and delete protection while converting",
                 "Keep taskbar/tray icon unchanged while recording and show live FPS on the HUD",
             ] {
