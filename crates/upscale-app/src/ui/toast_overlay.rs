@@ -19,10 +19,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-const TOAST_W: i32 = 344;
-const TOAST_H: i32 = 68;
+const TOAST_W: i32 = 360;
+const TOAST_H: i32 = 72;
 const HUD_W: i32 = 178;
 const HUD_H: i32 = 30;
+
+#[link(name = "winmm")]
+unsafe extern "system" {
+    fn PlaySoundW(psz_sound: *const u8, hmod: *mut core::ffi::c_void, fdw_sound: u32) -> i32;
+}
+
+const SND_ASYNC: u32 = 0x0001;
+const SND_NODEFAULT: u32 = 0x0002;
+const SND_MEMORY: u32 = 0x0004;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -37,6 +46,7 @@ enum ToastCommand {
         kind: ToastKind,
         title: String,
         subtitle: String,
+        play_sound: bool,
     },
     Shutdown,
 }
@@ -74,10 +84,21 @@ impl ToastOverlay {
     }
 
     pub fn show(&self, kind: ToastKind, title: impl Into<String>, subtitle: impl Into<String>) {
+        self.show_with_sound(kind, title, subtitle, true);
+    }
+
+    pub fn show_with_sound(
+        &self,
+        kind: ToastKind,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        play_sound: bool,
+    ) {
         let _ = self.tx.send(ToastCommand::Show {
             kind,
             title: title.into(),
             subtitle: subtitle.into(),
+            play_sound,
         });
     }
 
@@ -214,10 +235,10 @@ fn paint_toast_bitmap(
 
         let mut title_u16: Vec<u16> = title.encode_utf16().collect();
         let mut title_rc = RECT {
-            left: 44,
-            top: 12,
-            right: 328,
-            bottom: 35,
+            left: 58,
+            top: 14,
+            right: TOAST_W - 16,
+            bottom: 36,
         };
         let old_f = SelectObject(text_dc, title_font.into());
         if !title_u16.is_empty() {
@@ -231,9 +252,9 @@ fn paint_toast_bitmap(
 
         let mut sub_u16: Vec<u16> = subtitle.encode_utf16().collect();
         let mut sub_rc = RECT {
-            left: 44,
-            top: 37,
-            right: 328,
+            left: 58,
+            top: 38,
+            right: TOAST_W - 16,
             bottom: 58,
         };
         SelectObject(text_dc, sub_font.into());
@@ -260,7 +281,7 @@ fn paint_toast_bitmap(
             let xf = x as f32 + 0.5;
             let idx = (y * w + x) * 4;
 
-            let cov = rounded_rect_coverage(x as f32, y as f32, wf, hf, 10.0);
+            let cov = rounded_rect_coverage(x as f32, y as f32, wf, hf, 12.0);
             if cov <= 0.001 {
                 out_slice[idx] = 0;
                 out_slice[idx + 1] = 0;
@@ -269,47 +290,63 @@ fn paint_toast_bitmap(
                 continue;
             }
 
-            let mut r = 14.0f32;
-            let mut g = 16.0f32;
-            let mut b = 21.0f32;
-            let card_alpha = (cov * 244.0).clamp(0.0, 255.0);
+            let mut r = 17.0f32;
+            let mut g = 19.0f32;
+            let mut b = 25.0f32;
+            let card_alpha = (cov * 248.0).clamp(0.0, 255.0);
 
-            let inner = rounded_rect_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, 9.0);
+            let inner = rounded_rect_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, 11.0);
             let is_border = (cov - inner).clamp(0.0, 1.0);
             let on_edge = x < 2 || x + 2 >= w || y < 2 || y + 2 >= h;
             if is_border > 0.05 || on_edge {
-                let border_mix = if on_edge { 0.14 } else { is_border * 0.16 };
+                let border_mix = if on_edge { 0.10 } else { is_border * 0.14 };
                 r = r + (255.0 - r) * border_mix;
                 g = g + (255.0 - g) * border_mix;
                 b = b + (255.0 - b) * border_mix;
             }
 
-            if xf < 4.5 {
-                let bar_a = (4.5 - xf).clamp(0.0, 1.0);
-                r = r + (ar as f32 - r) * bar_a;
-                g = g + (ag as f32 - g) * bar_a;
-                b = b + (ab as f32 - b) * bar_a;
+            if (10.0..=13.0).contains(&xf) && (18.0..=54.0).contains(&yf) {
+                let pill_a = ((xf - 10.0).min(13.0 - xf).clamp(0.0, 1.0) * 1.5).clamp(0.0, 1.0);
+                r = r + (ar as f32 - r) * pill_a;
+                g = g + (ag as f32 - g) * pill_a;
+                b = b + (ab as f32 - b) * pill_a;
             }
 
-            let dx = xf - 24.0;
-            let dy = yf - 34.0;
+            let dx = xf - 34.0;
+            let dy = yf - 36.0;
             let dist = (dx * dx + dy * dy).sqrt();
+            if dist <= 13.5 {
+                let disc_a = (13.5 - dist).clamp(0.0, 1.0);
+                r = r + (27.0 - r) * disc_a;
+                g = g + (31.0 - g) * disc_a;
+                b = b + (43.0 - b) * disc_a;
+                if dist >= 12.2 {
+                    r = r + (ar as f32 - r) * 0.32;
+                    g = g + (ag as f32 - g) * 0.32;
+                    b = b + (ab as f32 - b) * 0.32;
+                }
+            }
+
             if kind == ToastKind::Bookmark {
                 let manh = dx.abs() + dy.abs();
-                let d_alpha = (6.0 - manh).clamp(0.0, 1.0);
+                let d_alpha = (5.5 - manh).clamp(0.0, 1.0);
                 if d_alpha > 0.0 {
                     r = r + (ar as f32 - r) * d_alpha;
                     g = g + (ag as f32 - g) * d_alpha;
                     b = b + (ab as f32 - b) * d_alpha;
                 }
-            } else {
-                let ring_alpha = ((9.5 - dist).clamp(0.0, 1.0)) * 0.22;
-                if ring_alpha > 0.0 {
-                    r = r + (ar as f32 - r) * ring_alpha;
-                    g = g + (ag as f32 - g) * ring_alpha;
-                    b = b + (ab as f32 - b) * ring_alpha;
+            } else if kind == ToastKind::RecordingSaved {
+                let c1 = ((dx + 2.0) + (dy - 2.0)).abs();
+                let c2 = ((dx - 1.5) - (dy + 1.5)).abs();
+                let in_left = dx >= -4.8 && dx <= -0.5 && dy >= -1.5 && dy <= 3.5 && c1 <= 2.4;
+                let in_right = dx >= -1.2 && dx <= 5.2 && dy >= -4.5 && dy <= 3.5 && c2 <= 2.4;
+                if in_left || in_right {
+                    r = ar as f32;
+                    g = ag as f32;
+                    b = ab as f32;
                 }
-                let core_alpha = (5.0 - dist).clamp(0.0, 1.0);
+            } else {
+                let core_alpha = (4.8 - dist).clamp(0.0, 1.0);
                 if core_alpha > 0.0 {
                     r = r + (ar as f32 - r) * core_alpha;
                     g = g + (ag as f32 - g) * core_alpha;
@@ -319,10 +356,10 @@ fn paint_toast_bitmap(
 
             let mask = text_slice[idx].max(text_slice[idx + 1]).max(text_slice[idx + 2]) as f32 / 255.0;
             if mask > 0.0 {
-                let (tr, tg, tb) = if y < 36 {
-                    (243.0f32, 245.0f32, 248.0f32)
+                let (tr, tg, tb) = if y < 37 {
+                    (245.0f32, 247.0f32, 250.0f32)
                 } else {
-                    (166.0f32, 174.0f32, 190.0f32)
+                    (158.0f32, 167.0f32, 184.0f32)
                 };
                 r = r + (tr - r) * mask;
                 g = g + (tg - g) * mask;
@@ -336,6 +373,53 @@ fn paint_toast_bitmap(
             out_slice[idx + 3] = card_alpha as u8;
         }
     }
+}
+
+fn build_toast_wav(kind: ToastKind) -> Vec<u8> {
+    let sample_rate = 22050u32;
+    let notes: &[(f32, f32)] = match kind {
+        ToastKind::RecordingStarted => &[(523.25, 0.08), (659.25, 0.11)],
+        ToastKind::RecordingSaved => &[(587.33, 0.07), (880.0, 0.12)],
+        ToastKind::Bookmark => &[(783.99, 0.09)],
+        ToastKind::Warning => &[(392.0, 0.08), (329.63, 0.11)],
+    };
+
+    let mut samples: Vec<i16> = Vec::new();
+    for &(freq, dur_s) in notes {
+        let count = ((sample_rate as f32) * dur_s) as usize;
+        for i in 0..count {
+            let t = (i as f32) / (sample_rate as f32);
+            let progress = (i as f32) / (count.max(1) as f32);
+            let attack = (progress / 0.12).min(1.0);
+            let decay = ((1.0 - progress) / 0.88).clamp(0.0, 1.0).powf(1.4);
+            let env = attack * decay;
+            let wave = (2.0 * std::f32::consts::PI * freq * t).sin()
+                + 0.22 * (2.0 * std::f32::consts::PI * (freq * 2.0) * t).sin();
+            let s = (wave * env * 4200.0).clamp(-32000.0, 32000.0) as i16;
+            samples.push(s);
+        }
+    }
+
+    let data_bytes = (samples.len() * 2) as u32;
+    let riff_size = 36 + data_bytes;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&riff_size.to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for s in samples {
+        wav.extend_from_slice(&s.to_le_bytes());
+    }
+    wav
 }
 
 fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8) {
@@ -429,6 +513,8 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     let title_font = create_font("Segoe UI Semibold", -16, 600);
     let sub_font = create_font("Consolas", -13, 400);
 
+    let mut active_wav: Vec<u8>;
+
     'outer: loop {
         let first = match rx.recv() {
             Ok(cmd) => cmd,
@@ -440,11 +526,22 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 kind,
                 title,
                 subtitle,
-            } => (kind, title, subtitle),
+                play_sound,
+            } => (kind, title, subtitle, play_sound),
             ToastCommand::Shutdown => break,
         };
 
         'show_loop: loop {
+            if current.3 {
+                active_wav = build_toast_wav(current.0);
+                unsafe {
+                    let _ = PlaySoundW(
+                        active_wav.as_ptr(),
+                        std::ptr::null_mut(),
+                        SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+                    );
+                }
+            }
             paint_toast_bitmap(
                 out_bits,
                 text_bits,
@@ -473,8 +570,9 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                             kind,
                             title,
                             subtitle,
+                            play_sound,
                         } => {
-                            current = (kind, title, subtitle);
+                            current = (kind, title, subtitle, play_sound);
                             continue 'show_loop;
                         }
                         ToastCommand::Shutdown => break 'outer,

@@ -196,6 +196,13 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
         divider(ui);
         *changed |= setting_toggle_row(
             ui,
+            "Toast Notification Sounds",
+            "Plays a subtle audio chime when recording starts, stops, or pins a bookmark",
+            &mut coord.settings.toast_sound,
+        );
+        divider(ui);
+        *changed |= setting_toggle_row(
+            ui,
             "Minimize to System Tray",
             "Closing the window keeps Upscale running quietly in the Windows tray",
             &mut coord.settings.minimize_to_tray_on_close,

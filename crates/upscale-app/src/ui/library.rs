@@ -187,6 +187,19 @@ pub fn draw_library_panel(
                                         .color(TEXT_MUTED),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let has_reel = coord
+                                        .clips
+                                        .iter()
+                                        .any(|c| c.match_db_id == Some(m.id) && c.title.contains("Highlight Reel"));
+                                    if has_reel {
+                                        status_pill(
+                                            ui,
+                                            Some(SEMANTIC_POS),
+                                            SEMANTIC_POS_SOFT,
+                                            SEMANTIC_POS,
+                                            "Reel",
+                                        );
+                                    }
                                     if ace_count > 0 {
                                         status_pill(
                                             ui,

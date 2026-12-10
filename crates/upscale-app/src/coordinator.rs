@@ -172,7 +172,7 @@ impl Coordinator {
         subtitle: impl Into<String>,
     ) {
         if let Some(t) = &self.toast {
-            t.show(kind, title, subtitle);
+            t.show_with_sound(kind, title, subtitle, self.settings.toast_sound);
         }
     }
 

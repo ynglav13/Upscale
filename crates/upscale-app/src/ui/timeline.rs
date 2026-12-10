@@ -563,7 +563,7 @@ fn draw_custom_scrubber(
     duration_ms: i64,
 ) {
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 56.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 68.0), Sense::click_and_drag());
     let p = ui.painter();
 
     p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), BG_CARD);
@@ -639,6 +639,20 @@ fn draw_custom_scrubber(
     );
     p.rect_filled(played_rect, 3.0, ACCENT_CRIMSON);
 
+    let hover_pos = resp.hover_pos();
+    let mut hovered_marker: Option<&HighlightEventRecord> = None;
+    if let Some(hp) = hover_pos
+        && hp.y < track_rect.top() - 4.0
+        && (hp.x - in_x).abs() > 14.0
+        && (hp.x - out_x).abs() > 14.0
+    {
+        hovered_marker = highlights
+            .iter()
+            .filter(|e| e.kind != HighlightKind::RoundStart && should_show_event(e.kind, tl))
+            .filter(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() <= 12.0)
+            .min_by_key(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() as i32);
+    }
+
     let mut last_round_label_x = -100.0f32;
     for ev in highlights {
         if ev.kind == HighlightKind::RoundStart {
@@ -667,22 +681,24 @@ fn draw_custom_scrubber(
         }
         let px = ms_to_x(ev.video_offset_ms);
         let color = event_color(ev.kind);
+        let is_hovered = hovered_marker.is_some_and(|h| h.video_offset_ms == ev.video_offset_ms && h.kind == ev.kind);
         if ev.kind == HighlightKind::Death {
+            let h = if is_hovered { 10.0 } else { 6.0 };
             p.line_segment(
                 [
-                    Pos2::new(px, track_rect.top() - 4.0),
+                    Pos2::new(px, track_rect.top() - h),
                     Pos2::new(px, track_rect.top()),
                 ],
-                Stroke::new(1.5, color),
+                Stroke::new(if is_hovered { 2.5 } else { 1.5 }, color),
             );
         } else {
-            let stem_top = rect.top() + 18.0;
+            let stem_top = rect.top() + 20.0;
             p.line_segment(
                 [Pos2::new(px, stem_top + 4.0), Pos2::new(px, track_rect.top())],
-                Stroke::new(1.0, color),
+                Stroke::new(if is_hovered { 2.0 } else { 1.2 }, color),
             );
             if matches!(ev.kind, HighlightKind::Ace | HighlightKind::Clutch) {
-                let d = 4.5;
+                let d = if is_hovered { 6.5 } else { 4.8 };
                 let pts = vec![
                     Pos2::new(px, stem_top - d),
                     Pos2::new(px + d, stem_top),
@@ -691,7 +707,7 @@ fn draw_custom_scrubber(
                 ];
                 p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
             } else {
-                p.circle_filled(Pos2::new(px, stem_top), 3.5, color);
+                p.circle_filled(Pos2::new(px, stem_top), if is_hovered { 6.0 } else { 4.2 }, color);
             }
         }
     }
@@ -715,6 +731,17 @@ fn draw_custom_scrubber(
             } else if dist_out <= 14.0 {
                 tl.drag_target = DragTarget::TrimOut;
                 tl.previewing_trim = false;
+            } else if resp.clicked()
+                && let Some(ev) = hovered_marker
+            {
+                tl.drag_target = DragTarget::None;
+                tl.previewing_trim = false;
+                let seek_to = (ev.video_offset_ms - 2_000).max(0);
+                player.seek_ms(seek_to);
+                tl.trim_in_ms = (ev.video_offset_ms - 2_500).max(0);
+                tl.trim_out_ms = (ev.video_offset_ms + 1_500)
+                    .min(duration_ms)
+                    .max(tl.trim_in_ms + 500);
             } else {
                 tl.drag_target = DragTarget::Playhead;
                 tl.previewing_trim = false;
@@ -1203,8 +1230,11 @@ fn filter_pill(ui: &mut Ui, enabled: &mut bool, label: &str, dot_color: Color32)
     let fg = if *enabled { TEXT_PRIMARY } else { TEXT_MUTED };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), fg);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 24.0), Sense::click());
+        .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 34.0, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if resp.clicked() {
         *enabled = !*enabled;
     }
@@ -1213,7 +1243,7 @@ fn filter_pill(ui: &mut Ui, enabled: &mut bool, label: &str, dot_color: Color32)
     } else if resp.hovered() {
         BG_HOVER
     } else {
-        Color32::TRANSPARENT
+        BG_CARD
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(RADIUS_TAG), bg);
@@ -1223,10 +1253,28 @@ fn filter_pill(ui: &mut Ui, enabled: &mut bool, label: &str, dot_color: Color32)
         Stroke::new(1.0, if *enabled { HAIRLINE_STRONG } else { HAIRLINE }),
         egui::StrokeKind::Inside,
     );
-    let dot = if *enabled { dot_color } else { TEXT_MUTED };
-    p.circle_filled(Pos2::new(rect.left() + 9.0, rect.center().y), 3.0, dot);
+    let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 13.0, rect.center().y), vec2(12.0, 12.0));
+    if *enabled {
+        p.rect_filled(box_rect, CornerRadius::same(3), dot_color);
+        let c = box_rect.center();
+        p.line_segment(
+            [Pos2::new(c.x - 3.0, c.y + 0.2), Pos2::new(c.x - 0.8, c.y + 2.6)],
+            Stroke::new(1.6, BG_SIDEBAR),
+        );
+        p.line_segment(
+            [Pos2::new(c.x - 0.8, c.y + 2.6), Pos2::new(c.x + 3.4, c.y - 2.4)],
+            Stroke::new(1.6, BG_SIDEBAR),
+        );
+    } else {
+        p.rect_stroke(
+            box_rect,
+            CornerRadius::same(3),
+            Stroke::new(1.0, TEXT_MUTED),
+            egui::StrokeKind::Inside,
+        );
+    }
     p.galley(
-        Pos2::new(rect.left() + 16.0, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(rect.left() + 24.0, rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );

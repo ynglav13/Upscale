@@ -271,6 +271,8 @@ pub struct AppSettings {
     pub minimize_to_tray_on_close: bool,
     #[serde(default = "default_true")]
     pub show_recording_hud: bool,
+    #[serde(default = "default_true")]
+    pub toast_sound: bool,
     #[serde(default)]
     pub update_manifest_url: String,
     pub video: VideoSettings,
@@ -287,6 +289,7 @@ impl Default for AppSettings {
             stealth_in_game: true,
             minimize_to_tray_on_close: true,
             show_recording_hud: true,
+            toast_sound: true,
             update_manifest_url: String::new(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),
