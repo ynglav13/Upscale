@@ -44,8 +44,10 @@ pub struct TimelineState {
     pub previewing_trim: bool,
     pub last_drag_seek: Option<Instant>,
     pub export_game_audio: bool,
+    pub export_discord_audio: bool,
     pub export_mic_audio: bool,
     pub export_vertical_9_16: bool,
+    pub highlight_modal_match_id: Option<i64>,
 }
 
 impl Default for TimelineState {
@@ -67,8 +69,10 @@ impl Default for TimelineState {
             previewing_trim: false,
             last_drag_seek: None,
             export_game_audio: true,
+            export_discord_audio: true,
             export_mic_audio: true,
             export_vertical_9_16: false,
+            highlight_modal_match_id: None,
         }
     }
 }
@@ -348,6 +352,8 @@ pub fn draw_player_and_timeline(
         ui.add_space(8.0);
         draw_highlight_jump_strip(ui, coord, player, tl, &highlights, &title, duration_ms);
     }
+
+    draw_highlight_confirm_modal(ui, coord, tl);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -551,12 +557,12 @@ fn draw_media_header(
                     && ui
                         .add_enabled_ui(!coord.clip_busy && !is_busy_media, |ui| {
                             secondary_button(ui, Some(Icon::Scissors), "Create Highlight")
-                                .on_hover_text("Compile all kills & bookmarks from this video into a Highlight Reel")
+                                .on_hover_text("Choose audio & export options to build a Highlight Reel")
                         })
                         .inner
                         .clicked()
                 {
-                    coord.compile_match_reel_async(*id);
+                    tl.highlight_modal_match_id = Some(*id);
                 }
             }
         });
@@ -1029,6 +1035,18 @@ fn draw_transport_and_export_bar(
                 {
                     tl.export_game_audio = !tl.export_game_audio;
                 }
+                if icon_toggle_button(
+                    ui,
+                    Icon::Monitor,
+                    "Discord / Desktop",
+                    tl.export_discord_audio,
+                    PIN_CYAN,
+                )
+                .on_hover_text("Include Discord / Desktop audio track when exporting")
+                .clicked()
+                {
+                    tl.export_discord_audio = !tl.export_discord_audio;
+                }
                 if icon_toggle_button(ui, Icon::Mic, "Mic", tl.export_mic_audio, SEMANTIC_POS)
                     .on_hover_text("Include Microphone track when exporting")
                     .clicked()
@@ -1059,6 +1077,7 @@ fn draw_transport_and_export_bar(
                     {
                         let opts = media_manager::ClipExportOptions {
                             include_game_audio: tl.export_game_audio,
+                            include_discord_audio: tl.export_discord_audio,
                             include_mic_audio: tl.export_mic_audio,
                             mic_gain: 1.0,
                             vertical_9_16: tl.export_vertical_9_16,
@@ -1688,6 +1707,85 @@ fn should_show_event(kind: HighlightKind, tl: &TimelineState) -> bool {
         HighlightKind::Death => tl.show_deaths,
         HighlightKind::Bookmark => tl.show_bookmarks,
         HighlightKind::RoundStart => true,
+    }
+}
+
+fn draw_highlight_confirm_modal(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    tl: &mut TimelineState,
+) {
+    let Some(match_id) = tl.highlight_modal_match_id else {
+        return;
+    };
+    let mut open = true;
+    let mut confirm = false;
+    let mut cancel = false;
+
+    egui::Window::new("Create Highlight Reel")
+        .id(egui::Id::new("create_highlight_modal"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(380.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                .corner_radius(CornerRadius::same(RADIUS_CARD))
+                .inner_margin(20.0),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Select audio tracks and format before compiling")
+                    .size(13.0)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(12.0);
+            ui.checkbox(&mut tl.export_game_audio, "Include Game Audio");
+            ui.add_space(4.0);
+            ui.checkbox(&mut tl.export_discord_audio, "Include Discord / Desktop Audio");
+            ui.add_space(4.0);
+            ui.checkbox(&mut tl.export_mic_audio, "Include Microphone");
+            ui.add_space(4.0);
+            ui.checkbox(&mut tl.export_vertical_9_16, "Vertical 9:16 (TikTok / Shorts)");
+            ui.add_space(4.0);
+            if ui
+                .checkbox(
+                    &mut coord.settings.storage.reel_crossfade,
+                    "Smooth Fade Transitions",
+                )
+                .changed()
+            {
+                let _ = coord.settings.save();
+            }
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, Some(Icon::Scissors), "Create Highlight").clicked() {
+                        confirm = true;
+                    }
+                    if secondary_button(ui, None, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+
+    if confirm {
+        let opts = media_manager::ClipExportOptions {
+            include_game_audio: tl.export_game_audio,
+            include_discord_audio: tl.export_discord_audio,
+            include_mic_audio: tl.export_mic_audio,
+            mic_gain: 1.0,
+            vertical_9_16: tl.export_vertical_9_16,
+            crossfade: coord.settings.storage.reel_crossfade,
+        };
+        tl.highlight_modal_match_id = None;
+        coord.compile_match_reel_with_options_async(match_id, opts);
+    } else if cancel || !open {
+        tl.highlight_modal_match_id = None;
     }
 }
 

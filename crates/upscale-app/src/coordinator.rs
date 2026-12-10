@@ -580,7 +580,11 @@ impl Coordinator {
         });
     }
 
-    pub fn compile_match_reel_async(&mut self, match_db_id: i64) {
+    pub fn compile_match_reel_with_options_async(
+        &mut self,
+        match_db_id: i64,
+        opts: ClipExportOptions,
+    ) {
         let Some(ffmpeg) = self.ffmpeg_path.clone() else {
             self.banner_message =
                 Some("FFmpeg not found — install it in Settings".to_string());
@@ -647,12 +651,7 @@ impl Coordinator {
             format!("{} · {} clips", m.map_name, ranges.len()),
         );
 
-        let crossfade = self.settings.storage.reel_crossfade;
         std::thread::spawn(move || {
-            let opts = ClipExportOptions {
-                crossfade,
-                ..ClipExportOptions::default()
-            };
             let res = compile_highlight_reel_with_options(&ffmpeg, &vod_path, &out_path, &ranges, opts)
                 .map(|compiled_ms| {
                     let size = std::fs::metadata(&out_path).map(|meta| meta.len()).unwrap_or(0);
@@ -1469,9 +1468,8 @@ impl Coordinator {
             .iter()
             .any(|c| c.match_db_id == Some(target.id) && c.title.contains("Highlight Reel"))
             || self.compiling_reel_match_ids.contains(&target.id);
-        let should_compile_reel = !already_has_reel
-            && (capture_mode == CaptureMode::HighlightsOnly
-                || self.settings.storage.auto_export_highlight_reel);
+        let should_compile_reel = false;
+        let _ = (already_has_reel, capture_mode);
 
         let crossfade = self.settings.storage.reel_crossfade;
         if let Some(ffmpeg) = ffmpeg

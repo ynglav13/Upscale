@@ -727,13 +727,6 @@ fn draw_storage_and_keys_tab(
         divider(ui);
         *changed |= setting_toggle_row(
             ui,
-            "Auto-compile Match Highlight Reel",
-            "Automatically stitches all kills, multi-kills, clutches, and aces into one MP4 video after each match",
-            &mut coord.settings.storage.auto_export_highlight_reel,
-        );
-        divider(ui);
-        *changed |= setting_toggle_row(
-            ui,
             "Smooth Reel Transitions",
             "Adds short fade transitions between highlight segments in compiled reels",
             &mut coord.settings.storage.reel_crossfade,

@@ -149,10 +149,14 @@ impl RecorderEngine {
         let mix_combined = AudioMixIndex::new(0).map_err(|e| anyhow!("{e}"))?;
         let mix_game = AudioMixIndex::new(1).map_err(|e| anyhow!("{e}"))?;
         let mix_mic = AudioMixIndex::new(2).map_err(|e| anyhow!("{e}"))?;
+        let mix_discord = AudioMixIndex::new(3).map_err(|e| anyhow!("{e}"))?;
 
         let game_mix_mask = AudioMixMask::empty()
             .with_mix(mix_combined)
             .with_mix(mix_game);
+        let discord_mix_mask = AudioMixMask::empty()
+            .with_mix(mix_combined)
+            .with_mix(mix_discord);
         let game_vol = (settings.audio.game_volume_pct.min(150) as f32) / 100.0;
 
         let capture_source_label: String;
@@ -197,10 +201,10 @@ impl RecorderEngine {
                     let _ = src.set_volume(v);
                 }
                 if audio_mode == AudioCaptureMode::GameAndDiscord {
-                    let _ = add_discord_audio(&self.context, &mut scene, game_mix_mask, game_vol);
+                    let _ = add_discord_audio(&self.context, &mut scene, discord_mix_mask, game_vol);
                 }
             } else {
-                add_desktop_audio(&self.context, &mut scene, game_mix_mask, game_vol)?;
+                add_desktop_audio(&self.context, &mut scene, discord_mix_mask, game_vol)?;
             }
 
             capture_source_label = format!("WGC Window ({})", win.exe_name);
@@ -224,21 +228,22 @@ impl RecorderEngine {
                 .build_with_fallback(&scene_item)?;
             scene_item.set_transform_info(&transform)?;
 
-            add_desktop_audio(&self.context, &mut scene, game_mix_mask, game_vol)?;
+            add_desktop_audio(&self.context, &mut scene, discord_mix_mask, game_vol)?;
             capture_source_label = "WGC Display".to_string();
         }
 
-        let mut has_mic = false;
-        if settings.audio.record_microphone {
-            has_mic = add_mic_audio(
+        let _has_mic = if settings.audio.record_microphone {
+            add_mic_audio(
                 &mut self.context,
                 &mut scene,
                 settings.audio.mic_device_id.as_deref(),
                 AudioMixMask::empty().with_mix(mix_combined).with_mix(mix_mic),
                 (settings.audio.mic_volume_pct.min(150) as f32) / 100.0,
                 settings.audio.mic_noise_suppression,
-            )?;
-        }
+            )?
+        } else {
+            false
+        };
 
         let (video_encoder, encoder_id) =
             create_configured_video_encoder(&self.context, &settings.video)?;
@@ -256,12 +261,10 @@ impl RecorderEngine {
         let audio_bitrate = settings.audio.audio_bitrate_kbps.clamp(96, 320) as i64;
         let enc_combined = create_aac_encoder(&self.context, &aac_type, "upscale_aac_0", audio_bitrate, mix_combined)?;
         let enc_game = create_aac_encoder(&self.context, &aac_type, "upscale_aac_1", audio_bitrate, mix_game)?;
+        let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
+        let enc_discord = create_aac_encoder(&self.context, &aac_type, "upscale_aac_3", audio_bitrate, mix_discord)?;
 
-        let mut audio_encoders = vec![enc_combined, enc_game];
-        if has_mic {
-            let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
-            audio_encoders.push(enc_mic);
-        }
+        let audio_encoders = vec![enc_combined, enc_game, enc_mic, enc_discord];
 
         Ok((capture_source_label, encoder_id, video_encoder, audio_encoders))
     }
