@@ -22,6 +22,11 @@ pub enum Icon {
     Download,
     RecordDot,
     StopSquare,
+    VerticalFrame,
+    MultiBolt,
+    Shield,
+    DeathX,
+    BookmarkPin,
 }
 
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -201,6 +206,52 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::StopSquare => {
             painter.rect_filled(Rect::from_center_size(c, Vec2::splat(s * 0.9)), 2.0, color);
+        }
+        Icon::VerticalFrame => {
+            painter.rect_stroke(
+                Rect::from_min_max(pos(c, -s * 0.44, -s * 0.78), pos(c, s * 0.44, s * 0.78)),
+                2.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([pos(c, -s * 0.18, s * 0.54), pos(c, s * 0.18, s * 0.54)], stroke);
+        }
+        Icon::MultiBolt => {
+            let pts = vec![
+                pos(c, s * 0.12, -s * 0.75),
+                pos(c, -s * 0.42, s * 0.06),
+                pos(c, s * 0.02, s * 0.06),
+                pos(c, -s * 0.14, s * 0.75),
+                pos(c, s * 0.44, -s * 0.1),
+                pos(c, 0.0, -s * 0.1),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        Icon::Shield => {
+            let pts = vec![
+                pos(c, 0.0, -s * 0.72),
+                pos(c, s * 0.58, -s * 0.42),
+                pos(c, s * 0.46, s * 0.25),
+                pos(c, 0.0, s * 0.74),
+                pos(c, -s * 0.46, s * 0.25),
+                pos(c, -s * 0.58, -s * 0.42),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        Icon::DeathX => {
+            painter.circle_stroke(c, s * 0.66, stroke);
+            painter.line_segment([pos(c, -s * 0.28, -s * 0.28), pos(c, s * 0.28, s * 0.28)], stroke);
+            painter.line_segment([pos(c, s * 0.28, -s * 0.28), pos(c, -s * 0.28, s * 0.28)], stroke);
+        }
+        Icon::BookmarkPin => {
+            let pts = vec![
+                pos(c, -s * 0.42, -s * 0.68),
+                pos(c, s * 0.42, -s * 0.68),
+                pos(c, s * 0.42, s * 0.68),
+                pos(c, 0.0, s * 0.32),
+                pos(c, -s * 0.42, s * 0.68),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
         }
     }
 }

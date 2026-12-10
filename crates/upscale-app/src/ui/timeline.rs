@@ -1003,21 +1003,38 @@ fn draw_transport_and_export_bar(
                         .hint_text("Clip title"),
                 );
 
-                if small_chip_button(ui, "Game", tl.export_game_audio)
-                    .on_hover_text("Include Game audio track when exporting")
-                    .clicked()
+                let game_icon = if tl.export_game_audio {
+                    Icon::VolumeOn
+                } else {
+                    Icon::VolumeOff
+                };
+                if icon_toggle_button(
+                    ui,
+                    game_icon,
+                    "Game Audio",
+                    tl.export_game_audio,
+                    SEMANTIC_POS,
+                )
+                .on_hover_text("Include Game audio track when exporting")
+                .clicked()
                 {
                     tl.export_game_audio = !tl.export_game_audio;
                 }
-                if small_chip_button(ui, "Mic", tl.export_mic_audio)
+                if icon_toggle_button(ui, Icon::Mic, "Mic", tl.export_mic_audio, SEMANTIC_POS)
                     .on_hover_text("Include Microphone track when exporting")
                     .clicked()
                 {
                     tl.export_mic_audio = !tl.export_mic_audio;
                 }
-                if small_chip_button(ui, "9:16", tl.export_vertical_9_16)
-                    .on_hover_text("Export vertical 9:16 video for TikTok / Shorts")
-                    .clicked()
+                if icon_toggle_button(
+                    ui,
+                    Icon::VerticalFrame,
+                    "9:16 Shorts",
+                    tl.export_vertical_9_16,
+                    ACCENT_CRIMSON,
+                )
+                .on_hover_text("Export vertical 9:16 video for TikTok / Shorts")
+                .clicked()
                 {
                     tl.export_vertical_9_16 = !tl.export_vertical_9_16;
                 }
@@ -1149,32 +1166,53 @@ fn draw_highlight_jump_strip(
         .id_salt("highlight_jump_chips")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 for ev in highlights {
                     if !should_show_event(ev.kind, tl) || ev.kind == HighlightKind::RoundStart {
                         continue;
                     }
                     let color = event_color(ev.kind);
-                    let galley = ui.painter().layout_no_wrap(
-                        format!("{}  {}", ev.title, format_ms(ev.video_offset_ms)),
-                        egui::FontId::monospace(11.5),
+                    let ev_icon = event_icon(ev.kind);
+                    let title_galley = ui.painter().layout_no_wrap(
+                        ev.title.clone(),
+                        font_semibold(12.5),
                         TEXT_PRIMARY,
                     );
-                    let (rect, resp) =
-                        ui.allocate_exact_size(vec2(galley.size().x + 28.0, 28.0), Sense::click());
+                    let time_galley = ui.painter().layout_no_wrap(
+                        format_ms(ev.video_offset_ms),
+                        egui::FontId::monospace(11.5),
+                        TEXT_MUTED,
+                    );
+                    let card_w = 30.0 + title_galley.size().x + 8.0 + time_galley.size().x + 12.0;
+                    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, 32.0), Sense::click());
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
                     let bg = if resp.hovered() { BG_HOVER } else { BG_CARD };
                     let p = ui.painter();
                     p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
                     p.rect_stroke(
                         rect,
                         CornerRadius::same(RADIUS_CONTROL),
-                        Stroke::new(1.0, HAIRLINE),
+                        Stroke::new(1.0, if resp.hovered() { HAIRLINE_STRONG } else { HAIRLINE }),
                         egui::StrokeKind::Inside,
                     );
-                    p.circle_filled(Pos2::new(rect.left() + 10.0, rect.center().y), 3.0, color);
+                    let icon_box = Rect::from_center_size(
+                        Pos2::new(rect.left() + 15.0, rect.center().y),
+                        vec2(13.0, 13.0),
+                    );
+                    paint_icon(p, icon_box, ev_icon, color);
+                    let title_x = rect.left() + 28.0;
+                    let time_x = title_x + title_galley.size().x + 8.0;
                     p.galley(
-                        Pos2::new(rect.left() + 18.0, rect.center().y - galley.size().y * 0.5),
-                        galley,
+                        Pos2::new(title_x, rect.center().y - title_galley.size().y * 0.5),
+                        title_galley,
                         TEXT_PRIMARY,
+                    );
+                    p.galley(
+                        Pos2::new(time_x, rect.center().y - time_galley.size().y * 0.5),
+                        time_galley,
+                        TEXT_MUTED,
                     );
 
                     if resp.clicked() {
@@ -1641,6 +1679,68 @@ fn should_show_event(kind: HighlightKind, tl: &TimelineState) -> bool {
         HighlightKind::Death => tl.show_deaths,
         HighlightKind::Bookmark => tl.show_bookmarks,
         HighlightKind::RoundStart => true,
+    }
+}
+
+fn icon_toggle_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    active: bool,
+    accent: Color32,
+) -> egui::Response {
+    let fg = if active { TEXT_PRIMARY } else { TEXT_MUTED };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 38.0, 30.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let bg = if active {
+        BG_RAISED
+    } else if resp.hovered() {
+        BG_HOVER
+    } else {
+        BG_CARD
+    };
+    let stroke = if active {
+        accent.linear_multiply(0.55)
+    } else {
+        HAIRLINE
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS_CONTROL),
+        Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 14.0, rect.center().y),
+        vec2(13.0, 13.0),
+    );
+    paint_icon(p, icon_rect, icon, if active { accent } else { TEXT_MUTED });
+    p.galley(
+        Pos2::new(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        fg,
+    );
+    resp
+}
+
+fn event_icon(kind: HighlightKind) -> Icon {
+    match kind {
+        HighlightKind::Kill => Icon::Crosshair,
+        HighlightKind::MultiKill2
+        | HighlightKind::MultiKill3
+        | HighlightKind::MultiKill4
+        | HighlightKind::Ace => Icon::MultiBolt,
+        HighlightKind::Clutch => Icon::Shield,
+        HighlightKind::Death => Icon::DeathX,
+        HighlightKind::Bookmark => Icon::BookmarkPin,
+        HighlightKind::RoundStart => Icon::Play,
     }
 }
 
