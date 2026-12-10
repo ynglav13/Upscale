@@ -1390,12 +1390,32 @@ impl Coordinator {
         } else {
             45_000
         };
+        let mut death_gts: Vec<i64> = details
+            .round_results
+            .iter()
+            .flat_map(|rr| {
+                if !rr.kills.is_empty() {
+                    rr.kills.clone()
+                } else {
+                    rr.player_stats
+                        .iter()
+                        .flat_map(|ps| ps.kills.iter().cloned())
+                        .collect()
+                }
+            })
+            .chain(details.kills.iter().cloned())
+            .filter(|k| k.victim == player_puuid)
+            .map(|k| k.game_time)
+            .collect();
+        death_gts.sort_unstable();
+        death_gts.dedup();
         let exact_t0 = find_match_t0_from_rounds(
             &default_shooter_log_path(),
             resolved_match_id,
             &round_barriers,
             buy_phase0_ms,
             is_respawn_mode,
+            &death_gts,
         );
 
         let analyzed = analyze_match_details_with_t0(

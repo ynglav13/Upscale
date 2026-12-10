@@ -100,7 +100,7 @@ pub fn find_match_t0_epoch_ms(
     buy_phase0_ms: i64,
 ) -> Option<i64> {
     let barriers = [round0_barrier_drop_game_time_ms, round1_barrier_drop_game_time_ms];
-    find_match_t0_from_rounds(log_path, match_id, &barriers, buy_phase0_ms, false)
+    find_match_t0_from_rounds(log_path, match_id, &barriers, buy_phase0_ms, false, &[])
 }
 
 pub fn find_match_t0_from_rounds(
@@ -109,6 +109,7 @@ pub fn find_match_t0_from_rounds(
     round_barriers_game_time_ms: &[Option<i64>],
     buy_phase0_ms: i64,
     is_respawn_mode: bool,
+    player_death_game_times_ms: &[i64],
 ) -> Option<i64> {
     if match_id.is_empty() || match_id.starts_with("local_") {
         return None;
@@ -150,6 +151,7 @@ pub fn find_match_t0_from_rounds(
             round_barriers_game_time_ms,
             buy_phase0_ms,
             is_respawn_mode,
+            player_death_game_times_ms,
         ) {
             return Some(t0);
         }
@@ -171,6 +173,7 @@ pub fn find_t0_in_text(
         &barriers,
         buy_phase0_ms,
         false,
+        &[],
     )
 }
 
@@ -180,6 +183,7 @@ pub fn find_t0_in_text_rounds(
     round_barriers_game_time_ms: &[Option<i64>],
     buy_phase0_ms: i64,
     is_respawn_mode: bool,
+    player_death_game_times_ms: &[i64],
 ) -> Option<i64> {
     find_t0_in_reader(
         std::io::Cursor::new(text.as_bytes()),
@@ -187,7 +191,49 @@ pub fn find_t0_in_text_rounds(
         round_barriers_game_time_ms,
         buy_phase0_ms,
         is_respawn_mode,
+        player_death_game_times_ms,
     )
+}
+
+fn match_respawns_to_deaths(respawns: &[i64], deaths_gt: &[i64]) -> Option<i64> {
+    if respawns.len() < 2 || deaths_gt.is_empty() {
+        return None;
+    }
+    let post_initial_respawns = &respawns[1..];
+    if deaths_gt.len() == 1 {
+        return Some((post_initial_respawns[0] - 1_500) - deaths_gt[0]);
+    }
+
+    let mut best_t0: Option<i64> = None;
+    let mut best_score = 0usize;
+
+    for &r_ts in post_initial_respawns {
+        for &d_gt in deaths_gt.iter().take(4) {
+            let candidate_t0 = (r_ts - 1_500) - d_gt;
+            let mut matched_t0s = Vec::new();
+            for &dg in deaths_gt {
+                let expected_respawn = candidate_t0 + dg + 1_500;
+                if let Some(&nearest) = post_initial_respawns
+                    .iter()
+                    .min_by_key(|&&rt| (rt - expected_respawn).abs())
+                    && (nearest - expected_respawn).abs() <= 900
+                {
+                    matched_t0s.push((nearest - 1_500) - dg);
+                }
+            }
+            if matched_t0s.len() > best_score {
+                best_score = matched_t0s.len();
+                matched_t0s.sort_unstable();
+                best_t0 = Some(matched_t0s[matched_t0s.len() / 2]);
+            }
+        }
+    }
+
+    if best_score >= 2 {
+        best_t0
+    } else {
+        None
+    }
 }
 
 fn parse_gameplay_started_server_ms(line: &str) -> Option<(i64, i64)> {
@@ -208,10 +254,12 @@ fn find_t0_in_reader<R: BufRead>(
     round_barriers_game_time_ms: &[Option<i64>],
     buy_phase0_ms: i64,
     is_respawn_mode: bool,
+    player_death_game_times_ms: &[i64],
 ) -> Option<i64> {
     let mut load_done_ms: Option<i64> = None;
     let mut r1_buy_start_ms: Option<i64> = None;
     let mut barrier_drops: Vec<i64> = Vec::new();
+    let mut respawns: Vec<i64> = Vec::new();
 
     for line in reader.lines() {
         let Ok(line) = line else {
@@ -234,6 +282,14 @@ fn find_t0_in_reader<R: BufRead>(
             }
             barrier_drops.push(ts);
         }
+        if is_respawn_mode
+            && line.contains("ClientRestart_Implementation('")
+            && !line.contains("DefaultPawn")
+            && let Some(ts) = parse_ue_log_timestamp_ms(&line)
+            && respawns.last().is_none_or(|&prev| ts - prev >= 2_000)
+        {
+            respawns.push(ts);
+        }
         if r1_buy_start_ms.is_none()
             && line.contains("AcknowledgePossession('")
             && !line.contains("DefaultPawn")
@@ -242,6 +298,12 @@ fn find_t0_in_reader<R: BufRead>(
         {
             r1_buy_start_ms = Some(ts);
         }
+    }
+
+    if is_respawn_mode
+        && let Some(t0) = match_respawns_to_deaths(&respawns, player_death_game_times_ms)
+    {
+        return Some(t0);
     }
 
     for (idx, drop_ts) in barrier_drops.iter().enumerate() {
@@ -493,6 +555,7 @@ mod tests {
             &barriers,
             45_000,
             false,
+            &[],
         )
         .unwrap();
         let expected_r1_drop = parse_ue_log_timestamp_ms("[2026.12.09-12.24.27:100][846]").unwrap();
@@ -508,9 +571,30 @@ mod tests {
             &[],
             45_000,
             true,
+            &[],
         )
         .unwrap();
         let expected_tdm_start = parse_ue_log_timestamp_ms("[2026.12.09-15.43.08:104][ 55]").unwrap();
         assert_eq!(tdm_t0, expected_tdm_start - 20_292);
+
+        let dm_log = "\
+[2026.12.10-07.16.08:756][879]LogLoadTimeMetrics: Display: [Match Load Times] MatchId: 593b4dbb-069e-4414-83f5-f61ff292e3ac, LoadingScreenTime: 10.81
+[2026.12.10-07.16.32:634][263]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Killjoy_PC_C_2147279801')
+[2026.12.10-07.16.53:303][774]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Killjoy_PC_C_2147279801')
+[2026.12.10-07.17.08:950][743]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Killjoy_PC_C_2147279801')
+[2026.12.10-07.17.13:500][898]LogPlayerController: Warning: [77476] ClientRestart_Implementation('Killjoy_PC_C_2147279801')
+";
+        let dm_deaths = [58_370, 74_020, 78_570];
+        let dm_t0 = find_t0_in_text_rounds(
+            dm_log,
+            "593b4dbb-069e-4414-83f5-f61ff292e3ac",
+            &[],
+            45_000,
+            true,
+            &dm_deaths,
+        )
+        .unwrap();
+        let expected_r1 = parse_ue_log_timestamp_ms("[2026.12.10-07.16.53:303][774]").unwrap();
+        assert!((dm_t0 - (expected_r1 - 1_500 - 58_370)).abs() <= 20);
     }
 }
