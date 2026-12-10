@@ -45,6 +45,7 @@ pub struct TimelineState {
     pub last_drag_seek: Option<Instant>,
     pub export_game_audio: bool,
     pub export_discord_audio: bool,
+    pub export_desktop_audio: bool,
     pub export_mic_audio: bool,
     pub export_vertical_9_16: bool,
     pub highlight_modal_match_id: Option<i64>,
@@ -70,6 +71,7 @@ impl Default for TimelineState {
             last_drag_seek: None,
             export_game_audio: true,
             export_discord_audio: true,
+            export_desktop_audio: true,
             export_mic_audio: true,
             export_vertical_9_16: false,
             highlight_modal_match_id: None,
@@ -1026,7 +1028,7 @@ fn draw_transport_and_export_bar(
                 if icon_toggle_button(
                     ui,
                     game_icon,
-                    "Game Audio",
+                    "Game",
                     tl.export_game_audio,
                     SEMANTIC_POS,
                 )
@@ -1037,15 +1039,27 @@ fn draw_transport_and_export_bar(
                 }
                 if icon_toggle_button(
                     ui,
-                    Icon::Monitor,
-                    "Discord / Desktop",
+                    Icon::VolumeOn,
+                    "Discord",
                     tl.export_discord_audio,
                     PIN_CYAN,
                 )
-                .on_hover_text("Include Discord / Desktop audio track when exporting")
+                .on_hover_text("Include Discord voice track (Game & Discord mode)")
                 .clicked()
                 {
                     tl.export_discord_audio = !tl.export_discord_audio;
+                }
+                if icon_toggle_button(
+                    ui,
+                    Icon::Monitor,
+                    "Desktop",
+                    tl.export_desktop_audio,
+                    PIN_GOLD,
+                )
+                .on_hover_text("Include Desktop system audio track (All Desktop mode)")
+                .clicked()
+                {
+                    tl.export_desktop_audio = !tl.export_desktop_audio;
                 }
                 if icon_toggle_button(ui, Icon::Mic, "Mic", tl.export_mic_audio, SEMANTIC_POS)
                     .on_hover_text("Include Microphone track when exporting")
@@ -1078,6 +1092,7 @@ fn draw_transport_and_export_bar(
                         let opts = media_manager::ClipExportOptions {
                             include_game_audio: tl.export_game_audio,
                             include_discord_audio: tl.export_discord_audio,
+                            include_desktop_audio: tl.export_desktop_audio,
                             include_mic_audio: tl.export_mic_audio,
                             mic_gain: 1.0,
                             vertical_9_16: tl.export_vertical_9_16,
@@ -1745,7 +1760,9 @@ fn draw_highlight_confirm_modal(
             ui.add_space(12.0);
             ui.checkbox(&mut tl.export_game_audio, "Include Game Audio");
             ui.add_space(4.0);
-            ui.checkbox(&mut tl.export_discord_audio, "Include Discord / Desktop Audio");
+            ui.checkbox(&mut tl.export_discord_audio, "Include Discord Audio");
+            ui.add_space(4.0);
+            ui.checkbox(&mut tl.export_desktop_audio, "Include Desktop Audio");
             ui.add_space(4.0);
             ui.checkbox(&mut tl.export_mic_audio, "Include Microphone");
             ui.add_space(4.0);
@@ -1777,6 +1794,7 @@ fn draw_highlight_confirm_modal(
         let opts = media_manager::ClipExportOptions {
             include_game_audio: tl.export_game_audio,
             include_discord_audio: tl.export_discord_audio,
+            include_desktop_audio: tl.export_desktop_audio,
             include_mic_audio: tl.export_mic_audio,
             mic_gain: 1.0,
             vertical_9_16: tl.export_vertical_9_16,

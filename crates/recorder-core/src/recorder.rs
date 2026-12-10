@@ -150,6 +150,7 @@ impl RecorderEngine {
         let mix_game = AudioMixIndex::new(1).map_err(|e| anyhow!("{e}"))?;
         let mix_mic = AudioMixIndex::new(2).map_err(|e| anyhow!("{e}"))?;
         let mix_discord = AudioMixIndex::new(3).map_err(|e| anyhow!("{e}"))?;
+        let mix_desktop = AudioMixIndex::new(4).map_err(|e| anyhow!("{e}"))?;
 
         let game_mix_mask = AudioMixMask::empty()
             .with_mix(mix_combined)
@@ -157,6 +158,9 @@ impl RecorderEngine {
         let discord_mix_mask = AudioMixMask::empty()
             .with_mix(mix_combined)
             .with_mix(mix_discord);
+        let desktop_mix_mask = AudioMixMask::empty()
+            .with_mix(mix_combined)
+            .with_mix(mix_desktop);
         let game_vol = (settings.audio.game_volume_pct.min(150) as f32) / 100.0;
 
         let capture_source_label: String;
@@ -204,7 +208,7 @@ impl RecorderEngine {
                     let _ = add_discord_audio(&self.context, &mut scene, discord_mix_mask, game_vol);
                 }
             } else {
-                add_desktop_audio(&self.context, &mut scene, discord_mix_mask, game_vol)?;
+                add_desktop_audio(&self.context, &mut scene, desktop_mix_mask, game_vol)?;
             }
 
             capture_source_label = format!("WGC Window ({})", win.exe_name);
@@ -228,7 +232,7 @@ impl RecorderEngine {
                 .build_with_fallback(&scene_item)?;
             scene_item.set_transform_info(&transform)?;
 
-            add_desktop_audio(&self.context, &mut scene, discord_mix_mask, game_vol)?;
+            add_desktop_audio(&self.context, &mut scene, desktop_mix_mask, game_vol)?;
             capture_source_label = "WGC Display".to_string();
         }
 
@@ -263,8 +267,9 @@ impl RecorderEngine {
         let enc_game = create_aac_encoder(&self.context, &aac_type, "upscale_aac_1", audio_bitrate, mix_game)?;
         let enc_mic = create_aac_encoder(&self.context, &aac_type, "upscale_aac_2", audio_bitrate, mix_mic)?;
         let enc_discord = create_aac_encoder(&self.context, &aac_type, "upscale_aac_3", audio_bitrate, mix_discord)?;
+        let enc_desktop = create_aac_encoder(&self.context, &aac_type, "upscale_aac_4", audio_bitrate, mix_desktop)?;
 
-        let audio_encoders = vec![enc_combined, enc_game, enc_mic, enc_discord];
+        let audio_encoders = vec![enc_combined, enc_game, enc_mic, enc_discord, enc_desktop];
 
         Ok((capture_source_label, encoder_id, video_encoder, audio_encoders))
     }

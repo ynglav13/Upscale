@@ -275,6 +275,8 @@ pub struct AppSettings {
     pub toast_sound: bool,
     #[serde(default)]
     pub update_manifest_url: String,
+    #[serde(default)]
+    pub last_seen_version: String,
     pub video: VideoSettings,
     pub audio: AudioSettings,
     pub modes: EnabledGameModes,
@@ -291,6 +293,7 @@ impl Default for AppSettings {
             show_recording_hud: true,
             toast_sound: true,
             update_manifest_url: String::new(),
+            last_seen_version: String::new(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),
             modes: EnabledGameModes::default(),

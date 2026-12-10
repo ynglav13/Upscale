@@ -10,13 +10,14 @@ pub mod widgets;
 use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
 use crate::theme::{
-    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY, font_semibold, install_theme,
+    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD, RADIUS_CARD,
+    SEMANTIC_POS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
 };
 use crate::ui::library::draw_library_panel;
 use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
 use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
 use crate::ui::top_bar::draw_top_bar;
+use crate::ui::widgets::primary_button;
 use crate::updater::{APP_VERSION, UpdateState};
 use eframe::egui::{self, Stroke, ViewportCommand};
 use std::time::Duration;
@@ -52,8 +53,6 @@ pub struct UpscaleApp {
     timeline: TimelineState,
     settings_ui: SettingsUiState,
     _tray: Option<TrayIcon>,
-    tray_icon_idle: Icon,
-    tray_icon_rec: Icon,
     menu_status_item: Option<MenuItem>,
     menu_open_id: Option<tray_icon::menu::MenuId>,
     menu_toggle_id: Option<tray_icon::menu::MenuId>,
@@ -62,6 +61,7 @@ pub struct UpscaleApp {
     last_tray_sec: i64,
     really_quit: bool,
     window_hidden: bool,
+    show_whats_new: bool,
 }
 
 impl UpscaleApp {
@@ -78,9 +78,9 @@ impl UpscaleApp {
             .or_else(|| coord.clips.first().map(|c| SelectedMedia::Clip(c.id)));
 
         let tray_icon_idle = create_tray_icon_rgba(false);
-        let tray_icon_rec = create_tray_icon_rgba(true);
         let (tray, status_item, open_id, toggle_id, quit_id) =
-            build_system_tray(tray_icon_idle.clone());
+            build_system_tray(tray_icon_idle);
+        let show_whats_new = coord.settings.last_seen_version != APP_VERSION;
 
         Self {
             coord,
@@ -92,8 +92,6 @@ impl UpscaleApp {
             timeline: TimelineState::default(),
             settings_ui: SettingsUiState::default(),
             _tray: tray,
-            tray_icon_idle,
-            tray_icon_rec,
             menu_status_item: status_item,
             menu_open_id: open_id,
             menu_toggle_id: toggle_id,
@@ -102,6 +100,7 @@ impl UpscaleApp {
             last_tray_sec: -1,
             really_quit: false,
             window_hidden: false,
+            show_whats_new,
         }
     }
 
@@ -221,6 +220,14 @@ impl eframe::App for UpscaleApp {
             &mut self.timeline,
             &mut self.settings_ui,
         );
+        if self.show_whats_new
+            && !matches!(
+                self.coord.update_state,
+                UpdateState::Checking | UpdateState::Available(_) | UpdateState::Downloading
+            )
+        {
+            draw_whats_new_modal(ui, &mut self.coord, &mut self.show_whats_new);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -292,6 +299,80 @@ fn render_main_layout(
         AppTab::Settings => {
             draw_settings_panel(ui, coord, settings_ui);
         }
+    }
+}
+
+fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
+    let mut open = true;
+    let mut close_clicked = false;
+    egui::Window::new(format!("What's New in v{}", APP_VERSION))
+        .id(egui::Id::new("whats_new_modal"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .fixed_size(egui::vec2(460.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                .corner_radius(egui::CornerRadius::same(RADIUS_CARD))
+                .inner_margin(24.0),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                egui::RichText::new("New Features")
+                    .font(font_semibold(14.5))
+                    .color(SEMANTIC_POS),
+            );
+            ui.add_space(6.0);
+            for item in [
+                "Separate audio tracks: Game, Discord, Desktop, and Mic can each be toggled when cutting clips or building reels",
+                "Highlight Reel confirmation dialog: review audio tracks, 9:16 vertical mode, and transitions before compiling",
+                "Redesigned notifications with subtle chime sounds and clearer timeline marker ticks",
+            ] {
+                ui.label(
+                    egui::RichText::new(format!("•  {}", item))
+                        .size(13.0)
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+            }
+
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("Bug Fixes")
+                    .font(font_semibold(14.5))
+                    .color(PIN_GOLD),
+            );
+            ui.add_space(6.0);
+            for item in [
+                "Synced Deathmatch FFA kill/death timeline offsets accurately via respawn log matching",
+                "Instant lossless MP4 remuxing after matches and delete protection while converting",
+                "Keep taskbar/tray icon unchanged while recording and show live FPS on the HUD",
+            ] {
+                ui.label(
+                    egui::RichText::new(format!("•  {}", item))
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
+                );
+                ui.add_space(4.0);
+            }
+
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, None, "Got it").clicked() {
+                        close_clicked = true;
+                    }
+                });
+            });
+        });
+
+    if close_clicked || !open {
+        *show_whats_new = false;
+        coord.settings.last_seen_version = APP_VERSION.to_string();
+        let _ = coord.settings.save();
     }
 }
 

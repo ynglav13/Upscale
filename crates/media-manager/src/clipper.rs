@@ -102,6 +102,7 @@ pub fn cut_clip_stream_copy(
 pub struct ClipExportOptions {
     pub include_game_audio: bool,
     pub include_discord_audio: bool,
+    pub include_desktop_audio: bool,
     pub include_mic_audio: bool,
     pub mic_gain: f32,
     pub vertical_9_16: bool,
@@ -113,6 +114,7 @@ impl Default for ClipExportOptions {
         Self {
             include_game_audio: true,
             include_discord_audio: true,
+            include_desktop_audio: true,
             include_mic_audio: true,
             mic_gain: 1.0,
             vertical_9_16: false,
@@ -137,12 +139,60 @@ fn build_audio_filter_and_map(
     audio_count: usize,
     opts: ClipExportOptions,
 ) -> (Option<String>, String) {
-    let any_audio = opts.include_game_audio || opts.include_mic_audio || opts.include_discord_audio;
+    let any_audio = opts.include_game_audio
+        || opts.include_mic_audio
+        || opts.include_discord_audio
+        || opts.include_desktop_audio;
     if audio_count == 0 || !any_audio {
         return (None, String::new());
     }
     let gain = opts.mic_gain.clamp(0.0, 2.0);
-    if audio_count >= 4 {
+    if audio_count >= 5 {
+        if opts.include_game_audio
+            && opts.include_mic_audio
+            && opts.include_discord_audio
+            && opts.include_desktop_audio
+            && (gain - 1.0).abs() <= 0.02
+        {
+            return (None, format!("{}:a:0", input_idx));
+        }
+        let mut selected = Vec::new();
+        let mut pre_filters = Vec::new();
+        if opts.include_game_audio {
+            selected.push(format!("[{}:a:1]", input_idx));
+        }
+        if opts.include_mic_audio {
+            if (gain - 1.0).abs() > 0.02 {
+                let lbl = format!("amic{}", input_idx);
+                pre_filters.push(format!("[{}:a:2]volume={:.2}[{}]", input_idx, gain, lbl));
+                selected.push(format!("[{}]", lbl));
+            } else {
+                selected.push(format!("[{}:a:2]", input_idx));
+            }
+        }
+        if opts.include_discord_audio {
+            selected.push(format!("[{}:a:3]", input_idx));
+        }
+        if opts.include_desktop_audio {
+            selected.push(format!("[{}:a:4]", input_idx));
+        }
+        if selected.len() == 1 && pre_filters.is_empty() {
+            let single = selected[0].trim_matches(|c| c == '[' || c == ']').to_string();
+            return (None, single);
+        }
+        if selected.len() == 1 {
+            return (Some(pre_filters.join(";")), selected[0].clone());
+        }
+        let mix_lbl = format!("amix{}", input_idx);
+        pre_filters.push(format!(
+            "{}amix=inputs={}:duration=longest:normalize=0[{}]",
+            selected.join(""),
+            selected.len(),
+            mix_lbl
+        ));
+        return (Some(pre_filters.join(";")), format!("[{}]", mix_lbl));
+    }
+    if audio_count == 4 {
         if opts.include_game_audio
             && opts.include_mic_audio
             && opts.include_discord_audio
@@ -405,7 +455,10 @@ pub fn compile_highlight_reel_with_options(
 
     let mut last_err = anyhow!("Failed to compile highlight reel");
     let audio_attempts: &[bool] = if audio_count > 0
-        && (opts.include_game_audio || opts.include_mic_audio || opts.include_discord_audio)
+        && (opts.include_game_audio
+            || opts.include_mic_audio
+            || opts.include_discord_audio
+            || opts.include_desktop_audio)
     {
         &[true, false]
     } else {
