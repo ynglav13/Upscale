@@ -327,9 +327,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
+                "9:16 Vertical Export modes: choose between Blur Background or Zoom to Fill (center crop)",
                 "Separate audio tracks: Game, Discord, Desktop, and Mic can each be toggled when cutting clips or building reels",
                 "Highlight Reel confirmation dialog: review audio tracks, 9:16 vertical mode, and transitions before compiling",
-                "Redesigned notifications with subtle chime sounds and clearer timeline marker ticks",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

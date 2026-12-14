@@ -98,6 +98,13 @@ pub fn cut_clip_stream_copy(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VerticalMode {
+    #[default]
+    BlurBackground,
+    ZoomCrop,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ClipExportOptions {
     pub include_game_audio: bool,
@@ -106,6 +113,7 @@ pub struct ClipExportOptions {
     pub include_mic_audio: bool,
     pub mic_gain: f32,
     pub vertical_9_16: bool,
+    pub vertical_mode: VerticalMode,
     pub crossfade: bool,
 }
 
@@ -118,8 +126,22 @@ impl Default for ClipExportOptions {
             include_mic_audio: true,
             mic_gain: 1.0,
             vertical_9_16: false,
+            vertical_mode: VerticalMode::BlurBackground,
             crossfade: true,
         }
+    }
+}
+
+fn vertical_filter_chain(input_label: &str, mode: VerticalMode) -> String {
+    match mode {
+        VerticalMode::BlurBackground => format!(
+            "[{0}]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]",
+            input_label
+        ),
+        VerticalMode::ZoomCrop => format!(
+            "[{0}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[outv]",
+            input_label
+        ),
     }
 }
 
@@ -312,9 +334,7 @@ pub fn cut_clip_with_options(
 
     let mut filter_parts = Vec::new();
     let video_map = if opts.vertical_9_16 {
-        filter_parts.push(
-            "[0:v:0]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]".to_string()
-        );
+        filter_parts.push(vertical_filter_chain("0:v:0", opts.vertical_mode));
         "[outv]".to_string()
     } else {
         "0:v:0".to_string()
@@ -543,8 +563,10 @@ fn run_concat_ffmpeg(
     if with_audio {
         if opts.vertical_9_16 {
             filter.push_str(&format!(
-                "{}concat=n={}:v=1:a=1[cv][outa];[cv]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]",
-                concat_inputs, segment_count
+                "{}concat=n={}:v=1:a=1[cv][outa];{}",
+                concat_inputs,
+                segment_count,
+                vertical_filter_chain("cv", opts.vertical_mode)
             ));
         } else {
             filter.push_str(&format!(
@@ -554,8 +576,10 @@ fn run_concat_ffmpeg(
         }
     } else if opts.vertical_9_16 {
         filter.push_str(&format!(
-            "{}concat=n={}:v=1:a=0[cv];[cv]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bgb];[fg]scale=1080:-2[fg_s];[bgb][fg_s]overlay=(W-w)/2:(H-h)/2[outv]",
-            concat_inputs, segment_count
+            "{}concat=n={}:v=1:a=0[cv];{}",
+            concat_inputs,
+            segment_count,
+            vertical_filter_chain("cv", opts.vertical_mode)
         ));
     } else {
         filter.push_str(&format!(
@@ -934,5 +958,18 @@ mod tests {
         assert!(std::fs::metadata(&compact_mp4).unwrap().len() > 1000);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn vertical_filter_chain_builds_blur_and_zoom_modes() {
+        let blur = vertical_filter_chain("0:v:0", VerticalMode::BlurBackground);
+        assert!(blur.contains("boxblur=20:5"));
+        assert!(blur.contains("overlay=(W-w)/2:(H-h)/2[outv]"));
+
+        let zoom = vertical_filter_chain("cv", VerticalMode::ZoomCrop);
+        assert_eq!(
+            zoom,
+            "[cv]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[outv]"
+        );
     }
 }

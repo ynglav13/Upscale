@@ -48,6 +48,7 @@ pub struct TimelineState {
     pub export_desktop_audio: bool,
     pub export_mic_audio: bool,
     pub export_vertical_9_16: bool,
+    pub export_vertical_mode: media_manager::VerticalMode,
     pub highlight_modal_match_id: Option<i64>,
 }
 
@@ -74,6 +75,7 @@ impl Default for TimelineState {
             export_desktop_audio: true,
             export_mic_audio: true,
             export_vertical_9_16: false,
+            export_vertical_mode: media_manager::VerticalMode::BlurBackground,
             highlight_modal_match_id: None,
         }
     }
@@ -1079,6 +1081,32 @@ fn draw_transport_and_export_bar(
                 {
                     tl.export_vertical_9_16 = !tl.export_vertical_9_16;
                 }
+                if tl.export_vertical_9_16 {
+                    if icon_toggle_button(
+                        ui,
+                        Icon::VerticalFrame,
+                        "Blur",
+                        tl.export_vertical_mode == media_manager::VerticalMode::BlurBackground,
+                        ACCENT_CRIMSON,
+                    )
+                    .on_hover_text("Keep 16:9 frame centered with blurred vertical background")
+                    .clicked()
+                    {
+                        tl.export_vertical_mode = media_manager::VerticalMode::BlurBackground;
+                    }
+                    if icon_toggle_button(
+                        ui,
+                        Icon::VerticalFrame,
+                        "Zoom",
+                        tl.export_vertical_mode == media_manager::VerticalMode::ZoomCrop,
+                        ACCENT_CRIMSON,
+                    )
+                    .on_hover_text("Zoom & crop center of video to fill 9:16 frame")
+                    .clicked()
+                    {
+                        tl.export_vertical_mode = media_manager::VerticalMode::ZoomCrop;
+                    }
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cut_label = if coord.clip_busy {
@@ -1096,6 +1124,7 @@ fn draw_transport_and_export_bar(
                             include_mic_audio: tl.export_mic_audio,
                             mic_gain: 1.0,
                             vertical_9_16: tl.export_vertical_9_16,
+                            vertical_mode: tl.export_vertical_mode,
                             crossfade: coord.settings.storage.reel_crossfade,
                         };
                         coord.export_clip_with_options_async(
@@ -1767,6 +1796,20 @@ fn draw_highlight_confirm_modal(
             ui.checkbox(&mut tl.export_mic_audio, "Include Microphone");
             ui.add_space(4.0);
             ui.checkbox(&mut tl.export_vertical_9_16, "Vertical 9:16 (TikTok / Shorts)");
+            if tl.export_vertical_9_16 {
+                ui.indent("vertical_mode_indent", |ui| {
+                    ui.radio_value(
+                        &mut tl.export_vertical_mode,
+                        media_manager::VerticalMode::BlurBackground,
+                        "Blur Background (16:9 centered)",
+                    );
+                    ui.radio_value(
+                        &mut tl.export_vertical_mode,
+                        media_manager::VerticalMode::ZoomCrop,
+                        "Zoom to Fill 9:16 (Center Crop)",
+                    );
+                });
+            }
             ui.add_space(4.0);
             if ui
                 .checkbox(
@@ -1798,6 +1841,7 @@ fn draw_highlight_confirm_modal(
             include_mic_audio: tl.export_mic_audio,
             mic_gain: 1.0,
             vertical_9_16: tl.export_vertical_9_16,
+            vertical_mode: tl.export_vertical_mode,
             crossfade: coord.settings.storage.reel_crossfade,
         };
         tl.highlight_modal_match_id = None;
