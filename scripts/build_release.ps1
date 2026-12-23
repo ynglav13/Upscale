@@ -31,7 +31,15 @@ if (-not $SkipBuild) {
     }
 }
 
-$ReleaseDir = Join-Path $Root "target\x86_64-pc-windows-gnullvm\release"
+$ReleaseCandidates = @(
+    (Join-Path $Root "target\x86_64-pc-windows-gnullvm\release"),
+    (Join-Path $Root "target\x86_64-pc-windows-msvc\release"),
+    (Join-Path $Root "target\release")
+)
+$ReleaseDir = $ReleaseCandidates | Where-Object { Test-Path (Join-Path $_ "upscale.exe") } | Select-Object -First 1
+if (-not $ReleaseDir) {
+    throw "upscale.exe not found in target release directories"
+}
 $DistRoot = Join-Path $Root "dist"
 $StageDir = Join-Path $DistRoot "Upscale"
 
