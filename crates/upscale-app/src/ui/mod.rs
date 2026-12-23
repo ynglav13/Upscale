@@ -347,9 +347,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment over warmup server time",
-                "Instant lossless MP4 remuxing after matches and delete protection while converting",
-                "Keep taskbar/tray icon unchanged while recording and show live FPS on the HUD",
+                "Fixed recorded video corruption, choppy/smeared playback, and broken MP4 timestamps (NVENC B-frames/lookahead, repeat headers, validated remux + CFR fallback)",
+                "Fixed in-app video playback failures: atomic preview cache, automatic FFmpeg decoder fallback, conversion lock guard, and Repair Video button",
+                "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

@@ -161,17 +161,41 @@ fn embed_windows_icon() {
     if fs::write(&rc_path, rc_content).is_err() {
         return;
     }
-    let ok = std::process::Command::new("windres")
-        .args([
-            "-O",
-            "coff",
-            "-i",
-            rc_path.to_string_lossy().as_ref(),
-            "-o",
-            res_path.to_string_lossy().as_ref(),
-        ])
-        .status()
-        .is_ok_and(|s| s.success());
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let ok = if target_env == "msvc" {
+        std::process::Command::new("rc.exe")
+            .args([
+                "/nologo",
+                "/fo",
+                res_path.to_string_lossy().as_ref(),
+                rc_path.to_string_lossy().as_ref(),
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+            || std::process::Command::new("windres")
+                .args([
+                    "-O",
+                    "coff",
+                    "-i",
+                    rc_path.to_string_lossy().as_ref(),
+                    "-o",
+                    res_path.to_string_lossy().as_ref(),
+                ])
+                .status()
+                .is_ok_and(|s| s.success())
+    } else {
+        std::process::Command::new("windres")
+            .args([
+                "-O",
+                "coff",
+                "-i",
+                rc_path.to_string_lossy().as_ref(),
+                "-o",
+                res_path.to_string_lossy().as_ref(),
+            ])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
     if ok && res_path.is_file() {
         println!("cargo:rustc-link-arg={}", res_path.display());
     }

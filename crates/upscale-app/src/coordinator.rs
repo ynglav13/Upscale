@@ -14,7 +14,8 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use media_manager::{
     ClipExportOptions, analyze_match_details_with_t0, build_merged_highlight_ranges,
     compile_highlight_reel_with_options, convert_to_compact_mp4, cut_clip_with_options,
-    download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe, total_recordings_bytes,
+    download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe, repair_video_to_clean_mp4,
+    total_recordings_bytes,
 };
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
@@ -619,6 +620,55 @@ impl Coordinator {
                 .map(|_| title)
                 .map_err(|e| e.to_string());
             let _ = tx.send(BackgroundResult::DiscordShared(res));
+        });
+    }
+
+    pub fn repair_match_video_async(&mut self, match_db_id: i64) {
+        if self.converting_match_ids.contains(&match_db_id) {
+            return;
+        }
+        let Some(ffmpeg) = self.ffmpeg_path.clone() else {
+            self.banner_message = Some("FFmpeg not found — install it in Settings".to_string());
+            self.show_toast(
+                ToastKind::Warning,
+                "FFmpeg Missing",
+                "Install FFmpeg in Settings -> Storage & Hotkeys",
+            );
+            return;
+        };
+        let Some(m) = self.matches.iter().find(|m| m.id == match_db_id).cloned() else {
+            return;
+        };
+        let src_path = PathBuf::from(&m.video_path);
+        if !src_path.is_file() {
+            self.banner_message = Some("Video file not found on disk".to_string());
+            return;
+        }
+        let target_mp4 = src_path.with_extension("mp4");
+        let remove_old_src = src_path != target_mp4;
+        self.converting_match_ids.insert(match_db_id);
+        self.banner_message = Some(format!("Repairing video for {}...", m.map_name));
+        self.show_toast(
+            ToastKind::Bookmark,
+            "Repairing Video...",
+            format!("Re-encoding {} to clean CFR MP4", m.map_name),
+        );
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let remuxed_vod = if repair_video_to_clean_mp4(&ffmpeg, &src_path, &target_mp4).is_ok() {
+                if remove_old_src {
+                    let _ = std::fs::remove_file(&src_path);
+                }
+                Some(target_mp4)
+            } else {
+                None
+            };
+            let _ = tx.send(BackgroundResult::AutoHighlightsProcessed {
+                match_db_id,
+                clips: Vec::new(),
+                deleted_vod: None,
+                remuxed_vod,
+            });
         });
     }
 

@@ -1,0 +1,129 @@
+name: Build and Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version override (e.g. 0.2.10; defaults to Cargo.toml)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    env:
+      OBS_VERSION: '32.1.0'
+      OBS_DIR: 'C:\Program Files\obs-studio'
+      UPSCALE_OBS_SOURCE: 'C:\Program Files\obs-studio'
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}".Trim()
+          if (-not $v -and "${{ github.ref_type }}" -eq "tag") {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          }
+          if (-not $v) {
+            $cargo = Get-Content "Cargo.toml" -Raw
+            if ($cargo -match 'version\s*=\s*"([^"]+)"') {
+              $v = $Matches[1]
+            } else {
+              throw "Unable to determine version from Cargo.toml"
+            }
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved release version: $v (tag v$v)"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cache OBS Studio Windows runtime
+        id: cache-obs
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\obs-studio
+          key: obs-studio-${{ env.OBS_VERSION }}-win64-v1
+
+      - name: Download OBS Studio Windows x64 runtime
+        if: steps.cache-obs.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/obsproject/obs-studio/releases/download/$env:OBS_VERSION/OBS-Studio-$env:OBS_VERSION-Windows-x64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "obs-studio.zip"
+          Write-Host "Downloading OBS Studio $env:OBS_VERSION from $url"
+          curl.exe -fL --retry 3 -o $zip $url
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download OBS Studio zip" }
+          New-Item -ItemType Directory -Force -Path $env:OBS_DIR | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $env:OBS_DIR -Force
+          Remove-Item $zip -Force
+          if (-not (Test-Path "$env:OBS_DIR\bin\64bit\obs.dll")) {
+            throw "obs.dll missing after extracting OBS Studio"
+          }
+
+      - name: Fetch crates and stage obs.lib for MSVC linking
+        shell: pwsh
+        run: |
+          cargo fetch --locked
+          $obsLib = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src" -Recurse -Filter "obs.lib" -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $obsLib) {
+            throw "obs.lib not found in Cargo registry cache"
+          }
+          $dst = Join-Path $env:OBS_DIR "bin\64bit\obs.lib"
+          Copy-Item $obsLib.FullName -Destination $dst -Force
+          Write-Host "Staged obs.lib from $($obsLib.FullName) to $dst"
+
+      - name: Ensure Inno Setup 6 is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found after Inno Setup installation"
+          }
+
+      - name: Build Windows release and installer
+        shell: pwsh
+        run: |
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/latest/download"
+          & .\scripts\build_release.ps1 -Version "${{ steps.ver.outputs.version }}" -BaseReleaseUrl $baseUrl
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $assets = @(
+            "dist\Upscale-Setup-$tag.exe",
+            "dist\Upscale-$tag-win64-portable.zip",
+            "dist\Upscale\upscale.exe",
+            "dist\latest.json"
+          )
+          foreach ($a in $assets) {
+            if (-not (Test-Path $a)) { throw "Expected release asset missing: $a" }
+          }
+          gh release view $tag --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --repo "${{ github.repository }}" --clobber
+          } else {
+            gh release create $tag @assets --repo "${{ github.repository }}" --title "Upscale $tag" --generate-notes
+          }

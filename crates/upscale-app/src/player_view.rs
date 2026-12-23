@@ -21,6 +21,8 @@ pub struct VideoPlayerView {
     last_pts: Option<Duration>,
     last_error: Option<String>,
     opened_path: Option<PathBuf>,
+    active_mkv_path: Option<PathBuf>,
+    used_ffmpeg_fallback: bool,
     failed_path: Option<(PathBuf, String)>,
     pending_preview: Option<(PathBuf, Receiver<Result<(PathBuf, bool)>>)>,
     duration_ms: i64,
@@ -42,11 +44,24 @@ impl VideoPlayerView {
             last_pts: None,
             last_error: None,
             opened_path: None,
+            active_mkv_path: None,
+            used_ffmpeg_fallback: false,
             failed_path: None,
             pending_preview: None,
             duration_ms: 0,
             last_max_size: None,
         }
+    }
+
+    pub fn clear_error(&mut self) {
+        self.failed_path = None;
+        self.last_error = None;
+    }
+
+    pub fn invalidate_cache_for(path: &Path) {
+        let preview_mkv = preview_cache_path(path);
+        let _ = std::fs::remove_file(&preview_mkv);
+        let _ = std::fs::remove_file(preview_mkv.with_extension("tmp.mkv"));
     }
 
     pub fn open(&mut self, path: &Path, autoplay: bool) -> Result<()> {
@@ -56,7 +71,11 @@ impl VideoPlayerView {
         if let Some((failed, err)) = &self.failed_path
             && failed.as_path() == path
         {
-            return Err(anyhow!("{}", err));
+            if err.contains("Install FFmpeg") && media_manager::find_ffmpeg_exe().is_some() {
+                self.failed_path = None;
+            } else {
+                return Err(anyhow!("{}", err));
+            }
         }
         if let Some((pending, _)) = &self.pending_preview
             && pending.as_path() == path
@@ -71,9 +90,11 @@ impl VideoPlayerView {
             return Err(anyhow!(msg));
         }
 
-        if let Some(direct) = try_open_direct_or_cached(path, autoplay)? {
+        if let Some((direct, mkv_path, used_fb)) = try_open_direct_or_cached(path, autoplay)? {
             self.duration_ms = direct.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
             self.opened_path = Some(path.to_path_buf());
+            self.active_mkv_path = Some(mkv_path);
+            self.used_ffmpeg_fallback = used_fb;
             self.player = Some(direct);
             return Ok(());
         }
@@ -103,12 +124,12 @@ impl VideoPlayerView {
             Ok(Ok((mkv_path, autoplay))) => {
                 let src = src_path.clone();
                 self.pending_preview = None;
-                let mut cfg = default_player_config(autoplay);
-                cfg.ffmpeg.path = media_manager::find_ffmpeg_exe();
-                match open_matroska_player(&mkv_path, cfg) {
-                    Ok(p) => {
+                match open_matroska_with_fallback(&mkv_path, autoplay) {
+                    Ok((p, used_fb)) => {
                         self.duration_ms = p.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
                         self.opened_path = Some(src);
+                        self.active_mkv_path = Some(mkv_path);
+                        self.used_ffmpeg_fallback = used_fb;
                         self.player = Some(p);
                     }
                     Err(err) => {
@@ -147,6 +168,8 @@ impl VideoPlayerView {
         self.last_pts = None;
         self.last_error = None;
         self.opened_path = None;
+        self.active_mkv_path = None;
+        self.used_ffmpeg_fallback = false;
         self.failed_path = None;
         self.pending_preview = None;
         self.duration_ms = 0;
@@ -233,27 +256,66 @@ impl VideoPlayerView {
     }
 
     pub fn update_frame(&mut self, ctx: &Context) -> Option<&TextureHandle> {
-        let player = self.player.as_ref()?;
+        let mut runtime_error: Option<String> = None;
+        {
+            let player = self.player.as_ref()?;
 
-        for ev in player.events().try_iter() {
-            match ev {
-                PlayerEvent::Error(err) => {
-                    self.last_error = Some(err.to_string());
+            for ev in player.events().try_iter() {
+                match ev {
+                    PlayerEvent::Error(err) => {
+                        runtime_error = Some(err.to_string());
+                    }
+                    PlayerEvent::StateChanged(PlayerState::Playing) => {
+                        self.last_error = None;
+                    }
+                    PlayerEvent::FrameReady | PlayerEvent::Ended => {
+                        ctx.request_repaint();
+                    }
+                    _ => {}
                 }
-                PlayerEvent::StateChanged(PlayerState::Playing) => {
-                    self.last_error = None;
-                }
-                PlayerEvent::FrameReady | PlayerEvent::Ended => {
-                    ctx.request_repaint();
-                }
-                _ => {}
+            }
+
+            if player.state() == PlayerState::Playing {
+                ctx.request_repaint_after(Duration::from_millis(16));
             }
         }
 
-        if player.state() == PlayerState::Playing {
-            ctx.request_repaint_after(Duration::from_millis(16));
+        if let Some(err) = runtime_error {
+            if !self.used_ffmpeg_fallback
+                && let Some(mkv_path) = self.active_mkv_path.clone()
+                && media_manager::find_ffmpeg_exe().is_some()
+            {
+                log::warn!(
+                    "Primary decoder failed ({}), retrying {} with software ffmpeg-cli backend",
+                    err,
+                    mkv_path.display()
+                );
+                let was_playing = self.is_playing();
+                let pos = self.position_ms();
+                self.used_ffmpeg_fallback = true;
+                self.last_max_size = None;
+                let cfg = ffmpeg_fallback_player_config(was_playing);
+                match open_matroska_player(&mkv_path, cfg) {
+                    Ok(p) => {
+                        if pos > 0 {
+                            p.seek(Duration::from_millis(pos as u64));
+                        }
+                        self.duration_ms = p.duration().map(|d| d.as_millis() as i64).unwrap_or(self.duration_ms);
+                        self.last_error = None;
+                        self.player = Some(p);
+                        ctx.request_repaint();
+                        return self.texture.as_ref();
+                    }
+                    Err(fb_err) => {
+                        self.last_error = Some(format!("{} (FFmpeg fallback: {})", err, fb_err));
+                    }
+                }
+            } else {
+                self.last_error = Some(err);
+            }
         }
 
+        let player = self.player.as_ref()?;
         if let Some(VideoFrame::Bgra {
             width,
             height,
@@ -298,6 +360,22 @@ fn default_player_config(autoplay: bool) -> PlayerConfig {
     cfg.autoplay = autoplay;
     cfg.prefer_hardware = true;
     cfg.auto_fallback = true;
+    let ffmpeg = media_manager::find_ffmpeg_exe();
+    cfg.ffmpeg.enabled = ffmpeg.is_some();
+    cfg.ffmpeg.path = ffmpeg;
+    cfg
+}
+
+fn ffmpeg_fallback_player_config(autoplay: bool) -> PlayerConfig {
+    let mut cfg = PlayerConfig::default();
+    cfg.autoplay = autoplay;
+    cfg.prefer_hardware = false;
+    cfg.auto_fallback = false;
+    cfg.backend_order = Some(vec!["ffmpeg-cli"]);
+    let ffmpeg = media_manager::find_ffmpeg_exe();
+    cfg.ffmpeg.enabled = ffmpeg.is_some();
+    cfg.ffmpeg.path = ffmpeg;
+    cfg.ffmpeg.hwaccel = false;
     cfg
 }
 
@@ -305,6 +383,22 @@ fn open_matroska_player(path: &Path, cfg: PlayerConfig) -> Result<Player> {
     let file_src = FileSource::open(path)?;
     let demuxer = MatroskaDemuxer::open(Box::new(file_src))?;
     Ok(Player::open_with_demuxer(Box::new(demuxer), true, cfg)?)
+}
+
+fn open_matroska_with_fallback(path: &Path, autoplay: bool) -> Result<(Player, bool)> {
+    let primary_cfg = default_player_config(autoplay);
+    match open_matroska_player(path, primary_cfg) {
+        Ok(p) => Ok((p, false)),
+        Err(primary_err) => {
+            if media_manager::find_ffmpeg_exe().is_some() {
+                let fb_cfg = ffmpeg_fallback_player_config(autoplay);
+                if let Ok(p) = open_matroska_player(path, fb_cfg) {
+                    return Ok((p, true));
+                }
+            }
+            Err(primary_err)
+        }
+    }
 }
 
 fn preview_cache_path(path: &Path) -> PathBuf {
@@ -318,12 +412,10 @@ fn preview_cache_path(path: &Path) -> PathBuf {
     let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     app_config::app_data_dir()
         .join("cache")
-        .join(format!("preview_{}_{}.mkv", stem, file_len))
+        .join(format!("preview_v2_{}_{}.mkv", stem, file_len))
 }
 
-fn try_open_direct_or_cached(path: &Path, autoplay: bool) -> Result<Option<Player>> {
-    let mut cfg = default_player_config(autoplay);
-    cfg.ffmpeg.path = media_manager::find_ffmpeg_exe();
+fn try_open_direct_or_cached(path: &Path, autoplay: bool) -> Result<Option<(Player, PathBuf, bool)>> {
     let is_ebml = is_matroska_file(path);
     let ext = path
         .extension()
@@ -332,14 +424,19 @@ fn try_open_direct_or_cached(path: &Path, autoplay: bool) -> Result<Option<Playe
         .unwrap_or_default();
 
     if is_ebml || ext == "mkv" || ext == "webm" {
-        return Ok(Some(open_matroska_player(path, cfg)?));
+        let (p, used_fb) = open_matroska_with_fallback(path, autoplay)?;
+        return Ok(Some((p, path.to_path_buf(), used_fb)));
     }
 
     let preview_mkv = preview_cache_path(path);
     if preview_mkv.is_file()
         && std::fs::metadata(&preview_mkv).map(|m| m.len()).unwrap_or(0) > 1024
+        && is_matroska_file(&preview_mkv)
     {
-        return Ok(Some(open_matroska_player(&preview_mkv, cfg)?));
+        if let Ok((p, used_fb)) = open_matroska_with_fallback(&preview_mkv, autoplay) {
+            return Ok(Some((p, preview_mkv, used_fb)));
+        }
+        let _ = std::fs::remove_file(&preview_mkv);
     }
 
     Ok(None)
@@ -349,16 +446,21 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
     if let Some(parent) = preview_mkv.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let tmp_mkv = preview_mkv.with_extension("tmp.mkv");
+    let _ = std::fs::remove_file(&tmp_mkv);
+
     let mut cmd = Command::new(ffmpeg);
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let status = cmd
+    let copy_out = cmd
         .args([
             "-y",
             "-v",
             "error",
+            "-fflags",
+            "+genpts",
             "-i",
             path.to_string_lossy().as_ref(),
             "-map",
@@ -367,18 +469,90 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
             "0:a:0?",
             "-c",
             "copy",
-            preview_mkv.to_string_lossy().as_ref(),
+            "-avoid_negative_ts",
+            "make_zero",
+            "-max_muxing_queue_size",
+            "4096",
+            tmp_mkv.to_string_lossy().as_ref(),
         ])
-        .status()?;
-    if !status.success() {
-        return Err(anyhow!("FFmpeg failed to prepare preview"));
+        .output()?;
+
+    if copy_out.status.success()
+        && String::from_utf8_lossy(&copy_out.stderr).trim().is_empty()
+        && media_manager::verify_video_playable(ffmpeg, &tmp_mkv)
+    {
+        if preview_mkv.exists() {
+            let _ = std::fs::remove_file(preview_mkv);
+        }
+        std::fs::rename(&tmp_mkv, preview_mkv)?;
+        return Ok(preview_mkv.to_path_buf());
     }
+    let _ = std::fs::remove_file(&tmp_mkv);
+
+    // Fallback: rebuild a clean CFR preview MKV if the source MP4 has broken timestamps/bitstream.
+    let mut trans_cmd = Command::new(ffmpeg);
+    #[cfg(windows)]
+    {
+        trans_cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let trans_out = trans_cmd
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-fflags",
+            "+genpts+discardcorrupt",
+            "-err_detect",
+            "ignore_err",
+            "-i",
+            path.to_string_lossy().as_ref(),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-fps_mode",
+            "cfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-profile:v",
+            "high",
+            "-bf",
+            "0",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-max_muxing_queue_size",
+            "4096",
+            tmp_mkv.to_string_lossy().as_ref(),
+        ])
+        .output()?;
+
+    if !trans_out.status.success() || !media_manager::verify_video_playable(ffmpeg, &tmp_mkv) {
+        let _ = std::fs::remove_file(&tmp_mkv);
+        let stderr = String::from_utf8_lossy(&trans_out.stderr);
+        return Err(anyhow!("FFmpeg failed to prepare preview: {}", stderr.trim()));
+    }
+    if preview_mkv.exists() {
+        let _ = std::fs::remove_file(preview_mkv);
+    }
+    std::fs::rename(&tmp_mkv, preview_mkv)?;
     Ok(preview_mkv.to_path_buf())
 }
 
 pub fn open_player_for_path(path: &Path, mut cfg: PlayerConfig) -> Result<Player> {
-    cfg.ffmpeg.path = media_manager::find_ffmpeg_exe();
-    if let Some(p) = try_open_direct_or_cached(path, cfg.autoplay)? {
+    let ffmpeg = media_manager::find_ffmpeg_exe();
+    cfg.ffmpeg.enabled = ffmpeg.is_some();
+    cfg.ffmpeg.path = ffmpeg;
+    if let Some((p, _, _)) = try_open_direct_or_cached(path, cfg.autoplay)? {
         return Ok(p);
     }
     if let Some(ffmpeg) = &cfg.ffmpeg.path {

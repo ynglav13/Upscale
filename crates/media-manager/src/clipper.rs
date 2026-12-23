@@ -73,6 +73,8 @@ pub fn cut_clip_stream_copy(
     let output = silent_cmd(ffmpeg_exe)
         .args([
             "-y",
+            "-fflags",
+            "+genpts",
             "-ss",
             &start_sec,
             "-i",
@@ -85,6 +87,8 @@ pub fn cut_clip_stream_copy(
             "0:a:0?",
             "-c",
             "copy",
+            "-avoid_negative_ts",
+            "make_zero",
             "-movflags",
             "+faststart",
             output_mp4.to_string_lossy().as_ref(),
@@ -348,6 +352,8 @@ pub fn cut_clip_with_options(
             "-y".to_string(),
             "-v".to_string(),
             "error".to_string(),
+            "-fflags".to_string(),
+            "+genpts".to_string(),
             "-ss".to_string(),
             start_sec.clone(),
             "-t".to_string(),
@@ -366,6 +372,7 @@ pub fn cut_clip_with_options(
             args.push(audio_map.clone());
             args.extend(["-c:a".to_string(), "aac".to_string(), "-b:a".to_string(), "192k".to_string()]);
         }
+        args.extend(["-avoid_negative_ts".to_string(), "make_zero".to_string()]);
         if encoder == "h264_nvenc" {
             args.extend([
                 "-c:v".to_string(),
@@ -374,10 +381,14 @@ pub fn cut_clip_with_options(
                 "p4".to_string(),
                 "-profile:v".to_string(),
                 "high".to_string(),
+                "-bf".to_string(),
+                "0".to_string(),
                 "-rc".to_string(),
                 "vbr".to_string(),
                 "-cq".to_string(),
                 "19".to_string(),
+                "-b:v".to_string(),
+                "0".to_string(),
                 "-pix_fmt".to_string(),
                 "yuv420p".to_string(),
             ]);
@@ -389,6 +400,8 @@ pub fn cut_clip_with_options(
                 "veryfast".to_string(),
                 "-profile:v".to_string(),
                 "high".to_string(),
+                "-bf".to_string(),
+                "0".to_string(),
                 "-crf".to_string(),
                 "19".to_string(),
                 "-pix_fmt".to_string(),
@@ -608,10 +621,16 @@ fn run_concat_ffmpeg(
             "h264_nvenc".to_string(),
             "-preset".to_string(),
             "p4".to_string(),
+            "-profile:v".to_string(),
+            "high".to_string(),
+            "-bf".to_string(),
+            "0".to_string(),
             "-rc".to_string(),
             "vbr".to_string(),
             "-cq".to_string(),
             "20".to_string(),
+            "-b:v".to_string(),
+            "0".to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
         ]);
@@ -621,6 +640,10 @@ fn run_concat_ffmpeg(
             "libx264".to_string(),
             "-preset".to_string(),
             "veryfast".to_string(),
+            "-profile:v".to_string(),
+            "high".to_string(),
+            "-bf".to_string(),
+            "0".to_string(),
             "-crf".to_string(),
             "20".to_string(),
             "-pix_fmt".to_string(),
@@ -641,24 +664,111 @@ fn run_concat_ffmpeg(
     Ok(())
 }
 
+pub fn probe_video_codec(ffmpeg_exe: &Path, input: &Path) -> Option<String> {
+    let out = silent_cmd(ffmpeg_exe)
+        .args(["-hide_banner", "-i", input.to_string_lossy().as_ref()])
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    parse_video_codec_from_ffmpeg_stderr(&stderr)
+}
+
+fn parse_video_codec_from_ffmpeg_stderr(stderr: &str) -> Option<String> {
+    for line in stderr.lines() {
+        if let Some(idx) = line.find("Video:") {
+            let after = line[idx + "Video:".len()..].trim_start();
+            let codec = after
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '(')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if !codec.is_empty() {
+                return Some(codec);
+            }
+        }
+    }
+    None
+}
+
+fn has_remux_corruption_warnings(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    const BAD_PATTERNS: &[&str] = &[
+        "non-monotonous dts",
+        "non monotonically increasing dts",
+        "dts out of order",
+        "invalid dropping",
+        "invalid data found",
+        "corrupt",
+        "missing picture",
+        "concealing",
+        "error while decoding",
+        "malformed",
+        "pts has no value",
+        "cannot find a matching stream",
+        "timestamps are unset",
+        "failed to write",
+    ];
+    BAD_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+pub fn verify_video_playable(ffmpeg_exe: &Path, path: &Path) -> bool {
+    if !std::fs::metadata(path).is_ok_and(|m| m.len() > 1024) {
+        return false;
+    }
+    let Ok(out) = silent_cmd(ffmpeg_exe)
+        .args([
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            path.to_string_lossy().as_ref(),
+            "-map",
+            "0:v:0",
+            "-t",
+            "2",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+    else {
+        return false;
+    };
+    out.status.success() && String::from_utf8_lossy(&out.stderr).trim().is_empty()
+}
+
 pub fn remux_to_mp4(ffmpeg_exe: &Path, input_mkv: &Path, output_mp4: &Path) -> Result<()> {
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let output = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-i",
-            input_mkv.to_string_lossy().as_ref(),
-            "-map",
-            "0",
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            output_mp4.to_string_lossy().as_ref(),
-        ])
-        .output()?;
+    let is_hevc = probe_video_codec(ffmpeg_exe, input_mkv).as_deref() == Some("hevc");
+    let mut args = vec![
+        "-y".to_string(),
+        "-fflags".to_string(),
+        "+genpts".to_string(),
+        "-i".to_string(),
+        input_mkv.to_string_lossy().to_string(),
+        "-map".to_string(),
+        "0:v:0".to_string(),
+        "-map".to_string(),
+        "0:a?".to_string(),
+        "-c".to_string(),
+        "copy".to_string(),
+        "-avoid_negative_ts".to_string(),
+        "make_zero".to_string(),
+        "-max_muxing_queue_size".to_string(),
+        "4096".to_string(),
+    ];
+    if is_hevc {
+        args.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+    }
+    args.extend([
+        "-movflags".to_string(),
+        "+faststart".to_string(),
+        output_mp4.to_string_lossy().to_string(),
+    ]);
+    let output = silent_cmd(ffmpeg_exe).args(&args).output()?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -680,83 +790,172 @@ pub fn convert_to_compact_mp4(
 
     let in_str = input_mkv.to_string_lossy().to_string();
     let tmp_str = tmp_mp4.to_string_lossy().to_string();
+    let video_codec = probe_video_codec(ffmpeg_exe, input_mkv);
+    let is_hevc = video_codec.as_deref() == Some("hevc");
 
-    let remux_ok = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            &in_str,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            &tmp_str,
-        ])
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let mut remux_args = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "warning".to_string(),
+        "-fflags".to_string(),
+        "+genpts".to_string(),
+        "-i".to_string(),
+        in_str.clone(),
+        "-map".to_string(),
+        "0:v:0".to_string(),
+        "-map".to_string(),
+        "0:a?".to_string(),
+        "-c".to_string(),
+        "copy".to_string(),
+        "-avoid_negative_ts".to_string(),
+        "make_zero".to_string(),
+        "-max_muxing_queue_size".to_string(),
+        "4096".to_string(),
+    ];
+    if is_hevc {
+        remux_args.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+    }
+    remux_args.extend([
+        "-movflags".to_string(),
+        "+faststart".to_string(),
+        tmp_str.clone(),
+    ]);
 
-    if remux_ok && std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
-        if output_mp4.exists() {
-            let _ = std::fs::remove_file(output_mp4);
+    let remux_out = silent_cmd(ffmpeg_exe).args(&remux_args).output();
+    if let Ok(out) = remux_out {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let clean_remux = out.status.success()
+            && !has_remux_corruption_warnings(&stderr)
+            && verify_video_playable(ffmpeg_exe, &tmp_mp4);
+        if clean_remux {
+            if output_mp4.exists() {
+                let _ = std::fs::remove_file(output_mp4);
+            }
+            std::fs::rename(&tmp_mp4, output_mp4)?;
+            return Ok(());
         }
-        std::fs::rename(&tmp_mp4, output_mp4)?;
-        return Ok(());
+        log::warn!(
+            "Lossless MP4 remux had timestamp/stream issues for {}, falling back to clean CFR encode: {}",
+            input_mkv.display(),
+            stderr.lines().take(5).collect::<Vec<_>>().join(" | ")
+        );
     }
     let _ = std::fs::remove_file(&tmp_mp4);
+
+    reencode_to_clean_mp4(ffmpeg_exe, input_mkv, output_mp4)
+}
+
+pub fn repair_video_to_clean_mp4(
+    ffmpeg_exe: &Path,
+    input_path: &Path,
+    output_mp4: &Path,
+) -> Result<()> {
+    reencode_to_clean_mp4(ffmpeg_exe, input_path, output_mp4)
+}
+
+fn reencode_to_clean_mp4(
+    ffmpeg_exe: &Path,
+    input_path: &Path,
+    output_mp4: &Path,
+) -> Result<()> {
+    if let Some(parent) = output_mp4.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp_mp4 = output_mp4.with_extension("converting.mp4");
+    let _ = std::fs::remove_file(&tmp_mp4);
+
+    let in_str = input_path.to_string_lossy().to_string();
+    let tmp_str = tmp_mp4.to_string_lossy().to_string();
+    let has_audio = probe_audio_stream_count(ffmpeg_exe, input_path) > 0;
+
+    let build_args = |use_nvenc: bool| -> Vec<String> {
+        let mut args = vec![
+            "-y".to_string(),
+            "-v".to_string(),
+            "error".to_string(),
+            "-fflags".to_string(),
+            "+genpts+discardcorrupt".to_string(),
+            "-err_detect".to_string(),
+            "ignore_err".to_string(),
+            "-i".to_string(),
+            in_str.clone(),
+            "-map".to_string(),
+            "0:v:0".to_string(),
+        ];
+        if has_audio {
+            args.extend(["-map".to_string(), "0:a?".to_string()]);
+        }
+        args.extend([
+            "-avoid_negative_ts".to_string(),
+            "make_zero".to_string(),
+            "-fps_mode".to_string(),
+            "cfr".to_string(),
+        ]);
+        if use_nvenc {
+            args.extend([
+                "-c:v".to_string(),
+                "h264_nvenc".to_string(),
+                "-preset".to_string(),
+                "p4".to_string(),
+                "-profile:v".to_string(),
+                "high".to_string(),
+                "-bf".to_string(),
+                "0".to_string(),
+                "-g".to_string(),
+                "120".to_string(),
+                "-rc".to_string(),
+                "vbr".to_string(),
+                "-cq".to_string(),
+                "20".to_string(),
+                "-b:v".to_string(),
+                "0".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+            ]);
+        } else {
+            args.extend([
+                "-c:v".to_string(),
+                "libx264".to_string(),
+                "-preset".to_string(),
+                "veryfast".to_string(),
+                "-profile:v".to_string(),
+                "high".to_string(),
+                "-bf".to_string(),
+                "0".to_string(),
+                "-g".to_string(),
+                "120".to_string(),
+                "-crf".to_string(),
+                "20".to_string(),
+                "-pix_fmt".to_string(),
+                "yuv420p".to_string(),
+            ]);
+        }
+        if has_audio {
+            args.extend([
+                "-c:a".to_string(),
+                "aac".to_string(),
+                "-b:a".to_string(),
+                "192k".to_string(),
+                "-af".to_string(),
+                "aresample=async=1:first_pts=0".to_string(),
+            ]);
+        }
+        args.extend([
+            "-max_muxing_queue_size".to_string(),
+            "4096".to_string(),
+            "-movflags".to_string(),
+            "+faststart".to_string(),
+            tmp_str.clone(),
+        ]);
+        args
+    };
 
     let nvenc_ok = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-fflags",
-            "+genpts",
-            "-i",
-            &in_str,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            "-avoid_negative_ts",
-            "make_zero",
-            "-fps_mode",
-            "cfr",
-            "-c:v",
-            "h264_nvenc",
-            "-preset",
-            "p5",
-            "-profile:v",
-            "high",
-            "-g",
-            "120",
-            "-rc",
-            "vbr",
-            "-cq",
-            "24",
-            "-b:v",
-            "0",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-af",
-            "aresample=async=1:first_pts=0",
-            "-movflags",
-            "+faststart",
-            &tmp_str,
-        ])
+        .args(build_args(true))
         .output()
         .is_ok_and(|o| o.status.success());
 
-    if nvenc_ok && std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
+    if nvenc_ok && verify_video_playable(ffmpeg_exe, &tmp_mp4) {
         if output_mp4.exists() {
             let _ = std::fs::remove_file(output_mp4);
         }
@@ -765,53 +964,14 @@ pub fn convert_to_compact_mp4(
     }
     let _ = std::fs::remove_file(&tmp_mp4);
 
-    let x264_out = silent_cmd(ffmpeg_exe)
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-fflags",
-            "+genpts",
-            "-i",
-            &in_str,
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a?",
-            "-avoid_negative_ts",
-            "make_zero",
-            "-fps_mode",
-            "cfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-profile:v",
-            "high",
-            "-g",
-            "120",
-            "-crf",
-            "24",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-af",
-            "aresample=async=1:first_pts=0",
-            "-movflags",
-            "+faststart",
-            &tmp_str,
-        ])
-        .output()?;
+    let x264_out = silent_cmd(ffmpeg_exe).args(build_args(false)).output()?;
 
     if !x264_out.status.success() {
         let _ = std::fs::remove_file(&tmp_mp4);
         let stderr = String::from_utf8_lossy(&x264_out.stderr);
         return Err(anyhow!("FFmpeg MP4 conversion failed: {}", stderr));
     }
-    if std::fs::metadata(&tmp_mp4).is_ok_and(|m| m.len() > 0) {
+    if verify_video_playable(ffmpeg_exe, &tmp_mp4) {
         if output_mp4.exists() {
             let _ = std::fs::remove_file(output_mp4);
         }
@@ -819,7 +979,7 @@ pub fn convert_to_compact_mp4(
         Ok(())
     } else {
         let _ = std::fs::remove_file(&tmp_mp4);
-        Err(anyhow!("Converted MP4 file is empty"))
+        Err(anyhow!("Converted MP4 file failed playback verification"))
     }
 }
 
@@ -971,5 +1131,35 @@ mod tests {
             zoom,
             "[cv]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920[outv]"
         );
+    }
+
+    #[test]
+    fn parses_video_codec_from_ffmpeg_stderr() {
+        let h264 = "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt709), 1920x1080, 60 fps";
+        assert_eq!(parse_video_codec_from_ffmpeg_stderr(h264).as_deref(), Some("h264"));
+
+        let hevc = "  Stream #0:0(eng): Video: hevc (Main), yuv420p(tv), 2560x1440";
+        assert_eq!(parse_video_codec_from_ffmpeg_stderr(hevc).as_deref(), Some("hevc"));
+
+        let av1 = "  Stream #0:0: Video: av1 (Main), yuv420p, 1920x1080";
+        assert_eq!(parse_video_codec_from_ffmpeg_stderr(av1).as_deref(), Some("av1"));
+
+        assert_eq!(parse_video_codec_from_ffmpeg_stderr("Stream #0:1: Audio: aac"), None);
+    }
+
+    #[test]
+    fn detects_remux_timestamp_and_corruption_warnings() {
+        assert!(has_remux_corruption_warnings(
+            "[mp4 @ 0x1] Non-monotonous DTS in output stream 0:0; previous: 120, current: 118"
+        ));
+        assert!(has_remux_corruption_warnings(
+            "[h264 @ 0x1] error while decoding MB 40 22, bytestream -5"
+        ));
+        assert!(has_remux_corruption_warnings(
+            "Invalid data found when processing input"
+        ));
+        assert!(!has_remux_corruption_warnings(
+            "frame= 1200 fps=0.0 q=-1.0 Lsize= 52000kB time=00:00:20.00"
+        ));
     }
 }
