@@ -203,6 +203,40 @@ pub fn draw_player_and_timeline(
 
     ui.add_space(8.0);
 
+    let is_recording_this = matches!(sel, SelectedMedia::Match(id) if coord.is_recording() && coord.active_match_db_id == Some(id));
+    let is_converting_this = matches!(sel, SelectedMedia::Match(id) if coord.converting_match_ids.contains(&id));
+    if is_recording_this || is_converting_this {
+        if player.opened_path().is_some() || player.is_preparing_preview() {
+            player.unload();
+        }
+        let status_title = if is_recording_this {
+            "Recording in progress…"
+        } else {
+            "Finalizing & verifying MP4…"
+        };
+        let status_sub = if is_recording_this {
+            "Stop recording to open this video in the player."
+        } else {
+            "Waiting for FFmpeg conversion to finish so the video plays cleanly."
+        };
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::same(RADIUS_CARD))
+            .inner_margin(24.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(status_title)
+                        .font(font_semibold(14.0))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
+                ui.label(RichText::new(status_sub).size(12.5).color(TEXT_SECONDARY));
+            });
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        return;
+    }
+
     player.poll_pending_open(ui.ctx());
     if player.opened_path() != Some(path.as_path())
         && let Err(err) = player.open(&path, false)
@@ -225,6 +259,22 @@ pub fn draw_player_and_timeline(
                         .size(12.0)
                         .color(TEXT_MUTED),
                 );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if secondary_button(ui, Some(Icon::Refresh), "Retry").clicked() {
+                        VideoPlayerView::invalidate_cache_for(&path);
+                        player.clear_error();
+                    }
+                    if let SelectedMedia::Match(mid) = sel
+                        && coord.ffmpeg_path.is_some()
+                        && path.is_file()
+                        && secondary_button(ui, None, "Repair Video (Re-encode MP4)").clicked()
+                    {
+                        player.unload();
+                        VideoPlayerView::invalidate_cache_for(&path);
+                        coord.repair_match_video_async(mid);
+                    }
+                });
             });
         return;
     }
@@ -334,6 +384,26 @@ pub fn draw_player_and_timeline(
     if video_resp.clicked() {
         tl.previewing_trim = false;
         player.toggle_play_pause();
+    }
+
+    if let Some(err_text) = player.last_error().map(str::to_string) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Decode error: {}", err_text)).size(12.0).color(SIGNAL_REC));
+            if secondary_button(ui, Some(Icon::Refresh), "Reload").clicked() {
+                player.unload();
+                VideoPlayerView::invalidate_cache_for(&path);
+            }
+            if let SelectedMedia::Match(mid) = sel
+                && coord.ffmpeg_path.is_some()
+                && path.is_file()
+                && secondary_button(ui, None, "Repair Video").clicked()
+            {
+                player.unload();
+                VideoPlayerView::invalidate_cache_for(&path);
+                coord.repair_match_video_async(mid);
+            }
+        });
     }
 
     ui.add_space(10.0);

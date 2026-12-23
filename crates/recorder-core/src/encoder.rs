@@ -60,14 +60,16 @@ pub fn create_configured_video_encoder(
         return Err(anyhow!("Khong tim thay video encoder phu hop trong OBS"));
     }
 
+    let session_tag = chrono::Utc::now().timestamp_millis();
     let mut last_err = None;
-    for enc_type in candidates {
+    for (idx, enc_type) in candidates.into_iter().enumerate() {
         let mut settings = enc_type.default_settings_mut()?;
         if let Ok(schema) = enc_type.settings_schema_for(&settings) {
             apply_encoder_settings(enc_type.id(), &schema, &mut settings, video_settings);
         }
 
-        match context.create_video_encoder(&enc_type, "upscale_video", Some(settings)) {
+        let encoder_name = format!("upscale_video_{}_{}", session_tag, idx);
+        match context.create_video_encoder(&enc_type, encoder_name, Some(settings)) {
             Ok(encoder) => return Ok((encoder, enc_type.id().to_string())),
             Err(err) => {
                 log::warn!("Khoi tao encoder {} that bai: {}", enc_type.id(), err);
@@ -89,6 +91,9 @@ fn apply_encoder_settings(
     video: &VideoSettings,
 ) {
     let is_x264 = encoder_id == "obs_x264";
+    let is_qsv = encoder_id.starts_with("obs_qsv");
+    let is_hevc = encoder_id.contains("hevc");
+    let is_av1 = encoder_id.contains("av1");
     let cqp_val = if video.quality_preset == QualityPreset::Custom {
         video.custom_cqp.clamp(10, 40)
     } else {
@@ -105,6 +110,9 @@ fn apply_encoder_settings(
             if is_x264 {
                 set_str_if_present(schema, settings, "rate_control", "CRF");
                 set_int_if_present(schema, settings, "crf", cqp_val as i64);
+            } else if is_qsv {
+                set_str_if_present(schema, settings, "rate_control", "ICQ");
+                set_int_if_present(schema, settings, "icq_quality", cqp_val as i64);
             } else {
                 set_str_if_present(schema, settings, "rate_control", "CQP");
                 set_int_if_present(schema, settings, "cqp", cqp_val as i64);
@@ -118,9 +126,20 @@ fn apply_encoder_settings(
 
     if is_x264 {
         set_str_if_present(schema, settings, "preset", "veryfast");
+        set_str_if_present(schema, settings, "profile", "high");
+        set_str_if_present(
+            schema,
+            settings,
+            "x264opts",
+            "bframes=0:rc-lookahead=0:repeat-headers=1",
+        );
+    } else if is_qsv {
+        set_str_if_present(schema, settings, "target_usage", "balanced");
+        set_str_if_present(schema, settings, "profile", "high");
+        set_int_if_present(schema, settings, "bframes", 0);
     } else {
         let preset_name = if video.nvenc_preset.is_empty() {
-            "p5"
+            "p4"
         } else {
             video.nvenc_preset.as_str()
         };
@@ -130,7 +149,22 @@ fn apply_encoder_settings(
             set_str_if_present(schema, settings, "preset", preset_name);
         }
         set_str_if_present(schema, settings, "tune", "hq");
-        set_str_if_present(schema, settings, "multipass", "qres");
+        // Single-pass avoids extra CUDA/NVENC contention during gameplay and is cleaner with CQP.
+        set_str_if_present(schema, settings, "multipass", "disabled");
+        set_str_if_present(
+            schema,
+            settings,
+            "profile",
+            if is_hevc || is_av1 { "main" } else { "high" },
+        );
+        // Disable lookahead and B-frames so PTS == DTS monotonically:
+        // prevents CUDA contention, negative DTS offsets, trailing B-frame drops on stop,
+        // MKV->MP4 remux timestamp corruption, and Media Foundation seek/decode glitches.
+        set_bool_if_present(schema, settings, "lookahead", false);
+        set_int_if_present(schema, settings, "bf", 0);
+        set_int_if_present(schema, settings, "bframe_ref_mode", 0);
+        // Emit SPS/PPS/VPS headers before every IDR keyframe so seeking/remuxing never smears frames.
+        set_bool_if_present(schema, settings, "repeat_headers", true);
     }
 
     set_int_if_present(schema, settings, "keyint_sec", 2);
@@ -145,5 +179,11 @@ fn set_str_if_present(schema: &SettingsSchema, settings: &mut ObsData, key: &str
 fn set_int_if_present(schema: &SettingsSchema, settings: &mut ObsData, key: &str, val: i64) {
     if schema.property(key).is_some() {
         let _ = settings.set_int(key, val);
+    }
+}
+
+fn set_bool_if_present(schema: &SettingsSchema, settings: &mut ObsData, key: &str, val: bool) {
+    if schema.property(key).is_some() {
+        let _ = settings.set_bool(key, val);
     }
 }
