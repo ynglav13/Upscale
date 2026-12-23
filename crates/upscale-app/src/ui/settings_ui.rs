@@ -732,6 +732,36 @@ fn draw_storage_and_keys_tab(
             &mut coord.settings.storage.reel_crossfade,
         );
         divider(ui);
+        if setting_toggle_row(
+            ui,
+            "Discord Rich Presence",
+            "Show recording status, map, and agent on your Discord profile",
+            &mut coord.settings.discord_rpc_enabled,
+        ) {
+            *changed = true;
+            coord.sync_discord_rpc_now();
+        }
+        if coord.settings.discord_rpc_enabled {
+            setting_row(
+                ui,
+                "Discord App Client ID",
+                "Create an app at discord.com/developers/applications and paste its Client ID",
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut coord.settings.discord_rpc_client_id)
+                                .desired_width(240.0)
+                                .hint_text("1234567890123456789"),
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                        coord.sync_discord_rpc_now();
+                    }
+                },
+            );
+        }
+        divider(ui);
         setting_row(
             ui,
             "Discord Webhook URL",

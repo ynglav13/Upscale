@@ -1,3 +1,4 @@
+use crate::discord_rpc::{DiscordRpc, RpcActivity};
 use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
 use crate::updater::{
     PreparedUpdate, UpdateManifest, UpdateState, apply_prepared_update_and_relaunch,
@@ -83,6 +84,8 @@ pub struct Coordinator {
     manual_hotkey: Option<HotKey>,
     hud_hotkey: Option<HotKey>,
     toast: Option<ToastOverlay>,
+    discord_rpc: Option<DiscordRpc>,
+    last_rpc_sync: Option<Instant>,
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
@@ -92,6 +95,7 @@ pub struct Coordinator {
     last_hud_update: Option<Instant>,
     last_health_sample: Option<(Instant, u64)>,
     current_obs_fps: Option<f64>,
+    started_epoch_secs: i64,
     started_instant: Instant,
 }
 
@@ -115,6 +119,11 @@ impl Coordinator {
         let ffmpeg_path = find_ffmpeg_exe();
         let toast = if with_desktop_integrations {
             Some(ToastOverlay::spawn())
+        } else {
+            None
+        };
+        let discord_rpc = if with_desktop_integrations {
+            Some(DiscordRpc::spawn())
         } else {
             None
         };
@@ -146,6 +155,8 @@ impl Coordinator {
             manual_hotkey: None,
             hud_hotkey: None,
             toast,
+            discord_rpc,
+            last_rpc_sync: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
@@ -155,12 +166,14 @@ impl Coordinator {
             last_hud_update: None,
             last_health_sample: None,
             current_obs_fps: None,
+            started_epoch_secs: Utc::now().timestamp(),
             started_instant: Instant::now(),
         };
 
         if with_desktop_integrations {
             coord.reload_hotkeys();
             coord.check_for_updates_async();
+            coord.sync_discord_rpc_now();
         }
         Ok(coord)
     }
@@ -296,6 +309,86 @@ impl Coordinator {
             toast.set_recording_hud(Some((pulse_on, text)));
         } else {
             toast.set_recording_hud(None);
+        }
+    }
+
+    pub fn sync_discord_rpc_now(&mut self) {
+        if self.discord_rpc.is_none() {
+            return;
+        }
+        let enabled = self.settings.discord_rpc_enabled;
+        let client_id = self.settings.discord_rpc_client_id.clone();
+        let (_, res_h) = self.settings.video.resolution.dimensions(1920, 1080);
+        let spec_state = format!("{}p · {}fps", res_h, self.settings.video.fps);
+
+        let (details, state, start_epoch_secs) = if self.is_recording() {
+            let session = self.active_session();
+            let start = session
+                .map(|s| s.started_at_epoch_ms / 1000)
+                .unwrap_or(self.started_epoch_secs);
+            let prefix = if self.is_replay_active() {
+                "Replay Buffer"
+            } else {
+                "Recording"
+            };
+            if let Some(m) = self.active_match.as_ref() {
+                let d = if m.map_name.is_empty() {
+                    prefix.to_string()
+                } else {
+                    format!("{} · {}", prefix, m.map_name)
+                };
+                let s = if m.agent_name.is_empty() || m.agent_name == "Unknown" {
+                    format!("{} · {}", m.queue_mode.display_name(), spec_state)
+                } else {
+                    format!("{} · {}", m.queue_mode.display_name(), m.agent_name)
+                };
+                (d, s, Some(start))
+            } else {
+                (format!("{} · Manual", prefix), spec_state, Some(start))
+            }
+        } else {
+            match self.riot_state {
+                SessionLoopState::InGame => {
+                    if let Some(m) = self.active_match.as_ref() {
+                        (
+                            format!("In Match · {}", m.map_name),
+                            m.queue_mode.display_name().to_string(),
+                            Some(self.started_epoch_secs),
+                        )
+                    } else {
+                        ("In Match".to_string(), spec_state, Some(self.started_epoch_secs))
+                    }
+                }
+                SessionLoopState::Pregame => (
+                    "Agent Select".to_string(),
+                    "Valorant".to_string(),
+                    Some(self.started_epoch_secs),
+                ),
+                SessionLoopState::Menus | SessionLoopState::ClientIdle => (
+                    "In Menus".to_string(),
+                    spec_state,
+                    Some(self.started_epoch_secs),
+                ),
+                SessionLoopState::Offline => (
+                    "Waiting for Valorant".to_string(),
+                    spec_state,
+                    Some(self.started_epoch_secs),
+                ),
+            }
+        };
+
+        if let Some(rpc) = self.discord_rpc.as_mut() {
+            rpc.update(
+                enabled,
+                &client_id,
+                RpcActivity {
+                    details,
+                    state,
+                    start_epoch_secs,
+                    large_image: "upscale_logo".to_string(),
+                    large_text: format!("Upscale v{}", env!("CARGO_PKG_VERSION")),
+                },
+            );
         }
     }
 
@@ -1218,6 +1311,14 @@ impl Coordinator {
             self.sync_recording_hud_now();
         }
 
+        if self
+            .last_rpc_sync
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+        {
+            self.last_rpc_sync = Some(Instant::now());
+            self.sync_discord_rpc_now();
+        }
+
         cmd
     }
 
@@ -1643,6 +1744,8 @@ impl Coordinator {
             manual_hotkey: None,
             hud_hotkey: None,
             toast: None,
+            discord_rpc: None,
+            last_rpc_sync: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
@@ -1652,6 +1755,7 @@ impl Coordinator {
             last_hud_update: None,
             last_health_sample: None,
             current_obs_fps: None,
+            started_epoch_secs: 0,
             started_instant: Instant::now(),
         }
     }

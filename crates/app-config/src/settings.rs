@@ -254,6 +254,10 @@ fn default_toggle_hud_key() -> String {
     "Alt+X".to_string()
 }
 
+fn default_discord_rpc_client_id() -> String {
+    "1585286989903560827".to_string()
+}
+
 impl Default for HotkeySettings {
     fn default() -> Self {
         Self {
@@ -273,6 +277,10 @@ pub struct AppSettings {
     pub show_recording_hud: bool,
     #[serde(default = "default_true")]
     pub toast_sound: bool,
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
+    #[serde(default = "default_discord_rpc_client_id")]
+    pub discord_rpc_client_id: String,
     #[serde(default)]
     pub update_manifest_url: String,
     #[serde(default)]
@@ -292,6 +300,8 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             show_recording_hud: true,
             toast_sound: true,
+            discord_rpc_enabled: true,
+            discord_rpc_client_id: default_discord_rpc_client_id(),
             update_manifest_url: String::new(),
             last_seen_version: String::new(),
             video: VideoSettings::default(),
