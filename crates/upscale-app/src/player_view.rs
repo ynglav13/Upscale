@@ -8,11 +8,14 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static NEXT_PREVIEW_TMP_ID: AtomicU64 = AtomicU64::new(1);
 
 pub struct VideoPlayerView {
     player: Option<Player>,
@@ -446,7 +449,12 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
     if let Some(parent) = preview_mkv.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp_mkv = preview_mkv.with_extension("tmp.mkv");
+    let tmp_id = NEXT_PREVIEW_TMP_ID.fetch_add(1, Ordering::Relaxed);
+    let stem = preview_mkv
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("preview");
+    let tmp_mkv = preview_mkv.with_file_name(format!("{}.tmp.{}.{}.mkv", stem, std::process::id(), tmp_id));
     let _ = std::fs::remove_file(&tmp_mkv);
 
     let mut cmd = Command::new(ffmpeg);

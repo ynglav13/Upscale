@@ -1,14 +1,49 @@
 use crate::highlights::HighlightClipRange;
 use anyhow::{Result, anyhow};
 use app_config::app_data_dir;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
+static PATH_LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn path_lock_key(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        raw.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        raw.into_owned()
+    }
+}
+
+fn path_mutex_for(path: &Path) -> Arc<Mutex<()>> {
+    let map = PATH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = path_lock_key(path);
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
+
+fn unique_temp_mp4_path(output_mp4: &Path) -> PathBuf {
+    let id = NEXT_TMP_ID.fetch_add(1, Ordering::Relaxed);
+    let stem = output_mp4
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("video");
+    let file_name = format!("{}.converting.{}.{}.mp4", stem, std::process::id(), id);
+    output_mp4.with_file_name(file_name)
+}
 
 fn silent_cmd(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
@@ -712,30 +747,82 @@ fn has_remux_corruption_warnings(stderr: &str) -> bool {
     BAD_PATTERNS.iter().any(|p| lower.contains(p))
 }
 
+fn probe_duration_secs(ffmpeg_exe: &Path, input: &Path) -> Option<f64> {
+    let out = silent_cmd(ffmpeg_exe)
+        .args(["-hide_banner", "-i", input.to_string_lossy().as_ref()])
+        .output()
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    parse_duration_secs_from_ffmpeg_stderr(&stderr)
+}
+
+fn parse_duration_secs_from_ffmpeg_stderr(stderr: &str) -> Option<f64> {
+    for line in stderr.lines() {
+        if let Some(idx) = line.find("Duration:") {
+            let after = line[idx + "Duration:".len()..].trim_start();
+            let token = after.split(',').next()?.trim();
+            if token.eq_ignore_ascii_case("N/A") {
+                return None;
+            }
+            let mut parts = token.split(':');
+            let h: f64 = parts.next()?.parse().ok()?;
+            let m: f64 = parts.next()?.parse().ok()?;
+            let s: f64 = parts.next()?.parse().ok()?;
+            let total = h * 3600.0 + m * 60.0 + s;
+            if total.is_finite() && total > 0.0 {
+                return Some(total);
+            }
+        }
+    }
+    None
+}
+
+fn verify_window_playable(ffmpeg_exe: &Path, path: &Path, seek_secs: Option<f64>) -> bool {
+    let mut args = vec!["-v".to_string(), "error".to_string(), "-xerror".to_string()];
+    if let Some(ss) = seek_secs
+        && ss > 0.0
+    {
+        args.push("-ss".to_string());
+        args.push(format!("{:.2}", ss));
+    }
+    args.extend([
+        "-i".to_string(),
+        path.to_string_lossy().to_string(),
+        "-map".to_string(),
+        "0:v:0".to_string(),
+        "-map".to_string(),
+        "0:a:0?".to_string(),
+        "-t".to_string(),
+        "2".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
+    ]);
+    let Ok(out) = silent_cmd(ffmpeg_exe).args(&args).output() else {
+        return false;
+    };
+    out.status.success() && String::from_utf8_lossy(&out.stderr).trim().is_empty()
+}
+
 pub fn verify_video_playable(ffmpeg_exe: &Path, path: &Path) -> bool {
     if !std::fs::metadata(path).is_ok_and(|m| m.len() > 1024) {
         return false;
     }
-    let Ok(out) = silent_cmd(ffmpeg_exe)
-        .args([
-            "-v",
-            "error",
-            "-xerror",
-            "-i",
-            path.to_string_lossy().as_ref(),
-            "-map",
-            "0:v:0",
-            "-t",
-            "2",
-            "-f",
-            "null",
-            "-",
-        ])
-        .output()
-    else {
+    if !verify_window_playable(ffmpeg_exe, path, None) {
         return false;
-    };
-    out.status.success() && String::from_utf8_lossy(&out.stderr).trim().is_empty()
+    }
+    if let Some(dur) = probe_duration_secs(ffmpeg_exe, path) {
+        if dur >= 12.0 && !verify_window_playable(ffmpeg_exe, path, Some(dur * 0.5)) {
+            return false;
+        }
+        if dur >= 8.0 {
+            let tail = (dur - 4.0).max(2.0);
+            if !verify_window_playable(ffmpeg_exe, path, Some(tail)) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 pub fn remux_to_mp4(ffmpeg_exe: &Path, input_mkv: &Path, output_mp4: &Path) -> Result<()> {
@@ -782,10 +869,23 @@ pub fn convert_to_compact_mp4(
     input_mkv: &Path,
     output_mp4: &Path,
 ) -> Result<()> {
+    let lock = path_mutex_for(output_mp4);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    if !input_mkv.is_file() {
+        if output_mp4.is_file() && verify_video_playable(ffmpeg_exe, output_mp4) {
+            return Ok(());
+        }
+        return Err(anyhow!(
+            "Source video not found for conversion: {}",
+            input_mkv.display()
+        ));
+    }
+
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp_mp4 = output_mp4.with_extension("converting.mp4");
+    let tmp_mp4 = unique_temp_mp4_path(output_mp4);
     let _ = std::fs::remove_file(&tmp_mp4);
 
     let in_str = input_mkv.to_string_lossy().to_string();
@@ -842,7 +942,7 @@ pub fn convert_to_compact_mp4(
     }
     let _ = std::fs::remove_file(&tmp_mp4);
 
-    reencode_to_clean_mp4(ffmpeg_exe, input_mkv, output_mp4)
+    reencode_to_clean_mp4_locked(ffmpeg_exe, input_mkv, output_mp4)
 }
 
 pub fn repair_video_to_clean_mp4(
@@ -850,10 +950,12 @@ pub fn repair_video_to_clean_mp4(
     input_path: &Path,
     output_mp4: &Path,
 ) -> Result<()> {
-    reencode_to_clean_mp4(ffmpeg_exe, input_path, output_mp4)
+    let lock = path_mutex_for(output_mp4);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    reencode_to_clean_mp4_locked(ffmpeg_exe, input_path, output_mp4)
 }
 
-fn reencode_to_clean_mp4(
+fn reencode_to_clean_mp4_locked(
     ffmpeg_exe: &Path,
     input_path: &Path,
     output_mp4: &Path,
@@ -861,7 +963,7 @@ fn reencode_to_clean_mp4(
     if let Some(parent) = output_mp4.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp_mp4 = output_mp4.with_extension("converting.mp4");
+    let tmp_mp4 = unique_temp_mp4_path(output_mp4);
     let _ = std::fs::remove_file(&tmp_mp4);
 
     let in_str = input_path.to_string_lossy().to_string();
@@ -1161,5 +1263,26 @@ mod tests {
         assert!(!has_remux_corruption_warnings(
             "frame= 1200 fps=0.0 q=-1.0 Lsize= 52000kB time=00:00:20.00"
         ));
+    }
+
+    #[test]
+    fn parses_duration_secs_from_ffmpeg_stderr() {
+        let sample = "  Duration: 00:32:15.50, start: 0.000000, bitrate: 14052 kb/s";
+        let dur = parse_duration_secs_from_ffmpeg_stderr(sample).unwrap();
+        assert!((dur - (32.0 * 60.0 + 15.5)).abs() < 0.01);
+        assert_eq!(
+            parse_duration_secs_from_ffmpeg_stderr("  Duration: N/A, bitrate: N/A"),
+            None
+        );
+    }
+
+    #[test]
+    fn generates_distinct_temp_mp4_paths() {
+        let out = PathBuf::from("valorant_Summit.mp4");
+        let a = unique_temp_mp4_path(&out);
+        let b = unique_temp_mp4_path(&out);
+        assert_ne!(a, b);
+        assert_ne!(a, out);
+        assert_eq!(a.extension().and_then(|e| e.to_str()), Some("mp4"));
     }
 }
