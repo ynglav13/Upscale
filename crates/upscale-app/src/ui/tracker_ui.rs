@@ -37,26 +37,41 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                     });
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let preview_label = if coord.tracker_preview_mode {
-                            "Stop Preview"
+                        let tab_preview_label = if coord.tracker_tab_preview {
+                            "Stop TAB Preview"
                         } else {
-                            "Preview Overlay"
+                            "Preview TAB Bar"
                         };
-                        if secondary_button(ui, None, preview_label).clicked() {
+                        if primary_button(ui, None, tab_preview_label).clicked() {
+                            coord.toggle_tracker_tab_preview();
+                        }
+
+                        ui.add_space(6.0);
+                        let full_preview_label = if coord.tracker_preview_mode
+                            && coord.tracker_overlay_visible
+                        {
+                            "Hide Full Preview"
+                        } else {
+                            "Preview Full"
+                        };
+                        if secondary_button(ui, None, full_preview_label).clicked() {
                             coord.toggle_tracker_preview();
                         }
 
                         ui.add_space(6.0);
-                        let overlay_btn_label = if coord.tracker_overlay_visible {
-                            "Hide Overlay"
-                        } else {
-                            "Show Overlay"
-                        };
-                        if primary_button(ui, None, overlay_btn_label).clicked() {
-                            coord.toggle_tracker_overlay();
+                        if coord.live_tracker.is_some() {
+                            let overlay_btn_label = if coord.tracker_overlay_visible {
+                                "Hide Full"
+                            } else {
+                                "Show Full"
+                            };
+                            if secondary_button(ui, None, overlay_btn_label).clicked() {
+                                coord.toggle_tracker_overlay();
+                            }
+                            ui.add_space(6.0);
                         }
-
-                        ui.add_space(6.0);
+                        keycap(ui, "Hold TAB");
+                        ui.add_space(4.0);
                         keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
                     });
                 });
@@ -75,19 +90,27 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                             changed |= ui
                                 .checkbox(
                                     &mut coord.settings.tracker_overlay_enabled,
-                                    "In-Game Overlay Enabled",
+                                    "Overlay Enabled",
                                 )
                                 .changed();
-                            ui.add_space(16.0);
+                            ui.add_space(14.0);
+                            changed |= ui
+                                .checkbox(
+                                    &mut coord.settings.tracker_hold_tab,
+                                    "Show under Scoreboard while holding TAB",
+                                )
+                                .changed();
+                            ui.add_space(14.0);
                             changed |= ui
                                 .checkbox(
                                     &mut coord.settings.tracker_auto_show,
-                                    "Auto-show in Agent Select & Match Start",
+                                    "Auto-show in Agent Select",
                                 )
                                 .changed();
                             if changed {
                                 if !coord.settings.tracker_overlay_enabled {
                                     coord.tracker_overlay_visible = false;
+                                    coord.tracker_tab_preview = false;
                                 }
                                 let _ = coord.settings.save();
                                 coord.sync_tracker_overlay_now();
@@ -98,7 +121,7 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                                 |ui| {
                                     ui.label(
                                         RichText::new(
-                                            "Tip: Use Borderless Windowed in Valorant for in-game overlay",
+                                            "Requires Borderless Windowed in Valorant",
                                         )
                                         .size(12.0)
                                         .color(TEXT_MUTED),
@@ -111,7 +134,11 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                 ui.add_space(18.0);
 
                 if let Some(snap) = coord.active_tracker_snapshot() {
-                    draw_snapshot_view(ui, &snap, coord.tracker_preview_mode);
+                    draw_snapshot_view(
+                        ui,
+                        &snap,
+                        coord.tracker_preview_mode || coord.tracker_tab_preview,
+                    );
                 } else {
                     draw_idle_tracker_card(ui, coord);
                 }
@@ -136,16 +163,22 @@ fn draw_idle_tracker_card(ui: &mut Ui, coord: &mut Coordinator) {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
-                        "As soon as you enter Agent Select or load into a Valorant match, Upscale will automatically fetch all players' Riot IDs, Current Rank + RR, Peak Rank, and Act Win%.\nPress {} anytime in-game to toggle the transparent overlay.",
+                        "In Agent Select, Upscale automatically shows your team's Ranks, RR, Peak Rank & Win%.\nIn-game, hold TAB (just like Tracker.gg) to reveal the compact 2-column rank bar right under Valorant's scoreboard — or press {} anytime for the full overlay.",
                         coord.settings.hotkeys.toggle_tracker_key
                     ))
                     .size(13.0)
                     .color(TEXT_SECONDARY),
                 );
                 ui.add_space(18.0);
-                if primary_button(ui, None, "Preview Demo Tracker Overlay").clicked() {
-                    coord.toggle_tracker_preview();
-                }
+                ui.horizontal(|ui| {
+                    if primary_button(ui, None, "Preview Hold-TAB Bar").clicked() {
+                        coord.toggle_tracker_tab_preview();
+                    }
+                    ui.add_space(8.0);
+                    if secondary_button(ui, None, "Preview Full Overlay").clicked() {
+                        coord.toggle_tracker_preview();
+                    }
+                });
             });
         });
 }

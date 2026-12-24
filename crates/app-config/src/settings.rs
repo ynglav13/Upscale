@@ -342,6 +342,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub tracker_auto_show: bool,
     #[serde(default = "default_true")]
+    pub tracker_hold_tab: bool,
+    #[serde(default = "default_true")]
     pub toast_sound: bool,
     #[serde(default = "default_true")]
     pub discord_rpc_enabled: bool,
@@ -367,6 +369,7 @@ impl Default for AppSettings {
             show_recording_hud: true,
             tracker_overlay_enabled: true,
             tracker_auto_show: true,
+            tracker_hold_tab: true,
             toast_sound: true,
             discord_rpc_enabled: true,
             discord_rpc_client_id: default_discord_rpc_client_id(),
@@ -472,6 +475,7 @@ manual_toggle_key = "F10"
         assert_eq!(parsed.audio.mic_gate_threshold_db, -40);
         assert!(parsed.tracker_overlay_enabled);
         assert!(parsed.tracker_auto_show);
+        assert!(parsed.tracker_hold_tab);
         assert_eq!(parsed.hotkeys.toggle_tracker_key, "Alt+T");
     }
 }

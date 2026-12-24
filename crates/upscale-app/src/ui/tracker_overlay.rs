@@ -14,16 +14,19 @@ use windows::Win32::Graphics::Gdi::{
     HDC, HFONT, LOGFONTW, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
-    HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage, ULW_ALPHA,
-    UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
+    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, HWND_TOPMOST, MSG, PM_REMOVE,
+    PeekMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use windows::core::PCWSTR;
 
-const OVERLAY_W: i32 = 900;
+const FULL_OVERLAY_W: i32 = 900;
+const TAB_OVERLAY_W: i32 = 960;
 const HEADER_H: i32 = 54;
 const SECTION_HEADER_H: i32 = 28;
 const COL_HEADER_H: i32 = 22;
@@ -31,12 +34,41 @@ const ROW_H: i32 = 32;
 const FOOTER_H: i32 = 30;
 const MAX_ENEMY_ROWS: usize = 8;
 
+const TAB_HEADER_H: i32 = 36;
+const TAB_SUBHDR_H: i32 = 22;
+const TAB_ROW_H: i32 = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenderMode {
+    Full,
+    TabDocked,
+}
+
+#[derive(Debug, Clone)]
+pub struct TrackerOverlayState {
+    pub snapshot: Option<LiveTrackerSnapshot>,
+    pub enabled: bool,
+    pub pinned_full: bool,
+    pub pinned_tab_bar: bool,
+    pub hold_tab_enabled: bool,
+    pub hotkey_label: String,
+}
+
+impl Default for TrackerOverlayState {
+    fn default() -> Self {
+        Self {
+            snapshot: None,
+            enabled: true,
+            pinned_full: false,
+            pinned_tab_bar: false,
+            hold_tab_enabled: true,
+            hotkey_label: "Alt+T".to_string(),
+        }
+    }
+}
+
 enum OverlayCommand {
-    Update {
-        snapshot: Option<LiveTrackerSnapshot>,
-        visible: bool,
-        hotkey_label: String,
-    },
+    Update(TrackerOverlayState),
     Shutdown,
 }
 
@@ -55,17 +87,8 @@ impl TrackerOverlay {
         Self { tx, handle }
     }
 
-    pub fn update(
-        &self,
-        snapshot: Option<LiveTrackerSnapshot>,
-        visible: bool,
-        hotkey_label: impl Into<String>,
-    ) {
-        let _ = self.tx.send(OverlayCommand::Update {
-            snapshot,
-            visible,
-            hotkey_label: hotkey_label.into(),
-        });
+    pub fn update(&self, state: TrackerOverlayState) {
+        let _ = self.tx.send(OverlayCommand::Update(state));
     }
 
     pub fn shutdown(mut self) {
@@ -105,6 +128,44 @@ fn pump_messages() {
     }
 }
 
+fn is_tab_held_in_valorant() -> bool {
+    unsafe {
+        let tab_down = (GetAsyncKeyState(VK_TAB.0 as i32) as u16 & 0x8000) != 0;
+        if !tab_down {
+            return false;
+        }
+        // Ignore Alt+Tab task switching so the tracker never flashes when switching windows.
+        let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+        if alt_down {
+            return false;
+        }
+    }
+    is_valorant_foreground()
+}
+
+fn is_valorant_foreground() -> bool {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut class_buf = [0u16; 64];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
+    if class_len <= 0 {
+        return false;
+    }
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+    if class_name != "UnrealWindow" {
+        return false;
+    }
+    let mut title_buf = [0u16; 128];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
+    if title_len <= 0 {
+        return false;
+    }
+    let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+    title.starts_with("VALORANT")
+}
+
 fn create_dib(hdc: HDC, w: i32, h: i32) -> Option<(HBITMAP, *mut u8)> {
     let mut bmi = BITMAPINFO::default();
     bmi.bmiHeader = BITMAPINFOHEADER {
@@ -142,14 +203,22 @@ fn create_font(face: &str, height: i32, weight: i32) -> HFONT {
     unsafe { CreateFontIndirectW(&lf) }
 }
 
-fn compute_overlay_height(snap: &LiveTrackerSnapshot) -> i32 {
+fn compute_full_overlay_size(snap: &LiveTrackerSnapshot) -> (i32, i32) {
     let ally_rows = snap.allies.len().clamp(1, 5) as i32;
     let enemy_rows = snap.enemies.len().min(MAX_ENEMY_ROWS) as i32;
     let mut h = HEADER_H + 10 + SECTION_HEADER_H + COL_HEADER_H + ally_rows * ROW_H + 10;
     if enemy_rows > 0 {
         h += 8 + SECTION_HEADER_H + COL_HEADER_H + enemy_rows * ROW_H + 10;
     }
-    h + FOOTER_H
+    (FULL_OVERLAY_W, h + FOOTER_H)
+}
+
+fn compute_tab_overlay_size(snap: &LiveTrackerSnapshot) -> (i32, i32) {
+    let ally_rows = snap.allies.len().clamp(1, 5);
+    let enemy_rows = snap.enemies.len().min(5);
+    let rows = ally_rows.max(enemy_rows) as i32;
+    let h = TAB_HEADER_H + 6 + TAB_SUBHDR_H + rows * TAB_ROW_H + 10;
+    (TAB_OVERLAY_W, h)
 }
 
 struct OverlayFonts {
@@ -159,6 +228,8 @@ struct OverlayFonts {
     row_bold: HFONT,
     row_reg: HFONT,
     mono: HFONT,
+    compact_bold: HFONT,
+    compact_mono: HFONT,
 }
 
 impl OverlayFonts {
@@ -170,6 +241,8 @@ impl OverlayFonts {
             row_bold: create_font("Segoe UI Semibold", -14, 600),
             row_reg: create_font("Segoe UI", -13, 400),
             mono: create_font("Consolas", -13, 600),
+            compact_bold: create_font("Segoe UI Semibold", -13, 600),
+            compact_mono: create_font("Consolas", -12, 600),
         }
     }
 
@@ -181,6 +254,8 @@ impl OverlayFonts {
             let _ = DeleteObject(self.row_bold.into());
             let _ = DeleteObject(self.row_reg.into());
             let _ = DeleteObject(self.mono.into());
+            let _ = DeleteObject(self.compact_bold.into());
+            let _ = DeleteObject(self.compact_mono.into());
         }
     }
 }
@@ -210,7 +285,7 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
             WS_POPUP,
             0,
             0,
-            OVERLAY_W,
+            FULL_OVERLAY_W,
             320,
             None,
             None,
@@ -230,90 +305,141 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
     let mut cur_h = 0i32;
     let mut out_dib: Option<(HBITMAP, *mut u8)> = None;
     let mut text_dib: Option<(HBITMAP, *mut u8)> = None;
+    let mut state = TrackerOverlayState::default();
     let mut is_shown = false;
+    let mut cached_paint_key: Option<(RenderMode, String, i64, bool, String)> = None;
+    let mut last_shown_mode: Option<RenderMode> = None;
 
     loop {
-        match rx.recv_timeout(Duration::from_millis(60)) {
+        // Poll at ~60Hz while a live match is active with Hold-TAB enabled for instant response;
+        // sleep longer when idle to keep CPU usage near zero.
+        let poll_timeout =
+            if state.enabled && state.hold_tab_enabled && state.snapshot.is_some() {
+                Duration::from_millis(16)
+            } else {
+                Duration::from_millis(60)
+            };
+
+        let mut shutdown = false;
+        match rx.recv_timeout(poll_timeout) {
             Ok(OverlayCommand::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 break;
             }
-            Ok(OverlayCommand::Update {
-                mut snapshot,
-                mut visible,
-                mut hotkey_label,
-            }) => {
-                // Drain queued updates to always paint only the freshest snapshot.
-                let mut shutdown = false;
-                while let Ok(next) = rx.try_recv() {
-                    match next {
-                        OverlayCommand::Update {
-                            snapshot: s,
-                            visible: v,
-                            hotkey_label: hk,
-                        } => {
-                            snapshot = s;
-                            visible = v;
-                            hotkey_label = hk;
-                        }
+            Ok(OverlayCommand::Update(next)) => {
+                state = next;
+                while let Ok(more) = rx.try_recv() {
+                    match more {
+                        OverlayCommand::Update(s) => state = s,
                         OverlayCommand::Shutdown => {
                             shutdown = true;
                             break;
                         }
                     }
                 }
-                if shutdown {
-                    break;
-                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if shutdown {
+            break;
+        }
 
-                if !visible || snapshot.is_none() {
-                    if is_shown {
-                        unsafe {
-                            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                                hwnd, SW_HIDE,
-                            );
+        let tab_held = state.enabled
+            && state.hold_tab_enabled
+            && state.snapshot.is_some()
+            && is_tab_held_in_valorant();
+
+        let desired_mode = if !state.enabled || state.snapshot.is_none() {
+            None
+        } else if state.pinned_full {
+            Some(RenderMode::Full)
+        } else if state.pinned_tab_bar || tab_held {
+            Some(RenderMode::TabDocked)
+        } else {
+            None
+        };
+
+        match (desired_mode, state.snapshot.as_ref()) {
+            (None, _) | (_, None) => {
+                if is_shown {
+                    unsafe {
+                        let _ =
+                            windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, SW_HIDE);
+                    }
+                    is_shown = false;
+                    last_shown_mode = None;
+                }
+            }
+            (Some(mode), Some(snap)) => {
+                let paint_key = (
+                    mode,
+                    snap.match_id.clone(),
+                    snap.updated_at_ms,
+                    snap.mmr_loaded,
+                    state.hotkey_label.clone(),
+                );
+                let needs_repaint = cached_paint_key.as_ref() != Some(&paint_key);
+
+                if needs_repaint {
+                    let (desired_w, desired_h) = match mode {
+                        RenderMode::Full => compute_full_overlay_size(snap),
+                        RenderMode::TabDocked => compute_tab_overlay_size(snap),
+                    };
+                    if desired_w != cur_w || desired_h != cur_h || out_dib.is_none() {
+                        if let Some((hbmp, _)) = out_dib.take() {
+                            let _ = unsafe { DeleteObject(hbmp.into()) };
                         }
-                        is_shown = false;
+                        if let Some((hbmp, _)) = text_dib.take() {
+                            let _ = unsafe { DeleteObject(hbmp.into()) };
+                        }
+                        out_dib = create_dib(mem_dc, desired_w, desired_h);
+                        text_dib = create_dib(text_dc, desired_w, desired_h);
+                        if let Some((hbmp, _)) = out_dib {
+                            unsafe { SelectObject(mem_dc, hbmp.into()) };
+                        }
+                        if let Some((hbmp, _)) = text_dib {
+                            unsafe { SelectObject(text_dc, hbmp.into()) };
+                        }
+                        cur_w = desired_w;
+                        cur_h = desired_h;
                     }
-                    continue;
+
+                    if let (Some((_, out_bits)), Some((_, text_bits))) = (out_dib, text_dib) {
+                        match mode {
+                            RenderMode::Full => paint_full_overlay(
+                                out_bits,
+                                text_bits,
+                                text_dc,
+                                &fonts,
+                                cur_w,
+                                cur_h,
+                                snap,
+                                &state.hotkey_label,
+                            ),
+                            RenderMode::TabDocked => paint_tab_docked_overlay(
+                                out_bits,
+                                text_bits,
+                                text_dc,
+                                &fonts,
+                                cur_w,
+                                cur_h,
+                                snap,
+                            ),
+                        }
+                        cached_paint_key = Some(paint_key);
+                    }
                 }
 
-                let snap = snapshot.unwrap();
-                let desired_h = compute_overlay_height(&snap);
-                if desired_h != cur_h || cur_w != OVERLAY_W || out_dib.is_none() {
-                    if let Some((hbmp, _)) = out_dib.take() {
-                        let _ = unsafe { DeleteObject(hbmp.into()) };
-                    }
-                    if let Some((hbmp, _)) = text_dib.take() {
-                        let _ = unsafe { DeleteObject(hbmp.into()) };
-                    }
-                    out_dib = create_dib(mem_dc, OVERLAY_W, desired_h);
-                    text_dib = create_dib(text_dc, OVERLAY_W, desired_h);
-                    if let Some((hbmp, _)) = out_dib {
-                        unsafe { SelectObject(mem_dc, hbmp.into()) };
-                    }
-                    if let Some((hbmp, _)) = text_dib {
-                        unsafe { SelectObject(text_dc, hbmp.into()) };
-                    }
-                    cur_w = OVERLAY_W;
-                    cur_h = desired_h;
-                }
-
-                if let (Some((_, out_bits)), Some((_, text_bits))) = (out_dib, text_dib) {
-                    paint_tracker_overlay(
-                        out_bits,
-                        text_bits,
-                        text_dc,
-                        &fonts,
-                        cur_w,
-                        cur_h,
-                        &snap,
-                        &hotkey_label,
-                    );
-
+                if needs_repaint || !is_shown || last_shown_mode != Some(mode) {
                     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(1280);
                     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(720);
                     let pos_x = ((screen_w - cur_w) / 2).max(16);
-                    let pos_y = ((screen_h - cur_h) / 3).max(48);
+                    let pos_y = match mode {
+                        RenderMode::Full => ((screen_h - cur_h) / 3).max(48),
+                        // Dock neatly right below Valorant's native TAB scoreboard, above the bottom HP/Ammo HUD.
+                        RenderMode::TabDocked => {
+                            ((screen_h * 63) / 100).min(screen_h - cur_h - 88).max(48)
+                        }
+                    };
 
                     let pt_dst = POINT { x: pos_x, y: pos_y };
                     let sz = SIZE {
@@ -355,9 +481,9 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                         );
                     }
                     is_shown = true;
+                    last_shown_mode = Some(mode);
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
         }
 
         pump_messages();
@@ -459,7 +585,6 @@ impl<'a> Canvas<'a> {
             return;
         }
 
-        // Clear only the bounding rectangle in the scratch text DIB.
         for y in cy0..cy1 {
             let row_start = (y * self.w + cx0) * 4;
             let row_end = (y * self.w + cx1) * 4;
@@ -517,8 +642,426 @@ fn rounded_rect_alpha(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
     (0.5 - dist).clamp(0.0, 1.0)
 }
 
+fn paint_card_backdrop(out_slice: &mut [u8], w: usize, h: usize, radius: f32, max_alpha: f32) {
+    let wf = w as f32;
+    let hf = h as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) * 4;
+            let cov = rounded_rect_alpha(x as f32, y as f32, wf, hf, radius);
+            if cov <= 0.001 {
+                out_slice[idx] = 0;
+                out_slice[idx + 1] = 0;
+                out_slice[idx + 2] = 0;
+                out_slice[idx + 3] = 0;
+                continue;
+            }
+            let inner = rounded_rect_alpha(
+                x as f32 - 1.0,
+                y as f32 - 1.0,
+                wf - 2.0,
+                hf - 2.0,
+                (radius - 1.0).max(2.0),
+            );
+            let border = (cov - inner).clamp(0.0, 1.0);
+            let mut r = 13.0f32;
+            let mut g = 15.0f32;
+            let mut b = 22.0f32;
+            if border > 0.05 {
+                r = r + (255.0 - r) * (border * 0.16);
+                g = g + (255.0 - g) * (border * 0.16);
+                b = b + (255.0 - b) * (border * 0.18);
+            }
+            let alpha = (cov * max_alpha).clamp(0.0, 255.0);
+            let premul = alpha / 255.0;
+            out_slice[idx] = (b * premul) as u8;
+            out_slice[idx + 1] = (g * premul) as u8;
+            out_slice[idx + 2] = (r * premul) as u8;
+            out_slice[idx + 3] = alpha as u8;
+        }
+    }
+}
+
+/// Sleek 2-column Tracker.gg-style scoreboard companion bar shown while holding TAB in Valorant.
+/// Docked neatly underneath Valorant's native scoreboard without covering KDA/Ult/Loadout.
 #[allow(clippy::too_many_arguments)]
-fn paint_tracker_overlay(
+fn paint_tab_docked_overlay(
+    out_bits: *mut u8,
+    text_bits: *mut u8,
+    text_dc: HDC,
+    fonts: &OverlayFonts,
+    w_i32: i32,
+    h_i32: i32,
+    snap: &LiveTrackerSnapshot,
+) {
+    let w = w_i32 as usize;
+    let h = h_i32 as usize;
+    let len = w * h * 4;
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
+    let text_slice = unsafe { std::slice::from_raw_parts_mut(text_bits, len) };
+
+    paint_card_backdrop(out_slice, w, h, 10.0, 236.0);
+
+    let mut canvas = Canvas {
+        out: out_slice,
+        text: text_slice,
+        text_dc,
+        w,
+        h,
+    };
+
+    // Compact top Tracker.gg-style header strip
+    canvas.fill_rect(2, 2, w_i32 - 2, TAB_HEADER_H, (19, 23, 33), 235);
+    canvas.fill_rect(2, 2, 6, TAB_HEADER_H, (255, 70, 85), 255);
+    canvas.fill_rect(2, TAB_HEADER_H, w_i32 - 2, TAB_HEADER_H + 1, (255, 255, 255), 26);
+
+    canvas.draw_text(
+        16,
+        2,
+        196,
+        TAB_HEADER_H,
+        fonts.section,
+        "UPSCALE TRACKER",
+        (246, 248, 255),
+        DT_LEFT,
+    );
+
+    let match_meta = format!("{}  ·  {}", snap.map_name.to_uppercase(), snap.queue_mode);
+    canvas.draw_text(
+        200,
+        2,
+        460,
+        TAB_HEADER_H,
+        fonts.compact_bold,
+        &match_meta,
+        (164, 174, 194),
+        DT_LEFT,
+    );
+
+    // Team Average Rank comparison pills in top bar
+    let ally_avg = snap
+        .team_avg_tier(true)
+        .map(rank_tier_short)
+        .unwrap_or("UNR");
+    let enemy_avg = snap
+        .team_avg_tier(false)
+        .map(rank_tier_short)
+        .unwrap_or("UNR");
+    let avg_summary = if snap.enemies.is_empty() {
+        format!("TEAM AVG {}", ally_avg)
+    } else {
+        format!("ALLY AVG {}   vs   ENEMY AVG {}", ally_avg, enemy_avg)
+    };
+    let avg_rgb = if snap.mmr_loaded {
+        (220, 228, 242)
+    } else {
+        (245, 183, 66)
+    };
+    let right_txt = if snap.mmr_loaded {
+        avg_summary
+    } else {
+        "SYNCING RANKS...".to_string()
+    };
+    canvas.draw_text(
+        464,
+        2,
+        w_i32 - 96,
+        TAB_HEADER_H,
+        fonts.compact_mono,
+        &right_txt,
+        avg_rgb,
+        DT_RIGHT,
+    );
+
+    // Keycap badge [HOLD TAB]
+    canvas.fill_rect(w_i32 - 86, 8, w_i32 - 14, TAB_HEADER_H - 6, (34, 40, 56), 240);
+    canvas.draw_text(
+        w_i32 - 86,
+        8,
+        w_i32 - 14,
+        TAB_HEADER_H - 6,
+        fonts.col_hdr,
+        "HOLD TAB",
+        (182, 192, 212),
+        DT_CENTER,
+    );
+
+    let body_y = TAB_HEADER_H + 6;
+    if snap.enemies.is_empty() {
+        paint_compact_team_column(
+            &mut canvas,
+            fonts,
+            12,
+            w_i32 - 12,
+            body_y,
+            "MY TEAM",
+            (43, 217, 138),
+            &snap.allies[..snap.allies.len().min(5)],
+            snap.mmr_loaded,
+        );
+    } else {
+        let mid_x = w_i32 / 2;
+        paint_compact_team_column(
+            &mut canvas,
+            fonts,
+            12,
+            mid_x - 6,
+            body_y,
+            "MY TEAM",
+            (43, 217, 138),
+            &snap.allies[..snap.allies.len().min(5)],
+            snap.mmr_loaded,
+        );
+
+        // Center divider between Allies and Enemies
+        canvas.fill_rect(mid_x, body_y, mid_x + 1, h_i32 - 10, (255, 255, 255), 22);
+
+        // In 10+ player Deathmatch, display top 5 enemies by rank to stay compact under the scoreboard.
+        let mut enemies_slice: Vec<LiveTrackerPlayer> = snap.enemies.clone();
+        if enemies_slice.len() > 5 {
+            enemies_slice.sort_by(|a, b| {
+                b.current_tier
+                    .cmp(&a.current_tier)
+                    .then_with(|| b.current_rr.cmp(&a.current_rr))
+            });
+            enemies_slice.truncate(5);
+        }
+        paint_compact_team_column(
+            &mut canvas,
+            fonts,
+            mid_x + 7,
+            w_i32 - 12,
+            body_y,
+            "ENEMY TEAM",
+            (255, 70, 85),
+            &enemies_slice,
+            snap.mmr_loaded,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_compact_team_column(
+    canvas: &mut Canvas<'_>,
+    fonts: &OverlayFonts,
+    x_left: i32,
+    x_right: i32,
+    start_y: i32,
+    title: &str,
+    accent: (u8, u8, u8),
+    players: &[LiveTrackerPlayer],
+    mmr_loaded: bool,
+) {
+    let col_w = x_right - x_left;
+    // Top team header line + column labels
+    canvas.fill_rect(x_left, start_y, x_right, start_y + 2, accent, 220);
+    canvas.fill_rect(x_left, start_y + 2, x_right, start_y + TAB_SUBHDR_H, accent, 22);
+
+    let x_agent = x_left + 8;
+    let x_name = x_left + 82;
+    let x_rank = x_right - 224;
+    let x_peak = x_right - 104;
+    let x_wr = x_right - 48;
+
+    let hdr_col = (146, 156, 176);
+    canvas.draw_text(
+        x_agent,
+        start_y + 2,
+        x_name - 4,
+        start_y + TAB_SUBHDR_H,
+        fonts.col_hdr,
+        title,
+        accent,
+        DT_LEFT,
+    );
+    if col_w >= 420 {
+        canvas.draw_text(
+            x_name,
+            start_y + 2,
+            x_rank - 4,
+            start_y + TAB_SUBHDR_H,
+            fonts.col_hdr,
+            "PLAYER",
+            hdr_col,
+            DT_LEFT,
+        );
+    }
+    canvas.draw_text(
+        x_rank,
+        start_y + 2,
+        x_peak - 4,
+        start_y + TAB_SUBHDR_H,
+        fonts.col_hdr,
+        "RANK · RR",
+        hdr_col,
+        DT_LEFT,
+    );
+    canvas.draw_text(
+        x_peak,
+        start_y + 2,
+        x_wr - 4,
+        start_y + TAB_SUBHDR_H,
+        fonts.col_hdr,
+        "PEAK",
+        hdr_col,
+        DT_LEFT,
+    );
+    canvas.draw_text(
+        x_wr,
+        start_y + 2,
+        x_right - 6,
+        start_y + TAB_SUBHDR_H,
+        fonts.col_hdr,
+        "WIN%",
+        hdr_col,
+        DT_RIGHT,
+    );
+
+    let mut y = start_y + TAB_SUBHDR_H;
+    for (idx, p) in players.iter().enumerate() {
+        let row_bg = if p.is_self {
+            (46, 54, 78)
+        } else if idx % 2 == 0 {
+            (22, 26, 38)
+        } else {
+            (17, 20, 30)
+        };
+        canvas.fill_rect(
+            x_left,
+            y,
+            x_right,
+            y + TAB_ROW_H - 2,
+            row_bg,
+            if p.is_self { 220 } else { 185 },
+        );
+
+        let bar_rgb = if p.is_self { (245, 195, 72) } else { accent };
+        canvas.fill_rect(x_left, y + 3, x_left + 3, y + TAB_ROW_H - 5, bar_rgb, 240);
+
+        // Agent
+        let agent_rgb = if p.agent_locked {
+            (218, 224, 238)
+        } else {
+            (145, 154, 172)
+        };
+        canvas.draw_text(
+            x_agent,
+            y,
+            x_name - 4,
+            y + TAB_ROW_H - 2,
+            fonts.compact_bold,
+            &p.agent_name,
+            agent_rgb,
+            DT_LEFT,
+        );
+
+        // Compact Player Name (Name only to keep 2-column layout crisp)
+        let short_name = if p.game_name.is_empty() {
+            if p.incognito {
+                "Streamer".to_string()
+            } else {
+                "...".to_string()
+            }
+        } else if p.is_self {
+            format!("{} ★", p.game_name)
+        } else {
+            p.game_name.clone()
+        };
+        let name_rgb = if p.is_self {
+            (255, 226, 130)
+        } else {
+            (242, 246, 254)
+        };
+        canvas.draw_text(
+            x_name,
+            y,
+            x_rank - 6,
+            y + TAB_ROW_H - 2,
+            fonts.compact_bold,
+            &short_name,
+            name_rgb,
+            DT_LEFT,
+        );
+
+        // Current Rank + RR
+        let tier_rgb = rank_tier_rgb(p.current_tier);
+        let rank_rr = if !mmr_loaded && p.current_tier == 0 {
+            "...".to_string()
+        } else if p.current_tier >= 3 {
+            format!("{} · {}", rank_tier_short(p.current_tier), p.current_rr)
+        } else {
+            "UNR".to_string()
+        };
+        canvas.fill_circle((x_rank + 5) as f32, (y + (TAB_ROW_H - 2) / 2) as f32, 3.8, tier_rgb);
+        canvas.draw_text(
+            x_rank + 14,
+            y,
+            x_peak - 4,
+            y + TAB_ROW_H - 2,
+            fonts.compact_mono,
+            &rank_rr,
+            tier_rgb,
+            DT_LEFT,
+        );
+
+        // Peak Rank
+        let peak_rgb = rank_tier_rgb(p.peak_tier);
+        let peak_str = if p.peak_tier >= 3 {
+            rank_tier_short(p.peak_tier)
+        } else {
+            "-"
+        };
+        canvas.draw_text(
+            x_peak,
+            y,
+            x_wr - 4,
+            y + TAB_ROW_H - 2,
+            fonts.compact_bold,
+            peak_str,
+            peak_rgb,
+            DT_LEFT,
+        );
+
+        // Win%
+        if let Some(wr) = p.win_rate_pct() {
+            let wr_str = format!("{:.0}%", wr);
+            let wr_rgb = if wr >= 53.0 {
+                (62, 224, 146)
+            } else if wr < 46.0 {
+                (255, 92, 108)
+            } else {
+                (212, 218, 230)
+            };
+            canvas.draw_text(
+                x_wr,
+                y,
+                x_right - 6,
+                y + TAB_ROW_H - 2,
+                fonts.compact_mono,
+                &wr_str,
+                wr_rgb,
+                DT_RIGHT,
+            );
+        } else {
+            canvas.draw_text(
+                x_wr,
+                y,
+                x_right - 6,
+                y + TAB_ROW_H - 2,
+                fonts.compact_mono,
+                "-",
+                (118, 126, 144),
+                DT_RIGHT,
+            );
+        }
+
+        y += TAB_ROW_H;
+    }
+}
+
+/// Full detailed Tracker.gg overlay toggled via Alt+T (or auto-shown during Agent Select).
+#[allow(clippy::too_many_arguments)]
+fn paint_full_overlay(
     out_bits: *mut u8,
     text_bits: *mut u8,
     text_dc: HDC,
@@ -534,38 +1077,7 @@ fn paint_tracker_overlay(
     let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
     let text_slice = unsafe { std::slice::from_raw_parts_mut(text_bits, len) };
 
-    // Paint translucent rounded obsidian card backdrop with subtle hairline border.
-    let wf = w as f32;
-    let hf = h as f32;
-    for y in 0..h {
-        for x in 0..w {
-            let idx = (y * w + x) * 4;
-            let cov = rounded_rect_alpha(x as f32, y as f32, wf, hf, 14.0);
-            if cov <= 0.001 {
-                out_slice[idx] = 0;
-                out_slice[idx + 1] = 0;
-                out_slice[idx + 2] = 0;
-                out_slice[idx + 3] = 0;
-                continue;
-            }
-            let inner = rounded_rect_alpha(x as f32 - 1.0, y as f32 - 1.0, wf - 2.0, hf - 2.0, 13.0);
-            let border = (cov - inner).clamp(0.0, 1.0);
-            let mut r = 13.0f32;
-            let mut g = 15.0f32;
-            let mut b = 22.0f32;
-            if border > 0.05 {
-                r = r + (255.0 - r) * (border * 0.14);
-                g = g + (255.0 - g) * (border * 0.14);
-                b = b + (255.0 - b) * (border * 0.16);
-            }
-            let alpha = (cov * 238.0).clamp(0.0, 255.0);
-            let premul = alpha / 255.0;
-            out_slice[idx] = (b * premul) as u8;
-            out_slice[idx + 1] = (g * premul) as u8;
-            out_slice[idx + 2] = (r * premul) as u8;
-            out_slice[idx + 3] = alpha as u8;
-        }
-    }
+    paint_card_backdrop(out_slice, w, h, 14.0, 238.0);
 
     let mut canvas = Canvas {
         out: out_slice,
@@ -673,7 +1185,7 @@ fn paint_tracker_overlay(
     let footer_y = h_i32 - FOOTER_H;
     canvas.fill_rect(2, footer_y, w_i32 - 2, footer_y + 1, (255, 255, 255), 18);
     let hint = format!(
-        "Press {} to toggle overlay   ·   Open Upscale Tracker tab to inspect full Tracker.gg profiles",
+        "Hold TAB in-game for scoreboard bar   ·   Press {} to toggle full view",
         hotkey_label
     );
     canvas.draw_text(
@@ -735,7 +1247,14 @@ fn paint_team_section(
         } else {
             (17, 20, 29)
         };
-        canvas.fill_rect(14, y, w - 14, y + ROW_H - 2, row_bg, if p.is_self { 210 } else { 180 });
+        canvas.fill_rect(
+            14,
+            y,
+            w - 14,
+            y + ROW_H - 2,
+            row_bg,
+            if p.is_self { 210 } else { 180 },
+        );
 
         let bar_rgb = if p.is_self { (245, 195, 72) } else { accent };
         canvas.fill_rect(14, y + 3, 17, y + ROW_H - 5, bar_rgb, 240);
