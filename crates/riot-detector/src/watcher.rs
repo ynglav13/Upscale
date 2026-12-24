@@ -4,10 +4,10 @@ use crate::log_info::{
     ValorantLogInfo, default_shooter_log_path, is_shooter_log_fresh, read_shooter_log_info,
 };
 use crate::models::{
-    CoreGameMatchResponse, EntitlementsResponse, LiveMatchPhase, LiveTrackerPlayer,
-    LiveTrackerSnapshot, MatchDetailsResponse, PlayerMmrSummary, PresencePrivate,
-    PresencesResponse, SessionLoopState, ValorantQueueMode, agent_display_name,
-    extract_player_mmr_summary, map_display_name,
+    CoreGameMatchResponse, EntitlementsResponse, LiveMatchPhase, LiveRoundOutcome,
+    LiveTrackerPlayer, LiveTrackerSnapshot, MatchDetailsResponse, PlayerMmrSummary,
+    PresencePrivate, PresencesResponse, RoundEndReason, SessionLoopState, ValorantQueueMode,
+    agent_display_name, extract_player_mmr_summary, map_display_name,
 };
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
@@ -394,7 +394,7 @@ async fn apply_presence_or_fallback(
                 api,
                 Some(lockfile),
                 Some(ent),
-                state,
+                state.clone(),
                 effective_map,
                 mode,
                 log_path,
@@ -405,6 +405,11 @@ async fn apply_presence_or_fallback(
                 last_state,
             )
             .await;
+            if state == SessionLoopState::InGame
+                && let Some((ally_score, enemy_score)) = p.effective_match_scores()
+            {
+                record_live_score_update(ally_score, enemy_score, tx, waker);
+            }
             return;
         }
     }
@@ -756,6 +761,11 @@ struct TrackerFetchState {
     last_pregame_poll: Option<Instant>,
     name_cache: HashMap<String, (String, String)>,
     mmr_cache: HashMap<String, PlayerMmrSummary>,
+    ally_score: u32,
+    enemy_score: u32,
+    ally_started_attack: Option<bool>,
+    round_history: Vec<LiveRoundOutcome>,
+    last_ingame_snapshot: Option<LiveTrackerSnapshot>,
 }
 
 fn tracker_state() -> &'static Mutex<TrackerFetchState> {
@@ -770,9 +780,93 @@ fn tracker_has_key(key: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn compute_round_attacking(round_num: u32, started_attack: Option<bool>) -> bool {
+    let start_atk = started_attack.unwrap_or(true);
+    if round_num <= 12 {
+        start_atk
+    } else if round_num <= 24 {
+        !start_atk
+    } else {
+        ((round_num - 25) % 2 == 0) == start_atk
+    }
+}
+
+fn record_live_score_update(
+    new_ally: u32,
+    new_enemy: u32,
+    tx: &UnboundedSender<DetectorEvent>,
+    waker: &Option<WakerCallback>,
+) {
+    let updated_snap = {
+        let Ok(mut st) = tracker_state().lock() else {
+            return;
+        };
+        // Reset if a brand-new match started with 0-0 scores.
+        if new_ally < st.ally_score || new_enemy < st.enemy_score {
+            st.ally_score = 0;
+            st.enemy_score = 0;
+            st.round_history.clear();
+        }
+
+        let ally_delta = new_ally.saturating_sub(st.ally_score);
+        let enemy_delta = new_enemy.saturating_sub(st.enemy_score);
+        if ally_delta == 0 && enemy_delta == 0 {
+            return;
+        }
+
+        let started_atk = st.ally_started_attack;
+        for _ in 0..ally_delta {
+            let round_num = (st.round_history.len() as u32) + 1;
+            st.round_history.push(LiveRoundOutcome {
+                round_num,
+                ally_won: true,
+                ally_attacking: compute_round_attacking(round_num, started_atk),
+                reason: RoundEndReason::Unknown,
+            });
+        }
+        for _ in 0..enemy_delta {
+            let round_num = (st.round_history.len() as u32) + 1;
+            st.round_history.push(LiveRoundOutcome {
+                round_num,
+                ally_won: false,
+                ally_attacking: compute_round_attacking(round_num, started_atk),
+                reason: RoundEndReason::Unknown,
+            });
+        }
+        st.ally_score = new_ally;
+        st.enemy_score = new_enemy;
+
+        let ally_score = st.ally_score;
+        let enemy_score = st.enemy_score;
+        let ally_started_attack = st.ally_started_attack;
+        let round_history = st.round_history.clone();
+
+        if let Some(snap) = st.last_ingame_snapshot.as_mut() {
+            snap.ally_score = ally_score;
+            snap.enemy_score = enemy_score;
+            snap.ally_started_attack = ally_started_attack;
+            snap.round_history = round_history;
+            snap.updated_at_ms = chrono::Utc::now().timestamp_millis();
+            Some(snap.clone())
+        } else {
+            None
+        }
+    };
+
+    if let Some(snap) = updated_snap {
+        emit_event(tx, waker, DetectorEvent::LiveTrackerUpdated(Some(snap)));
+    }
+}
+
 fn clear_live_tracker(tx: &UnboundedSender<DetectorEvent>, waker: &Option<WakerCallback>) {
     let had_active = if let Ok(mut s) = tracker_state().lock() {
-        let was_active = s.active_key.take().is_some() || s.last_pregame_poll.take().is_some();
+        let was_active = s.active_key.take().is_some()
+            || s.last_pregame_poll.take().is_some()
+            || s.last_ingame_snapshot.take().is_some();
+        s.ally_score = 0;
+        s.enemy_score = 0;
+        s.ally_started_attack = None;
+        s.round_history.clear();
         // Clear MMR cache between matches so post-game RR updates show up fresh next match.
         s.mmr_cache.clear();
         if s.name_cache.len() > 80 {
@@ -926,6 +1020,10 @@ fn maybe_spawn_pregame_tracker(
                 self_puuid: ent_c.subject.clone(),
                 allies,
                 enemies: Vec::new(),
+                ally_score: 0,
+                enemy_score: 0,
+                ally_started_attack: None,
+                round_history: Vec::new(),
                 mmr_loaded,
                 updated_at_ms: chrono::Utc::now().timestamp_millis(),
             }
@@ -980,6 +1078,11 @@ fn maybe_spawn_core_game_tracker(
             return;
         }
         st.active_key = Some(key.clone());
+        st.ally_score = 0;
+        st.enemy_score = 0;
+        st.ally_started_attack = None;
+        st.round_history.clear();
+        st.last_ingame_snapshot = None;
     }
 
     let api_c = api.clone();
@@ -1045,9 +1148,26 @@ fn maybe_spawn_core_game_tracker(
             .map(|p| p.team_id.clone())
             .unwrap_or_default();
 
+        // In Valorant CoreGame API, Red team attacks first half (R1-R12) and Blue defends first half.
+        let started_attack = if self_team_id.eq_ignore_ascii_case("Red") {
+            Some(true)
+        } else if self_team_id.eq_ignore_ascii_case("Blue") {
+            Some(false)
+        } else {
+            None
+        };
+        if let Ok(mut st) = tracker_state().lock()
+            && st.active_key.as_deref() == Some(key.as_str())
+        {
+            st.ally_started_attack = started_attack;
+            for r in &mut st.round_history {
+                r.ally_attacking = compute_round_attacking(r.round_num, started_attack);
+            }
+        }
+
         let puuids: Vec<String> = cg.players.iter().map(|p| p.subject.clone()).collect();
 
-        let build_snap = |mmr_loaded: bool| {
+        let build_and_store_snap = |mmr_loaded: bool| {
             let (names, mmrs) = snapshot_caches();
             let mut allies = Vec::new();
             let mut enemies = Vec::new();
@@ -1091,7 +1211,19 @@ fn maybe_spawn_core_game_tracker(
             }
             allies.sort_by_key(|p| !p.is_self);
 
-            LiveTrackerSnapshot {
+            let (ally_score, enemy_score, ally_started_attack, round_history) = tracker_state()
+                .lock()
+                .map(|s| {
+                    (
+                        s.ally_score,
+                        s.enemy_score,
+                        s.ally_started_attack,
+                        s.round_history.clone(),
+                    )
+                })
+                .unwrap_or((0, 0, started_attack, Vec::new()));
+
+            let snap = LiveTrackerSnapshot {
                 match_id: match_id.clone(),
                 phase: LiveMatchPhase::InGame,
                 map_name: map_name.clone(),
@@ -1099,9 +1231,19 @@ fn maybe_spawn_core_game_tracker(
                 self_puuid: ent_c.subject.clone(),
                 allies,
                 enemies,
+                ally_score,
+                enemy_score,
+                ally_started_attack,
+                round_history,
                 mmr_loaded,
                 updated_at_ms: chrono::Utc::now().timestamp_millis(),
+            };
+            if let Ok(mut st) = tracker_state().lock()
+                && st.active_key.as_deref() == Some(key.as_str())
+            {
+                st.last_ingame_snapshot = Some(snap.clone());
             }
+            snap
         };
 
         // Emit immediately so Hold-TAB works even while names/MMRs are still loading.
@@ -1109,7 +1251,7 @@ fn maybe_spawn_core_game_tracker(
             emit_event(
                 &tx_c,
                 &waker_c,
-                DetectorEvent::LiveTrackerUpdated(Some(build_snap(false))),
+                DetectorEvent::LiveTrackerUpdated(Some(build_and_store_snap(false))),
             );
         }
 
@@ -1120,7 +1262,9 @@ fn maybe_spawn_core_game_tracker(
             emit_event(
                 &tx_c,
                 &waker_c,
-                DetectorEvent::LiveTrackerUpdated(Some(build_snap(missing_mmr.is_empty()))),
+                DetectorEvent::LiveTrackerUpdated(Some(build_and_store_snap(
+                    missing_mmr.is_empty(),
+                ))),
             );
         }
 
@@ -1130,7 +1274,7 @@ fn maybe_spawn_core_game_tracker(
                 emit_event(
                     &tx_c,
                     &waker_c,
-                    DetectorEvent::LiveTrackerUpdated(Some(build_snap(true))),
+                    DetectorEvent::LiveTrackerUpdated(Some(build_and_store_snap(true))),
                 );
             }
         }

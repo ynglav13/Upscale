@@ -5,10 +5,10 @@ use crate::theme::{
     font_semibold,
 };
 use crate::ui::widgets::{keycap, primary_button, secondary_button, status_pill};
-use egui::{Color32, CornerRadius, RichText, Stroke, Ui, vec2};
+use egui::{Color32, CornerRadius, Pos2, RichText, Stroke, Ui, pos2, vec2};
 use riot_detector::{
-    LiveMatchPhase, LiveTrackerPlayer, LiveTrackerSnapshot, rank_tier_name, rank_tier_rgb,
-    rank_tier_short,
+    LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, RoundEndReason,
+    rank_tier_name, rank_tier_rgb, rank_tier_short,
 };
 
 pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
@@ -29,7 +29,7 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                         ui.add_space(2.0);
                         ui.label(
                             RichText::new(
-                                "Real-time Valorant lobby ranks, RR, peak tier, Act win rate & 1-click Tracker.gg profiles",
+                                "Hold TAB for Match Round Timeline · Press Alt+T for full lobby ranks, RR, Peak & Tracker.gg profiles",
                             )
                             .size(13.0)
                             .color(TEXT_SECONDARY),
@@ -40,7 +40,7 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                         let tab_preview_label = if coord.tracker_tab_preview {
                             "Stop TAB Preview"
                         } else {
-                            "Preview TAB Bar"
+                            "Preview TAB Timeline"
                         };
                         if primary_button(ui, None, tab_preview_label).clicked() {
                             coord.toggle_tracker_tab_preview();
@@ -50,9 +50,9 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                         let full_preview_label = if coord.tracker_preview_mode
                             && coord.tracker_overlay_visible
                         {
-                            "Hide Full Preview"
+                            "Hide Alt+T Preview"
                         } else {
-                            "Preview Full"
+                            "Preview Alt+T Ranks"
                         };
                         if secondary_button(ui, None, full_preview_label).clicked() {
                             coord.toggle_tracker_preview();
@@ -97,14 +97,14 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                             changed |= ui
                                 .checkbox(
                                     &mut coord.settings.tracker_hold_tab,
-                                    "Show under Scoreboard while holding TAB",
+                                    "Hold TAB: Round Timeline Bar under Scoreboard",
                                 )
                                 .changed();
                             ui.add_space(14.0);
                             changed |= ui
                                 .checkbox(
                                     &mut coord.settings.tracker_auto_show,
-                                    "Auto-show in Agent Select",
+                                    "Auto-show Ranks in Agent Select",
                                 )
                                 .changed();
                             if changed {
@@ -163,7 +163,7 @@ fn draw_idle_tracker_card(ui: &mut Ui, coord: &mut Coordinator) {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
-                        "In Agent Select, Upscale automatically shows your team's Ranks, RR, Peak Rank & Win%.\nIn-game, hold TAB (just like Tracker.gg) to reveal the compact 2-column rank bar right under Valorant's scoreboard — or press {} anytime for the full overlay.",
+                        "Hold TAB in-game to reveal the compact Match Round Timeline Bar (live score, ATK/DEF side, half scores, streak & 1–24/OT round outcomes) right under Valorant's scoreboard.\nPress {} anytime (or auto-show in Agent Select) for the full 10-player Lobby Ranks, RR, Peak & Win% overlay.",
                         coord.settings.hotkeys.toggle_tracker_key
                     ))
                     .size(13.0)
@@ -171,11 +171,11 @@ fn draw_idle_tracker_card(ui: &mut Ui, coord: &mut Coordinator) {
                 );
                 ui.add_space(18.0);
                 ui.horizontal(|ui| {
-                    if primary_button(ui, None, "Preview Hold-TAB Bar").clicked() {
+                    if primary_button(ui, None, "Preview Hold-TAB Timeline").clicked() {
                         coord.toggle_tracker_tab_preview();
                     }
                     ui.add_space(8.0);
-                    if secondary_button(ui, None, "Preview Full Overlay").clicked() {
+                    if secondary_button(ui, None, "Preview Alt+T Lobby Ranks").clicked() {
                         coord.toggle_tracker_preview();
                     }
                 });
@@ -209,6 +209,24 @@ fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool)
                         .font(font_semibold(16.0))
                         .color(TEXT_PRIMARY),
                 );
+                if snap.phase == LiveMatchPhase::InGame {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("{}", snap.ally_score))
+                            .font(font_semibold(16.0))
+                            .color(SEMANTIC_POS),
+                    );
+                    ui.label(
+                        RichText::new(":")
+                            .font(font_semibold(15.0))
+                            .color(TEXT_MUTED),
+                    );
+                    ui.label(
+                        RichText::new(format!("{}", snap.enemy_score))
+                            .font(font_semibold(16.0))
+                            .color(SIGNAL_REC),
+                    );
+                }
                 if is_preview {
                     ui.add_space(8.0);
                     status_pill(ui, Some(PIN_GOLD), BG_RAISED, PIN_GOLD, "DEMO PREVIEW");
@@ -235,6 +253,11 @@ fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool)
             });
         });
 
+    if snap.phase == LiveMatchPhase::InGame {
+        ui.add_space(14.0);
+        draw_round_timeline_card(ui, snap);
+    }
+
     ui.add_space(14.0);
 
     let ally_avg = snap.team_avg_tier(true);
@@ -258,6 +281,324 @@ fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool)
             &snap.enemies,
             snap.mmr_loaded,
         );
+    }
+}
+
+fn draw_round_timeline_card(ui: &mut Ui, snap: &LiveTrackerSnapshot) {
+    egui::Frame::NONE
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            let cur_round = snap.current_round();
+            let (h1_a, h1_e) = snap.first_half_score();
+            let (h2_a, h2_e) = snap.second_half_score();
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("MATCH ROUND TIMELINE")
+                        .font(font_semibold(12.5))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(10.0);
+                let rd_txt = if cur_round > 24 {
+                    format!("OT Round {}", cur_round)
+                } else {
+                    format!("Round {}", cur_round)
+                };
+                status_pill(ui, Some(PIN_GOLD), BG_RAISED, TEXT_PRIMARY, &rd_txt);
+
+                if let Some(is_atk) = snap.is_ally_attacking_round(cur_round) {
+                    ui.add_space(6.0);
+                    let (side_txt, side_col) = if is_atk {
+                        ("ATTACK", SIGNAL_REC)
+                    } else {
+                        ("DEFENSE", SEMANTIC_POS)
+                    };
+                    status_pill(ui, Some(side_col), BG_RAISED, side_col, side_txt);
+                }
+
+                ui.add_space(10.0);
+                let half_summary = if cur_round > 12 {
+                    format!("1st Half {}-{}  ·  2nd Half {}-{}", h1_a, h1_e, h2_a, h2_e)
+                } else {
+                    format!("1st Half {}-{}", h1_a, h1_e)
+                };
+                ui.label(
+                    RichText::new(half_summary)
+                        .monospace()
+                        .size(12.0)
+                        .color(TEXT_SECONDARY),
+                );
+
+                if let Some((win_streak, count)) = snap.current_streak()
+                    && count >= 2
+                {
+                    ui.add_space(8.0);
+                    let (st_txt, st_col) = if win_streak {
+                        (format!("{}W STREAK", count), SEMANTIC_POS)
+                    } else {
+                        (format!("{}L STREAK", count), SIGNAL_REC)
+                    };
+                    status_pill(ui, Some(st_col), BG_RAISED, st_col, &st_txt);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Hold TAB in-game to dock under scoreboard")
+                            .size(11.5)
+                            .color(TEXT_MUTED),
+                    );
+                });
+            });
+
+            ui.add_space(10.0);
+
+            // Interactive 26-slot horizontal round timeline (R1..12 | HALF ↻ | R13..24 | OT)
+            let avail_w = ui.available_width().max(760.0);
+            let total_h = 84.0;
+            let (rect, response) = ui.allocate_exact_size(vec2(avail_w, total_h), egui::Sense::hover());
+            let painter = ui.painter();
+
+            let label_w = 42.0;
+            let x0 = rect.left() + label_w;
+            let slot_w = (rect.width() - label_w) / 26.0;
+            let center_y = rect.top() + 33.0;
+
+            // Left lane indicators
+            painter.text(
+                pos2(rect.left() + 4.0, rect.top() + 16.0),
+                egui::Align2::LEFT_CENTER,
+                "WIN",
+                font_semibold(10.5),
+                SEMANTIC_POS,
+            );
+            painter.text(
+                pos2(rect.left() + 4.0, rect.top() + 50.0),
+                egui::Align2::LEFT_CENTER,
+                "LOSS",
+                font_semibold(10.5),
+                SIGNAL_REC,
+            );
+            painter.text(
+                pos2(rect.left() + 4.0, rect.bottom() - 10.0),
+                egui::Align2::LEFT_CENTER,
+                "RD",
+                font_semibold(10.0),
+                TEXT_MUTED,
+            );
+
+            // Center horizontal split line
+            painter.line_segment(
+                [pos2(x0, center_y), pos2(rect.right(), center_y)],
+                Stroke::new(1.0, Color32::from_white_alpha(38)),
+            );
+
+            let hover_pos = response.hover_pos();
+            let mut hovered_tooltip: Option<String> = None;
+
+            for slot_idx in 0..26usize {
+                let sx = x0 + (slot_idx as f32) * slot_w;
+                let cx = sx + slot_w * 0.5;
+                let slot_rect = egui::Rect::from_min_size(pos2(sx, rect.top()), vec2(slot_w, total_h));
+
+                if slot_idx == 12 {
+                    painter.line_segment(
+                        [pos2(cx, rect.top() + 4.0), pos2(cx, center_y - 10.0)],
+                        Stroke::new(1.0, Color32::from_white_alpha(28)),
+                    );
+                    painter.line_segment(
+                        [pos2(cx, center_y + 10.0), pos2(cx, rect.bottom() - 20.0)],
+                        Stroke::new(1.0, Color32::from_white_alpha(28)),
+                    );
+                    painter.text(
+                        pos2(cx, center_y),
+                        egui::Align2::CENTER_CENTER,
+                        "↻",
+                        font_semibold(14.0),
+                        TEXT_SECONDARY,
+                    );
+                    painter.text(
+                        pos2(cx, rect.bottom() - 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        "HALF",
+                        font_semibold(9.5),
+                        TEXT_MUTED,
+                    );
+                    continue;
+                }
+
+                let is_ot_slot = slot_idx == 25;
+                let round_num: u32 = if slot_idx < 12 {
+                    (slot_idx + 1) as u32
+                } else if slot_idx < 25 {
+                    slot_idx as u32
+                } else {
+                    25
+                };
+
+                let outcome: Option<&LiveRoundOutcome> = if is_ot_slot {
+                    snap.round_history.iter().rev().find(|r| r.round_num >= 25)
+                } else {
+                    snap.round_history.iter().find(|r| r.round_num == round_num)
+                };
+
+                let is_current = if is_ot_slot {
+                    cur_round >= 25
+                } else {
+                    round_num == cur_round
+                };
+
+                if let Some(o) = outcome {
+                    if o.ally_won {
+                        let box_r = egui::Rect::from_min_max(
+                            pos2(sx + 2.5, rect.top() + 4.0),
+                            pos2(sx + slot_w - 2.5, center_y - 2.0),
+                        );
+                        painter.rect_filled(box_r, 3.0, Color32::from_rgba_unmultiplied(52, 224, 150, 28));
+                        painter.line_segment(
+                            [pos2(sx + 2.5, center_y - 1.5), pos2(sx + slot_w - 2.5, center_y - 1.5)],
+                            Stroke::new(2.0, SEMANTIC_POS),
+                        );
+                        draw_egui_round_icon(painter, pos2(cx, rect.top() + 17.5), o, SEMANTIC_POS);
+                    } else {
+                        let box_r = egui::Rect::from_min_max(
+                            pos2(sx + 2.5, center_y + 2.0),
+                            pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
+                        );
+                        painter.rect_filled(box_r, 3.0, Color32::from_rgba_unmultiplied(255, 76, 92, 28));
+                        painter.line_segment(
+                            [pos2(sx + 2.5, center_y + 1.5), pos2(sx + slot_w - 2.5, center_y + 1.5)],
+                            Stroke::new(2.0, SIGNAL_REC),
+                        );
+                        draw_egui_round_icon(painter, pos2(cx, center_y + 16.5), o, SIGNAL_REC);
+                    }
+
+                    if let Some(hp) = hover_pos
+                        && slot_rect.contains(hp)
+                    {
+                        let res = if o.ally_won { "WIN" } else { "LOSS" };
+                        let side = if o.ally_attacking { "Attack" } else { "Defense" };
+                        let detail = if o.reason == RoundEndReason::Unknown {
+                            format!("Side: {} (live score update)", side)
+                        } else {
+                            format!("{} · Side: {}", o.reason.label(), side)
+                        };
+                        hovered_tooltip = Some(format!("Round {} — {}\n{}", o.round_num, res, detail));
+                    }
+                } else if is_current {
+                    let cur_r = egui::Rect::from_min_max(
+                        pos2(sx + 2.5, rect.top() + 4.0),
+                        pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
+                    );
+                    painter.rect_filled(cur_r, 3.0, Color32::from_rgba_unmultiplied(245, 192, 74, 22));
+                    painter.circle_filled(pos2(cx, center_y), 3.0, PIN_GOLD);
+                } else {
+                    painter.circle_filled(pos2(cx, center_y), 1.5, Color32::from_white_alpha(44));
+                }
+
+                let lbl = if is_ot_slot {
+                    "OT".to_string()
+                } else {
+                    round_num.to_string()
+                };
+                if is_current {
+                    let pill_r = egui::Rect::from_center_size(
+                        pos2(cx, rect.bottom() - 10.0),
+                        vec2((slot_w - 6.0).max(18.0), 16.0),
+                    );
+                    painter.rect_filled(pill_r, 3.0, Color32::from_rgba_unmultiplied(245, 192, 74, 48));
+                    painter.text(
+                        pos2(cx, rect.bottom() - 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        lbl,
+                        font_semibold(10.5),
+                        PIN_GOLD,
+                    );
+                } else {
+                    painter.text(
+                        pos2(cx, rect.bottom() - 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        lbl,
+                        font_semibold(10.5),
+                        if outcome.is_some() { TEXT_SECONDARY } else { TEXT_MUTED },
+                    );
+                }
+            }
+
+            if let Some(tip) = hovered_tooltip {
+                response.on_hover_text(tip);
+            }
+        });
+}
+
+fn draw_egui_round_icon(
+    painter: &egui::Painter,
+    c: Pos2,
+    outcome: &LiveRoundOutcome,
+    col: Color32,
+) {
+    let st = Stroke::new(1.5, col);
+    match outcome.reason {
+        RoundEndReason::Elimination => {
+            painter.circle_stroke(c, 4.5, st);
+            painter.circle_filled(c, 1.3, col);
+            painter.line_segment([pos2(c.x, c.y - 7.0), pos2(c.x, c.y - 3.3)], st);
+            painter.line_segment([pos2(c.x, c.y + 3.3), pos2(c.x, c.y + 7.0)], st);
+            painter.line_segment([pos2(c.x - 7.0, c.y), pos2(c.x - 3.3, c.y)], st);
+            painter.line_segment([pos2(c.x + 3.3, c.y), pos2(c.x + 7.0, c.y)], st);
+        }
+        RoundEndReason::SpikeDetonated => {
+            painter.circle_filled(c, 2.2, col);
+            for i in 0..8 {
+                let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let r = if i % 2 == 0 { 7.0 } else { 5.0 };
+                painter.line_segment(
+                    [
+                        pos2(c.x + a.cos() * 2.4, c.y + a.sin() * 2.4),
+                        pos2(c.x + a.cos() * r, c.y + a.sin() * r),
+                    ],
+                    st,
+                );
+            }
+        }
+        RoundEndReason::SpikeDefused => {
+            painter.circle_stroke(c, 5.8, Stroke::new(1.3, col));
+            painter.line_segment([pos2(c.x - 2.8, c.y + 0.3), pos2(c.x - 0.5, c.y + 2.6)], Stroke::new(1.7, col));
+            painter.line_segment([pos2(c.x - 0.5, c.y + 2.6), pos2(c.x + 3.2, c.y - 2.3)], Stroke::new(1.7, col));
+        }
+        RoundEndReason::TimeExpired => {
+            painter.circle_stroke(c, 5.6, st);
+            painter.line_segment([c, pos2(c.x, c.y - 3.5)], st);
+            painter.line_segment([c, pos2(c.x + 2.6, c.y + 1.5)], st);
+        }
+        RoundEndReason::Surrender => {
+            painter.line_segment([pos2(c.x - 3.0, c.y - 5.5), pos2(c.x - 3.0, c.y + 5.8)], st);
+            painter.line_segment([pos2(c.x - 2.8, c.y - 5.0), pos2(c.x + 3.8, c.y - 2.4)], st);
+            painter.line_segment([pos2(c.x + 3.8, c.y - 2.4), pos2(c.x - 2.8, c.y + 0.2)], st);
+        }
+        RoundEndReason::Unknown => {
+            let winner_atk = if outcome.ally_won {
+                outcome.ally_attacking
+            } else {
+                !outcome.ally_attacking
+            };
+            if winner_atk {
+                painter.line_segment([pos2(c.x - 4.5, c.y + 4.5), pos2(c.x + 4.3, c.y - 4.3)], Stroke::new(1.7, col));
+                painter.line_segment([pos2(c.x + 0.8, c.y - 4.5), pos2(c.x + 4.5, c.y - 4.5)], st);
+                painter.line_segment([pos2(c.x + 4.5, c.y - 4.5), pos2(c.x + 4.5, c.y - 0.8)], st);
+                painter.line_segment([pos2(c.x - 4.0, c.y + 1.2), pos2(c.x - 1.2, c.y + 4.0)], st);
+            } else {
+                painter.line_segment([pos2(c.x - 4.5, c.y - 4.5), pos2(c.x + 4.5, c.y - 4.5)], st);
+                painter.line_segment([pos2(c.x - 4.5, c.y - 4.5), pos2(c.x - 4.5, c.y + 0.6)], st);
+                painter.line_segment([pos2(c.x + 4.5, c.y - 4.5), pos2(c.x + 4.5, c.y + 0.6)], st);
+                painter.line_segment([pos2(c.x - 4.5, c.y + 0.6), pos2(c.x, c.y + 5.6)], st);
+                painter.line_segment([pos2(c.x + 4.5, c.y + 0.6), pos2(c.x, c.y + 5.6)], st);
+            }
+        }
     }
 }
 
