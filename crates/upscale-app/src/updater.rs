@@ -76,6 +76,24 @@ pub fn check_for_updates_blocking(manifest_url: &str) -> Result<Option<UpdateMan
     }
 }
 
+fn has_required_runtime_plugins(install_dir: &Path) -> bool {
+    install_dir
+        .join("obs-plugins")
+        .join("64bit")
+        .join("obs-filters.dll")
+        .is_file()
+        && install_dir
+            .join("data")
+            .join("obs-plugins")
+            .join("obs-filters")
+            .is_dir()
+        && install_dir
+            .join("obs-plugins")
+            .join("64bit")
+            .join("win-wasapi.dll")
+            .is_file()
+}
+
 pub fn download_and_prepare_update_blocking(manifest: &UpdateManifest) -> Result<PreparedUpdate> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -87,18 +105,25 @@ pub fn download_and_prepare_update_blocking(manifest: &UpdateManifest) -> Result
         && let Ok(current_exe) = std::env::current_exe()
         && let Some(install_dir) = current_exe.parent()
     {
-        let staged = install_dir.join("upscale_update.exe");
-        let backup = current_exe.with_extension("exe.old");
-        let download_res = rt.block_on(download_and_verify(exe_url, exe_sha, &staged));
-        if download_res.is_ok() {
-            let _ = std::fs::remove_file(&backup);
-            if std::fs::rename(&current_exe, &backup).is_ok() {
-                if std::fs::rename(&staged, &current_exe).is_ok() {
-                    return Ok(PreparedUpdate::QuickExe(current_exe));
+        if !has_required_runtime_plugins(install_dir) {
+            log::info!(
+                "Required OBS runtime plugins (obs-filters.dll / data) missing in {}; using full Setup installer instead of QuickExe",
+                install_dir.display()
+            );
+        } else {
+            let staged = install_dir.join("upscale_update.exe");
+            let backup = current_exe.with_extension("exe.old");
+            let download_res = rt.block_on(download_and_verify(exe_url, exe_sha, &staged));
+            if download_res.is_ok() {
+                let _ = std::fs::remove_file(&backup);
+                if std::fs::rename(&current_exe, &backup).is_ok() {
+                    if std::fs::rename(&staged, &current_exe).is_ok() {
+                        return Ok(PreparedUpdate::QuickExe(current_exe));
+                    }
+                    let _ = std::fs::rename(&backup, &current_exe);
                 }
-                let _ = std::fs::rename(&backup, &current_exe);
+                let _ = std::fs::remove_file(&staged);
             }
-            let _ = std::fs::remove_file(&staged);
         }
     }
 

@@ -1,13 +1,22 @@
-use alhazen_core::demux::MatroskaDemuxer;
-use alhazen_core::source::FileSource;
-use alhazen_core::{Player, PlayerConfig, PlayerEvent, PlayerState, VideoFrame};
+use alhazen_core::backend::{Backend, Registry};
+use alhazen_core::decode::{
+    AacAudioDecoder, AudioBuffer, AudioDecoder, Mp3AudioDecoder, VideoDecoder,
+};
+use alhazen_core::demux::{
+    Codec, ContainerFormat, Demuxer, MatroskaDemuxer, Packet, PcmFormat, StreamInfo, StreamKind,
+};
+use alhazen_core::ffmpeg::FfmpegCliBackend;
+use alhazen_core::source::{FileSource, MediaSource};
+use alhazen_core::{OutputPrefs, Player, PlayerConfig, PlayerEvent, PlayerState, VideoFrame};
 use anyhow::{Result, anyhow};
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use std::collections::VecDeque;
 use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -23,6 +32,7 @@ pub struct VideoPlayerView {
     rgba_buf: Vec<u8>,
     last_pts: Option<Duration>,
     last_error: Option<String>,
+    last_warning: Option<String>,
     opened_path: Option<PathBuf>,
     active_mkv_path: Option<PathBuf>,
     used_ffmpeg_fallback: bool,
@@ -30,6 +40,8 @@ pub struct VideoPlayerView {
     pending_preview: Option<(PathBuf, Receiver<Result<(PathBuf, bool)>>)>,
     duration_ms: i64,
     last_max_size: Option<(u32, u32)>,
+    desired_volume: f32,
+    desired_muted: bool,
 }
 
 impl Default for VideoPlayerView {
@@ -46,6 +58,7 @@ impl VideoPlayerView {
             rgba_buf: Vec::new(),
             last_pts: None,
             last_error: None,
+            last_warning: None,
             opened_path: None,
             active_mkv_path: None,
             used_ffmpeg_fallback: false,
@@ -53,6 +66,8 @@ impl VideoPlayerView {
             pending_preview: None,
             duration_ms: 0,
             last_max_size: None,
+            desired_volume: 1.0,
+            desired_muted: false,
         }
     }
 
@@ -94,10 +109,13 @@ impl VideoPlayerView {
         }
 
         if let Some((direct, mkv_path, used_fb)) = try_open_direct_or_cached(path, autoplay)? {
+            direct.set_volume(self.desired_volume);
+            direct.set_muted(self.desired_muted);
             self.duration_ms = direct.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
             self.opened_path = Some(path.to_path_buf());
             self.active_mkv_path = Some(mkv_path);
             self.used_ffmpeg_fallback = used_fb;
+            self.last_warning = None;
             self.player = Some(direct);
             return Ok(());
         }
@@ -129,10 +147,13 @@ impl VideoPlayerView {
                 self.pending_preview = None;
                 match open_matroska_with_fallback(&mkv_path, autoplay) {
                     Ok((p, used_fb)) => {
+                        p.set_volume(self.desired_volume);
+                        p.set_muted(self.desired_muted);
                         self.duration_ms = p.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
                         self.opened_path = Some(src);
                         self.active_mkv_path = Some(mkv_path);
                         self.used_ffmpeg_fallback = used_fb;
+                        self.last_warning = None;
                         self.player = Some(p);
                     }
                     Err(err) => {
@@ -170,6 +191,7 @@ impl VideoPlayerView {
         self.rgba_buf.shrink_to_fit();
         self.last_pts = None;
         self.last_error = None;
+        self.last_warning = None;
         self.opened_path = None;
         self.active_mkv_path = None;
         self.used_ffmpeg_fallback = false;
@@ -185,6 +207,10 @@ impl VideoPlayerView {
 
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    pub fn last_warning(&self) -> Option<&str> {
+        self.last_warning.as_deref()
     }
 
     pub fn is_playing(&self) -> bool {
@@ -229,20 +255,29 @@ impl VideoPlayerView {
     }
 
     pub fn volume(&self) -> f32 {
-        self.player.as_ref().map(|p| p.volume()).unwrap_or(1.0)
+        self.player
+            .as_ref()
+            .map(|p| p.volume())
+            .unwrap_or(self.desired_volume)
     }
 
-    pub fn set_volume(&self, vol: f32) {
+    pub fn set_volume(&mut self, vol: f32) {
+        let clamped = vol.clamp(0.0, 1.0);
+        self.desired_volume = clamped;
         if let Some(p) = &self.player {
-            p.set_volume(vol.clamp(0.0, 1.0));
+            p.set_volume(clamped);
         }
     }
 
     pub fn is_muted(&self) -> bool {
-        self.player.as_ref().is_some_and(|p| p.is_muted())
+        self.player
+            .as_ref()
+            .map(|p| p.is_muted())
+            .unwrap_or(self.desired_muted)
     }
 
-    pub fn set_muted(&self, muted: bool) {
+    pub fn set_muted(&mut self, muted: bool) {
+        self.desired_muted = muted;
         if let Some(p) = &self.player {
             p.set_muted(muted);
         }
@@ -260,6 +295,7 @@ impl VideoPlayerView {
 
     pub fn update_frame(&mut self, ctx: &Context) -> Option<&TextureHandle> {
         let mut runtime_error: Option<String> = None;
+        let mut audio_warning: Option<String> = None;
         {
             let player = self.player.as_ref()?;
 
@@ -267,6 +303,12 @@ impl VideoPlayerView {
                 match ev {
                     PlayerEvent::Error(err) => {
                         runtime_error = Some(err.to_string());
+                    }
+                    PlayerEvent::Warning(warn) => {
+                        log::warn!("Video player warning: {}", warn);
+                        if warn.to_ascii_lowercase().contains("audio") {
+                            audio_warning = Some(warn);
+                        }
                     }
                     PlayerEvent::StateChanged(PlayerState::Playing) => {
                         self.last_error = None;
@@ -283,14 +325,25 @@ impl VideoPlayerView {
             }
         }
 
-        if let Some(err) = runtime_error {
+        let fallback_trigger = runtime_error.clone().or_else(|| {
+            audio_warning.as_ref().and_then(|w| {
+                // If an audio decoder failed (not a missing Windows audio device), retry via ffmpeg-cli.
+                if !w.to_ascii_lowercase().contains("no audio output") {
+                    Some(w.clone())
+                } else {
+                    None
+                }
+            })
+        });
+
+        if let Some(reason) = fallback_trigger {
             if !self.used_ffmpeg_fallback
                 && let Some(mkv_path) = self.active_mkv_path.clone()
                 && media_manager::find_ffmpeg_exe().is_some()
             {
                 log::warn!(
-                    "Primary decoder failed ({}), retrying {} with software ffmpeg-cli backend",
-                    err,
+                    "Primary decoder issue ({}), retrying {} with ffmpeg-cli backend",
+                    reason,
                     mkv_path.display()
                 );
                 let was_playing = self.is_playing();
@@ -300,22 +353,33 @@ impl VideoPlayerView {
                 let cfg = ffmpeg_fallback_player_config(was_playing);
                 match open_matroska_player(&mkv_path, cfg) {
                     Ok(p) => {
+                        p.set_volume(self.desired_volume);
+                        p.set_muted(self.desired_muted);
                         if pos > 0 {
                             p.seek(Duration::from_millis(pos as u64));
                         }
                         self.duration_ms = p.duration().map(|d| d.as_millis() as i64).unwrap_or(self.duration_ms);
                         self.last_error = None;
+                        self.last_warning = None;
                         self.player = Some(p);
                         ctx.request_repaint();
                         return self.texture.as_ref();
                     }
                     Err(fb_err) => {
-                        self.last_error = Some(format!("{} (FFmpeg fallback: {})", err, fb_err));
+                        if runtime_error.is_some() {
+                            self.last_error = Some(format!("{} (FFmpeg fallback: {})", reason, fb_err));
+                        } else {
+                            self.last_warning = Some(reason);
+                        }
                     }
                 }
-            } else {
+            } else if let Some(err) = runtime_error {
                 self.last_error = Some(err);
+            } else if let Some(warn) = audio_warning {
+                self.last_warning = Some(warn);
             }
+        } else if let Some(warn) = audio_warning {
+            self.last_warning = Some(warn);
         }
 
         let player = self.player.as_ref()?;
@@ -358,6 +422,214 @@ impl VideoPlayerView {
     }
 }
 
+/// Pure-Rust audio backend exposing `alhazen-core`'s compiled `rusty_aac` / `rusty_mp3` + PCM
+/// decoders even when the `native` (rav1d) feature is disabled. Validates AAC AudioSpecificConfig
+/// eagerly at open time so any unsupported stream cleanly falls back to `ffmpeg-cli`.
+struct PureRustAudioBackend;
+
+impl Backend for PureRustAudioBackend {
+    fn name(&self) -> &'static str {
+        "native-audio"
+    }
+
+    fn priority(&self) -> i32 {
+        20
+    }
+
+    fn supports_container(&self, _: ContainerFormat) -> bool {
+        false
+    }
+
+    fn open_demuxer(&self, _: ContainerFormat, _: Box<dyn MediaSource>) -> alhazen_core::Result<Box<dyn Demuxer>> {
+        Err(alhazen_core::Error::Unsupported("native-audio demuxing"))
+    }
+
+    fn supports_video(&self, _: &StreamInfo) -> bool {
+        false
+    }
+
+    fn open_video_decoder(&self, _: &StreamInfo, _: usize, _: OutputPrefs) -> alhazen_core::Result<Box<dyn VideoDecoder>> {
+        Err(alhazen_core::Error::Unsupported("native-audio video"))
+    }
+
+    fn supports_audio(&self, stream: &StreamInfo) -> bool {
+        stream.kind == StreamKind::Audio
+            && matches!(stream.codec, Codec::Aac | Codec::Mp3 | Codec::Pcm(_))
+    }
+
+    fn open_audio_decoder(&self, stream: &StreamInfo) -> alhazen_core::Result<Box<dyn AudioDecoder>> {
+        match stream.codec {
+            Codec::Aac => Ok(Box::new(AacAudioDecoder::new(stream)?)),
+            Codec::Mp3 => Ok(Box::new(Mp3AudioDecoder::new(stream)?)),
+            Codec::Pcm(fmt) => Ok(Box::new(SimplePcmDecoder::new(stream, fmt)?)),
+            _ => Err(alhazen_core::Error::Unsupported("codec")),
+        }
+    }
+}
+
+struct SimplePcmDecoder {
+    fmt: PcmFormat,
+    rate: u32,
+    channels: u16,
+    out: VecDeque<AudioBuffer>,
+}
+
+impl SimplePcmDecoder {
+    fn new(stream: &StreamInfo, fmt: PcmFormat) -> alhazen_core::Result<Self> {
+        if !matches!(fmt.bits, 8 | 16 | 24 | 32) {
+            return Err(alhazen_core::Error::Unsupported("pcm bit depth"));
+        }
+        Ok(Self {
+            fmt,
+            rate: stream.sample_rate.max(1),
+            channels: stream.channels.max(1),
+            out: VecDeque::new(),
+        })
+    }
+}
+
+impl AudioDecoder for SimplePcmDecoder {
+    fn send_packet(&mut self, packet: &Packet) -> alhazen_core::Result<()> {
+        if packet.data.is_empty() {
+            return Ok(());
+        }
+        let d = &packet.data;
+        let samples: Vec<f32> = match (self.fmt.float, self.fmt.bits, self.fmt.big_endian) {
+            (true, 32, false) => d.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+            (true, 32, true) => d.chunks_exact(4).map(|b| f32::from_be_bytes([b[0], b[1], b[2], b[3]])).collect(),
+            (false, 16, false) => d.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0).collect(),
+            (false, 16, true) => d.chunks_exact(2).map(|b| i16::from_be_bytes([b[0], b[1]]) as f32 / 32_768.0).collect(),
+            (false, 24, false) => d.chunks_exact(3).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect(),
+            (false, 24, true) => d.chunks_exact(3).map(|b| (i32::from_be_bytes([b[0], b[1], b[2], 0]) >> 8) as f32 / 8_388_608.0).collect(),
+            (false, 32, false) => d.chunks_exact(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0).collect(),
+            (false, 32, true) => d.chunks_exact(4).map(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0).collect(),
+            (false, 8, _) if !self.fmt.signed => d.iter().map(|&b| (b as f32 - 128.0) / 128.0).collect(),
+            (false, 8, _) => d.iter().map(|&b| (b as i8) as f32 / 128.0).collect(),
+            _ => Vec::new(),
+        };
+        if !samples.is_empty() {
+            self.out.push_back(AudioBuffer {
+                samples,
+                channels: self.channels,
+                rate: self.rate,
+                pts: packet.pts,
+            });
+        }
+        Ok(())
+    }
+
+    fn receive_samples(&mut self) -> alhazen_core::Result<Option<AudioBuffer>> {
+        Ok(self.out.pop_front())
+    }
+
+    fn flush(&mut self) {
+        self.out.clear();
+    }
+}
+
+/// Wraps Windows Media Foundation for hardware-accelerated video decoding only, preventing lazy
+/// `MfAudioDecoder` failures from preempting pure-Rust AAC or `ffmpeg-cli` audio decoding.
+#[cfg(windows)]
+struct VideoOnlyMfBackend {
+    inner: alhazen_core::mf::MfBackend,
+}
+
+#[cfg(windows)]
+impl Backend for VideoOnlyMfBackend {
+    fn name(&self) -> &'static str {
+        "media-foundation-video"
+    }
+
+    fn priority(&self) -> i32 {
+        self.inner.priority()
+    }
+
+    fn supports_container(&self, _: ContainerFormat) -> bool {
+        false
+    }
+
+    fn open_demuxer(&self, _: ContainerFormat, _: Box<dyn MediaSource>) -> alhazen_core::Result<Box<dyn Demuxer>> {
+        Err(alhazen_core::Error::Unsupported("mf video demuxing"))
+    }
+
+    fn supports_video(&self, stream: &StreamInfo) -> bool {
+        self.inner.supports_video(stream)
+    }
+
+    fn open_video_decoder(&self, stream: &StreamInfo, threads: usize, prefs: OutputPrefs) -> alhazen_core::Result<Box<dyn VideoDecoder>> {
+        self.inner.open_video_decoder(stream, threads, prefs)
+    }
+
+    fn supports_audio(&self, _: &StreamInfo) -> bool {
+        false
+    }
+}
+
+/// Last-resort Windows Media Foundation audio decoder, tried only if both `native-audio` and
+/// `ffmpeg-cli` are unavailable or refuse the stream.
+#[cfg(windows)]
+struct FallbackMfAudioBackend {
+    inner: alhazen_core::mf::MfBackend,
+}
+
+#[cfg(windows)]
+impl Backend for FallbackMfAudioBackend {
+    fn name(&self) -> &'static str {
+        "media-foundation-audio-fallback"
+    }
+
+    fn priority(&self) -> i32 {
+        -20
+    }
+
+    fn supports_container(&self, _: ContainerFormat) -> bool {
+        false
+    }
+
+    fn open_demuxer(&self, _: ContainerFormat, _: Box<dyn MediaSource>) -> alhazen_core::Result<Box<dyn Demuxer>> {
+        Err(alhazen_core::Error::Unsupported("mf audio demuxing"))
+    }
+
+    fn supports_video(&self, _: &StreamInfo) -> bool {
+        false
+    }
+
+    fn open_video_decoder(&self, _: &StreamInfo, _: usize, _: OutputPrefs) -> alhazen_core::Result<Box<dyn VideoDecoder>> {
+        Err(alhazen_core::Error::Unsupported("mf audio-only backend"))
+    }
+
+    fn supports_audio(&self, stream: &StreamInfo) -> bool {
+        self.inner.supports_audio(stream)
+    }
+
+    fn open_audio_decoder(&self, stream: &StreamInfo) -> alhazen_core::Result<Box<dyn AudioDecoder>> {
+        self.inner.open_audio_decoder(stream)
+    }
+}
+
+fn build_player_registry(ffmpeg: &alhazen_core::FfmpegConfig, prefer_hardware: bool) -> Arc<Registry> {
+    let mut reg = Registry::empty();
+    reg.register(Arc::new(PureRustAudioBackend));
+    #[cfg(windows)]
+    {
+        reg.register(Arc::new(VideoOnlyMfBackend {
+            inner: alhazen_core::mf::MfBackend::new(prefer_hardware),
+        }));
+    }
+    if ffmpeg.enabled {
+        reg.register(Arc::new(FfmpegCliBackend::new(ffmpeg.clone())));
+    }
+    #[cfg(windows)]
+    {
+        reg.register(Arc::new(FallbackMfAudioBackend {
+            inner: alhazen_core::mf::MfBackend::new(false),
+        }));
+    }
+    #[cfg(not(windows))]
+    let _ = prefer_hardware;
+    Arc::new(reg)
+}
+
 fn default_player_config(autoplay: bool) -> PlayerConfig {
     let mut cfg = PlayerConfig::default();
     cfg.autoplay = autoplay;
@@ -366,6 +638,7 @@ fn default_player_config(autoplay: bool) -> PlayerConfig {
     let ffmpeg = media_manager::find_ffmpeg_exe();
     cfg.ffmpeg.enabled = ffmpeg.is_some();
     cfg.ffmpeg.path = ffmpeg;
+    cfg.registry = Some(build_player_registry(&cfg.ffmpeg, true));
     cfg
 }
 
@@ -379,6 +652,7 @@ fn ffmpeg_fallback_player_config(autoplay: bool) -> PlayerConfig {
     cfg.ffmpeg.enabled = ffmpeg.is_some();
     cfg.ffmpeg.path = ffmpeg;
     cfg.ffmpeg.hwaccel = false;
+    cfg.registry = Some(build_player_registry(&cfg.ffmpeg, false));
     cfg
 }
 
@@ -560,6 +834,9 @@ pub fn open_player_for_path(path: &Path, mut cfg: PlayerConfig) -> Result<Player
     let ffmpeg = media_manager::find_ffmpeg_exe();
     cfg.ffmpeg.enabled = ffmpeg.is_some();
     cfg.ffmpeg.path = ffmpeg;
+    if cfg.registry.is_none() {
+        cfg.registry = Some(build_player_registry(&cfg.ffmpeg, cfg.prefer_hardware));
+    }
     if let Some((p, _, _)) = try_open_direct_or_cached(path, cfg.autoplay)? {
         return Ok(p);
     }

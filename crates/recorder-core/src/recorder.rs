@@ -671,47 +671,82 @@ fn attach_mic_filters(
     gate_threshold_db: i32,
 ) {
     if mode == MicFilterMode::Off {
+        log::info!("Mic filter mode: Off (raw microphone)");
         return;
     }
     let Ok(caps) = context.capabilities() else {
+        log::warn!("Failed to read OBS capabilities while attaching mic filters");
         return;
     };
     let filters = caps.filter_types();
     let threshold = gate_threshold_db.clamp(-60, -15) as f64;
+    let mut attached: Vec<&'static str> = Vec::new();
 
     match mode {
         MicFilterMode::Off => {}
         MicFilterMode::CleanVoice => {
-            attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+            attach_clean_voice_chain(context, source, filters, session_tag, threshold, &mut attached);
         }
         MicFilterMode::NoiseGate => {
-            let applied_gate = attach_noise_gate(context, source, filters, session_tag, threshold);
-            if !applied_gate {
-                let _ = attach_expander(context, source, filters, session_tag, threshold);
+            if attach_noise_gate(context, source, filters, session_tag, threshold) {
+                attached.push("noise_gate");
+            } else if attach_expander(context, source, filters, session_tag, threshold) {
+                attached.push("expander");
             }
-            attach_compressor(context, source, filters, session_tag);
-            attach_limiter(context, source, filters, session_tag);
+            if attach_compressor(context, source, filters, session_tag) {
+                attached.push("compressor");
+            }
+            if attach_limiter(context, source, filters, session_tag) {
+                attached.push("limiter");
+            }
         }
         MicFilterMode::Rnnoise => {
-            let applied_rnnoise = attach_rnnoise(context, source, filters, session_tag);
-            if !applied_rnnoise {
-                log::warn!("OBS RNNoise filter unavailable; falling back to CleanVoice chain");
-                attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+            if attach_rnnoise(context, source, filters, session_tag) {
+                attached.push("rnnoise");
             } else {
-                attach_limiter(context, source, filters, session_tag);
+                log::warn!("OBS RNNoise filter unavailable (obs-filters.dll missing or outdated)");
+            }
+            if attach_noise_gate(context, source, filters, session_tag, threshold) {
+                attached.push("noise_gate");
+            } else if attach_expander(context, source, filters, session_tag, threshold) {
+                attached.push("expander");
+            }
+            if attach_limiter(context, source, filters, session_tag) {
+                attached.push("limiter");
             }
         }
         MicFilterMode::NvidiaBroadcast => {
-            let applied_nvafx = attach_nvidia_broadcast(context, source, filters, session_tag);
-            if !applied_nvafx {
+            if attach_nvidia_broadcast(context, source, filters, session_tag) {
+                attached.push("nvidia_rtx_ai");
+            } else if attach_rnnoise(context, source, filters, session_tag) {
                 log::warn!(
-                    "NVIDIA Broadcast Audio Effects SDK not detected; falling back to CleanVoice chain"
+                    "NVIDIA Broadcast Audio Effects SDK not detected; falling back to OBS RNNoise AI"
                 );
-                attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+                attached.push("rnnoise");
             } else {
-                attach_limiter(context, source, filters, session_tag);
+                log::warn!("Neither NVIDIA Broadcast nor RNNoise filter is available");
+            }
+            if attach_expander(context, source, filters, session_tag, threshold) {
+                attached.push("expander");
+            }
+            if attach_limiter(context, source, filters, session_tag) {
+                attached.push("limiter");
             }
         }
+    }
+
+    if attached.is_empty() {
+        log::warn!(
+            "No OBS mic filters were attached for mode {:?} — verify obs-plugins/64bit/obs-filters.dll and data/obs-plugins/obs-filters exist",
+            mode
+        );
+    } else {
+        log::info!(
+            "Attached mic filter chain ({:?}, floor={} dB): {}",
+            mode,
+            threshold as i32,
+            attached.join(" -> ")
+        );
     }
 }
 
@@ -721,12 +756,27 @@ fn attach_clean_voice_chain(
     filters: &[SourceTypeInfo],
     session_tag: i64,
     threshold_db: f64,
+    attached: &mut Vec<&'static str>,
 ) {
-    if !attach_expander(context, source, filters, session_tag, threshold_db) {
-        let _ = attach_noise_gate(context, source, filters, session_tag, threshold_db);
+    // Stage 1: AI noise suppression removes constant fan/AC/static/keyboard noise even while talking.
+    if attach_nvidia_broadcast(context, source, filters, session_tag) {
+        attached.push("nvidia_rtx_ai");
+    } else if attach_rnnoise(context, source, filters, session_tag) {
+        attached.push("rnnoise");
     }
-    attach_compressor(context, source, filters, session_tag);
-    attach_limiter(context, source, filters, session_tag);
+    // Stage 2: Smooth expander attenuates residual breath/bumps between sentences.
+    if attach_expander(context, source, filters, session_tag, threshold_db) {
+        attached.push("expander");
+    } else if attach_noise_gate(context, source, filters, session_tag, threshold_db) {
+        attached.push("noise_gate");
+    }
+    // Stage 3: Gentle compressor (0 dB makeup gain so noise floor is never boosted) + peak limiter.
+    if attach_compressor(context, source, filters, session_tag) {
+        attached.push("compressor");
+    }
+    if attach_limiter(context, source, filters, session_tag) {
+        attached.push("limiter");
+    }
 }
 
 fn find_filter<'a>(filters: &'a [SourceTypeInfo], id: &str) -> Option<&'a SourceTypeInfo> {
@@ -806,10 +856,10 @@ fn attach_expander(
     };
     if let Ok(schema) = ft.settings_schema_for(&f_settings) {
         set_schema_str(&schema, &mut f_settings, "presets", "expander");
-        set_schema_num(&schema, &mut f_settings, "ratio", 3.5);
+        set_schema_num(&schema, &mut f_settings, "ratio", 4.0);
         set_schema_num(&schema, &mut f_settings, "threshold", threshold_db);
-        set_schema_num(&schema, &mut f_settings, "attack_time", 10.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 120.0);
+        set_schema_num(&schema, &mut f_settings, "attack_time", 8.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 100.0);
         set_schema_num(&schema, &mut f_settings, "output_gain", 0.0);
         set_schema_str(&schema, &mut f_settings, "detector", "RMS");
     }
@@ -841,9 +891,9 @@ fn attach_noise_gate(
     if let Ok(schema) = ft.settings_schema_for(&f_settings) {
         set_schema_num(&schema, &mut f_settings, "close_threshold", close_db);
         set_schema_num(&schema, &mut f_settings, "open_threshold", open_db);
-        set_schema_num(&schema, &mut f_settings, "attack_time", 15.0);
-        set_schema_num(&schema, &mut f_settings, "hold_time", 220.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 180.0);
+        set_schema_num(&schema, &mut f_settings, "attack_time", 12.0);
+        set_schema_num(&schema, &mut f_settings, "hold_time", 180.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 150.0);
     }
     match context.create_filter(
         ft,
@@ -860,26 +910,28 @@ fn attach_compressor(
     source: &ObsSourceRef,
     filters: &[SourceTypeInfo],
     session_tag: i64,
-) {
+) -> bool {
     let Some(ft) = find_filter(filters, "compressor_filter") else {
-        return;
+        return false;
     };
     let Ok(mut f_settings) = ft.default_settings_mut() else {
-        return;
+        return false;
     };
     if let Ok(schema) = ft.settings_schema_for(&f_settings) {
-        set_schema_num(&schema, &mut f_settings, "ratio", 3.0);
-        set_schema_num(&schema, &mut f_settings, "threshold", -18.0);
+        set_schema_num(&schema, &mut f_settings, "ratio", 2.5);
+        set_schema_num(&schema, &mut f_settings, "threshold", -16.0);
         set_schema_num(&schema, &mut f_settings, "attack_time", 6.0);
         set_schema_num(&schema, &mut f_settings, "release_time", 80.0);
-        set_schema_num(&schema, &mut f_settings, "output_gain", 2.0);
+        // Keep output_gain at 0 dB so background noise is never boosted back up.
+        set_schema_num(&schema, &mut f_settings, "output_gain", 0.0);
     }
-    if let Ok(filter) = context.create_filter(
+    match context.create_filter(
         ft,
         format!("upscale_mic_comp_{}", session_tag),
         Some(f_settings),
     ) {
-        let _ = source.apply_filter(&filter);
+        Ok(filter) => source.apply_filter(&filter).is_ok(),
+        Err(_) => false,
     }
 }
 
@@ -888,23 +940,24 @@ fn attach_limiter(
     source: &ObsSourceRef,
     filters: &[SourceTypeInfo],
     session_tag: i64,
-) {
+) -> bool {
     let Some(ft) = find_filter(filters, "limiter_filter") else {
-        return;
+        return false;
     };
     let Ok(mut f_settings) = ft.default_settings_mut() else {
-        return;
+        return false;
     };
     if let Ok(schema) = ft.settings_schema_for(&f_settings) {
         set_schema_num(&schema, &mut f_settings, "threshold", -2.0);
         set_schema_num(&schema, &mut f_settings, "release_time", 60.0);
     }
-    if let Ok(filter) = context.create_filter(
+    match context.create_filter(
         ft,
         format!("upscale_mic_limiter_{}", session_tag),
         Some(f_settings),
     ) {
-        let _ = source.apply_filter(&filter);
+        Ok(filter) => source.apply_filter(&filter).is_ok(),
+        Err(_) => false,
     }
 }
 
@@ -964,7 +1017,7 @@ fn attach_nvidia_broadcast(
             continue;
         };
         let _ = f_settings.set_string("method", method_val.as_str());
-        set_schema_num(&schema, &mut f_settings, "intensity", 0.85);
+        set_schema_num(&schema, &mut f_settings, "intensity", 0.90);
         if let Ok(filter) = context.create_filter(
             ft,
             format!("upscale_mic_nvafx_{}", session_tag),

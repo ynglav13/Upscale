@@ -17,11 +17,21 @@ pub struct AudioDeviceInfo {
     pub name: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
+pub struct MicFilterCapabilities {
+    pub obs_filters_loaded: bool,
+    pub rnnoise_available: bool,
+    pub nvafx_available: bool,
+    pub expander_available: bool,
+    pub gate_available: bool,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct SystemCapabilities {
     pub video_encoders: Vec<EncoderInfo>,
     pub mic_devices: Vec<AudioDeviceInfo>,
     pub windows: Vec<CapturableWindow>,
+    pub mic_filters: MicFilterCapabilities,
 }
 
 pub fn probe_capabilities(context: &ObsContext) -> Result<SystemCapabilities> {
@@ -72,10 +82,49 @@ pub fn probe_capabilities(context: &ObsContext) -> Result<SystemCapabilities> {
         }
     }
 
+    let mut mic_filters = MicFilterCapabilities::default();
+    for ft in caps.filter_types() {
+        match ft.id() {
+            "expander_filter" => {
+                mic_filters.expander_available = true;
+                mic_filters.obs_filters_loaded = true;
+            }
+            "noise_gate_filter" => {
+                mic_filters.gate_available = true;
+                mic_filters.obs_filters_loaded = true;
+            }
+            "noise_suppress_filter_v2" | "nvafx_filter" | "nvidia_audio_effects_filter" => {
+                mic_filters.obs_filters_loaded = true;
+                if let Ok(defaults) = ft.default_settings_mut()
+                    && let Ok(schema) = ft.settings_schema_for(&defaults)
+                    && let Some(prop) = schema.property("method")
+                    && let PropertyKind::List { items, .. } = &prop.kind
+                {
+                    for item in items {
+                        if item.disabled {
+                            continue;
+                        }
+                        if let ListValue::String(v) = &item.value {
+                            let lower = v.to_ascii_lowercase();
+                            if lower == "rnnoise" {
+                                mic_filters.rnnoise_available = true;
+                            }
+                            if lower.contains("nvafx") || lower.contains("denoising") {
+                                mic_filters.nvafx_available = true;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     let windows = list_capturable_windows();
     Ok(SystemCapabilities {
         video_encoders,
         mic_devices,
         windows,
+        mic_filters,
     })
 }

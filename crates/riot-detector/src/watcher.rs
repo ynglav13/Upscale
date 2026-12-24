@@ -787,6 +787,21 @@ fn clear_live_tracker(tx: &UnboundedSender<DetectorEvent>, waker: &Option<WakerC
     }
 }
 
+fn resolve_pd_url(log_info: &ValorantLogInfo) -> Option<String> {
+    if let Some(pd) = &log_info.pd_base_url {
+        return Some(pd.clone());
+    }
+    let glz = log_info.glz_base_url.as_deref()?;
+    // Example: https://glz-ap-1.ap.a.pvp.net -> https://pd.ap.a.pvp.net
+    let host = glz.strip_prefix("https://").unwrap_or(glz);
+    let (_, rest) = host.split_once('.')?;
+    if rest.contains("pvp.net") {
+        Some(format!("https://pd.{}", rest))
+    } else {
+        None
+    }
+}
+
 fn maybe_spawn_pregame_tracker(
     api: &RiotApiClient,
     ent: &EntitlementsResponse,
@@ -797,7 +812,7 @@ fn maybe_spawn_pregame_tracker(
 ) {
     let (Some(glz), Some(pd), Some(ver)) = (
         log_info.glz_base_url.clone(),
-        log_info.pd_base_url.clone(),
+        resolve_pd_url(log_info),
         log_info.client_version.clone(),
     ) else {
         return;
@@ -950,7 +965,7 @@ fn maybe_spawn_core_game_tracker(
 ) {
     let (Some(glz), Some(pd), Some(ver)) = (
         log_info.glz_base_url.clone(),
-        log_info.pd_base_url.clone(),
+        resolve_pd_url(log_info),
         log_info.client_version.clone(),
     ) else {
         return;
@@ -995,6 +1010,11 @@ fn maybe_spawn_core_game_tracker(
         };
 
         if cg.players.is_empty() {
+            if let Ok(mut st) = tracker_state().lock()
+                && st.active_key.as_deref() == Some(key.as_str())
+            {
+                st.active_key = None;
+            }
             return;
         }
 
@@ -1026,7 +1046,6 @@ fn maybe_spawn_core_game_tracker(
             .unwrap_or_default();
 
         let puuids: Vec<String> = cg.players.iter().map(|p| p.subject.clone()).collect();
-        fetch_and_cache_names(&api_c, &pd, &puuids, &ent_c, &ver).await;
 
         let build_snap = |mmr_loaded: bool| {
             let (names, mmrs) = snapshot_caches();
@@ -1084,6 +1103,17 @@ fn maybe_spawn_core_game_tracker(
                 updated_at_ms: chrono::Utc::now().timestamp_millis(),
             }
         };
+
+        // Emit immediately so Hold-TAB works even while names/MMRs are still loading.
+        if tracker_has_key(&key) {
+            emit_event(
+                &tx_c,
+                &waker_c,
+                DetectorEvent::LiveTrackerUpdated(Some(build_snap(false))),
+            );
+        }
+
+        fetch_and_cache_names(&api_c, &pd, &puuids, &ent_c, &ver).await;
 
         let missing_mmr = find_uncached_mmr_puuids(&puuids);
         if tracker_has_key(&key) {

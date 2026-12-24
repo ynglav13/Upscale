@@ -1935,11 +1935,7 @@ impl Coordinator {
             settings: AppSettings::default(),
             db: Database::open_in_memory().expect("in-memory db"),
             recorder: None,
-            capabilities: SystemCapabilities {
-                video_encoders: Vec::new(),
-                mic_devices: Vec::new(),
-                windows: Vec::new(),
-            },
+            capabilities: SystemCapabilities::default(),
             riot_state: SessionLoopState::Menus,
             riot_status_text: "In Lobby".to_string(),
             active_match: None,

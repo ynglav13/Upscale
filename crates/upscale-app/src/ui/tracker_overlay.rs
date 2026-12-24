@@ -5,7 +5,9 @@ use riot_detector::{
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{
+    COLORREF, CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
@@ -14,16 +16,19 @@ use windows::Win32::Graphics::Gdi::{
     HDC, HFONT, LOGFONTW, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
-    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, HWND_TOPMOST, MSG, PM_REMOVE,
-    PeekMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    GetForegroundWindow, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage,
+    ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 const FULL_OVERLAY_W: i32 = 900;
 const TAB_OVERLAY_W: i32 = 960;
@@ -148,22 +153,51 @@ fn is_valorant_foreground() -> bool {
     if hwnd.0.is_null() {
         return false;
     }
+
     let mut class_buf = [0u16; 64];
     let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) };
-    if class_len <= 0 {
+    if class_len > 0 {
+        let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+        if class_name == "UnrealWindow" {
+            let mut title_buf = [0u16; 128];
+            let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
+            if title_len > 0 {
+                let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
+                if title.starts_with("VALORANT") {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Fallback: match by foreground process executable name (handles any window title/class variations).
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
         return false;
     }
-    let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
-    if class_name != "UnrealWindow" {
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return false;
+    };
+    let mut buf = [0u16; 512];
+    let mut size = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    if ok.is_err() || size == 0 {
         return false;
     }
-    let mut title_buf = [0u16; 128];
-    let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) };
-    if title_len <= 0 {
-        return false;
-    }
-    let title = String::from_utf16_lossy(&title_buf[..title_len as usize]);
-    title.starts_with("VALORANT")
+    let path = String::from_utf16_lossy(&buf[..size as usize]);
+    path.to_ascii_lowercase()
+        .ends_with("valorant-win64-shipping.exe")
 }
 
 fn create_dib(hdc: HDC, w: i32, h: i32) -> Option<(HBITMAP, *mut u8)> {
@@ -309,6 +343,8 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
     let mut is_shown = false;
     let mut cached_paint_key: Option<(RenderMode, String, i64, bool, String)> = None;
     let mut last_shown_mode: Option<RenderMode> = None;
+    let mut last_topmost_refresh = std::time::Instant::now();
+    let mut last_pos = (0i32, 0i32);
 
     loop {
         // Poll at ~60Hz while a live match is active with Hold-TAB enabled for instant response;
@@ -440,6 +476,7 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                             ((screen_h * 63) / 100).min(screen_h - cur_h - 88).max(48)
                         }
                     };
+                    last_pos = (pos_x, pos_y);
 
                     let pt_dst = POINT { x: pos_x, y: pos_y };
                     let sz = SIZE {
@@ -455,6 +492,20 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                     };
 
                     unsafe {
+                        // Match toast_overlay's proven order: show + assert topmost BEFORE UpdateLayeredWindow.
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            hwnd,
+                            SW_SHOWNOACTIVATE,
+                        );
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_TOPMOST),
+                            pos_x,
+                            pos_y,
+                            cur_w,
+                            cur_h,
+                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
                         let _ = UpdateLayeredWindow(
                             hwnd,
                             None,
@@ -466,22 +517,24 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                             Some(&blend),
                             ULW_ALPHA,
                         );
-                        let _ = SetWindowPos(
-                            hwnd,
-                            Some(HWND_TOPMOST),
-                            pos_x,
-                            pos_y,
-                            cur_w,
-                            cur_h,
-                            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                        );
-                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                            hwnd,
-                            SW_SHOWNOACTIVATE,
-                        );
                     }
                     is_shown = true;
                     last_shown_mode = Some(mode);
+                    last_topmost_refresh = std::time::Instant::now();
+                } else if is_shown && last_topmost_refresh.elapsed() >= Duration::from_millis(120) {
+                    // Re-assert topmost Z-order periodically so borderless game focus never covers the overlay.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            Some(HWND_TOPMOST),
+                            last_pos.0,
+                            last_pos.1,
+                            0,
+                            0,
+                            SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                        );
+                    }
+                    last_topmost_refresh = std::time::Instant::now();
                 }
             }
         }
