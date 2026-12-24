@@ -574,6 +574,7 @@ impl Coordinator {
             self.update_state = UpdateState::Error(err.to_string());
             self.banner_message = Some(format!("Update launch failed: {}", err));
         } else {
+            crate::single_instance::release_active();
             self.shutdown();
             std::process::exit(0);
         }

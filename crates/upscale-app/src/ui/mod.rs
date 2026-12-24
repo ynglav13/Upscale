@@ -9,6 +9,7 @@ pub mod widgets;
 
 use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
+use crate::single_instance::SingleInstanceGuard;
 use crate::theme::{
     ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD, RADIUS_CARD,
     SEMANTIC_POS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
@@ -62,13 +63,16 @@ pub struct UpscaleApp {
     really_quit: bool,
     window_hidden: bool,
     show_whats_new: bool,
+    single_instance: SingleInstanceGuard,
 }
 
 impl UpscaleApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, single_instance: SingleInstanceGuard) -> Self {
         install_theme(&cc.egui_ctx);
         let waker_ctx = cc.egui_ctx.clone();
-        let waker = std::sync::Arc::new(move || waker_ctx.request_repaint());
+        let waker: std::sync::Arc<dyn Fn() + Send + Sync> =
+            std::sync::Arc::new(move || waker_ctx.request_repaint());
+        single_instance.start_listener(std::sync::Arc::clone(&waker));
         let coord = Coordinator::init(true, Some(waker)).expect("Failed to initialize Coordinator");
 
         let first_selected = coord
@@ -101,13 +105,16 @@ impl UpscaleApp {
             really_quit: false,
             window_hidden: false,
             show_whats_new,
+            single_instance,
         }
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
         self.window_hidden = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        if ctx.input(|i| i.viewport().minimized) != Some(false) {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
@@ -160,6 +167,10 @@ impl UpscaleApp {
 
 impl eframe::App for UpscaleApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.single_instance.take_show_request() {
+            self.show_window(ctx);
+        }
+
         if ctx.input(|i| i.viewport().close_requested())
             && self.coord.settings.minimize_to_tray_on_close
             && !self.really_quit
@@ -188,6 +199,7 @@ impl eframe::App for UpscaleApp {
                 }
             } else if self.menu_quit_id.as_ref() == Some(&ev.id) {
                 self.really_quit = true;
+                self.single_instance.release();
                 self.coord.shutdown();
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
@@ -231,6 +243,7 @@ impl eframe::App for UpscaleApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.single_instance.release();
         self.player.unload();
         self.timeline.clear_textures();
         self.coord.shutdown();
@@ -347,6 +360,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
+                "Fixed duplicate Upscale windows when relaunching while minimized to taskbar or hidden in system tray (now focuses the existing window)",
                 "Fixed recorded video corruption, choppy/smeared playback, and broken MP4 timestamps (NVENC B-frames/lookahead, repeat headers, validated remux + CFR fallback)",
                 "Fixed in-app video playback failures: atomic preview cache, automatic FFmpeg decoder fallback, conversion lock guard, and Repair Video button",
                 "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment",

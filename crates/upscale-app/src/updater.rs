@@ -118,7 +118,7 @@ pub fn download_and_prepare_update_blocking(manifest: &UpdateManifest) -> Result
 pub fn apply_prepared_update_and_relaunch(prepared: &PreparedUpdate) -> Result<()> {
     match prepared {
         PreparedUpdate::QuickExe(exe_path) => {
-            Command::new(exe_path).spawn()?;
+            Command::new(exe_path).arg("--relaunch").spawn()?;
         }
         PreparedUpdate::Installer(setup_path) => {
             Command::new(setup_path)
