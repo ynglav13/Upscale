@@ -10,9 +10,9 @@ pub use log_info::{
     is_shooter_log_fresh, read_shooter_log_info,
 };
 pub use models::{
-    LiveMatchPhase, LiveTrackerPlayer, LiveTrackerSnapshot, MatchDetailsResponse,
-    SessionLoopState, ValorantQueueMode, agent_display_name, map_display_name, rank_tier_name,
-    rank_tier_rgb, rank_tier_short, weapon_display_name,
+    LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, MatchDetailsResponse,
+    RoundEndReason, SessionLoopState, ValorantQueueMode, agent_display_name, map_display_name,
+    rank_tier_name, rank_tier_rgb, rank_tier_short, weapon_display_name,
 };
 pub use watcher::{
     ActiveMatchContext, DetectorEvent, MatchSyncStatus, WakerCallback,

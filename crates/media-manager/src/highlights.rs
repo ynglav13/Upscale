@@ -579,6 +579,7 @@ mod tests {
                 RoundResultDto {
                     round_num: 0,
                     winning_team: "Blue".to_string(),
+                    round_result_code: "Elimination".to_string(),
                     plant_round_time: 0,
                     defuse_round_time: 0,
                     kills: vec![
@@ -597,6 +598,7 @@ mod tests {
                 RoundResultDto {
                     round_num: 1,
                     winning_team: "Red".to_string(),
+                    round_result_code: "Elimination".to_string(),
                     plant_round_time: 0,
                     defuse_round_time: 0,
                     kills: vec![make_kill(80_000, 10_000, "e1", me)],

@@ -347,9 +347,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "AI Clean Voice Mic Pipeline: default mic filter now runs AI noise suppression (NVIDIA RTX AI or RNNoise) first, followed by a smooth Expander, zero-noise-boost Compressor, and Limiter — with a live Filter Engine Status indicator in Settings -> Audio",
-                "Pure-Rust AAC/MP3/PCM Audio Engine for In-App Video Preview: instant hardware-accelerated video with reliable zero-latency audio playback and automatic FFmpeg audio fallback",
-                "Hold TAB Scoreboard Tracker Bar: hold TAB in Valorant (Windowed Fullscreen) to show ranks, RR, Peak, and Win% right below the native scoreboard",
+                "Hold TAB Match Round Timeline Bar: redesigned to match Tracker.gg's horizontal 1–12 [↻] 13–24 [OT] round bar docked below Valorant's scoreboard — showing live score, current round, ATK/DEF side, 1st/2nd half scores, win/loss streak, and per-round outcome icons",
+                "Clear Hold TAB vs Alt+T Split: hold TAB for the compact Match Round Timeline Bar, or press Alt+T anytime (and auto-show in Agent Select) for the full 10-player Lobby Ranks, RR, Peak & Win% overlay",
+                "In-App Match Round Timeline: added interactive round-by-round timeline card with hover tooltips directly inside the Live Match Tracker tab",
+                "AI Clean Voice Mic Pipeline & Pure-Rust Video Preview Audio Engine: RTX AI / RNNoise first-stage suppression with live Filter Engine Status, plus zero-latency audio playback",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -367,11 +368,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed silent Highlight Reels when exporting with only 'Include Game Audio' selected (automatically detects silent tracks and falls back to Desktop/Combined audio on AllDesktop, Display Capture, or older VODs, and routes AllDesktop into the Game track for new recordings)",
-                "Fixed silent in-app video preview caused by Windows Media Foundation failing silently on Matroska AAC audio streams",
-                "Fixed auto-updater skipping missing OBS audio filter plugins (obs-filters.dll & data) when updating from older installs",
-                "Fixed Hold TAB Tracker overlay visibility in-game (Win32 topmost Z-order, process exe fallback, null-safe Riot Live API parsing, and automatic shard PD URL resolution)",
-                "Hid the Discord App Client ID input from Settings (built-in Upscale Discord RPC remains active automatically)",
+                "Fixed Hold TAB showing the same player rank table as Alt+T — Hold TAB now always takes priority and renders the compact Round Timeline Bar",
+                "Fixed silent Highlight Reels when exporting with only 'Include Game Audio' selected via automatic track activity probing and AllDesktop routing",
+                "Fixed silent in-app video preview on Matroska AAC streams and auto-updater skipping missing OBS audio filter plugins",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

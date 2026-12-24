@@ -1,6 +1,6 @@
 use riot_detector::{
-    LiveMatchPhase, LiveTrackerPlayer, LiveTrackerSnapshot, rank_tier_name, rank_tier_rgb,
-    rank_tier_short,
+    LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, RoundEndReason,
+    rank_tier_name, rank_tier_rgb, rank_tier_short,
 };
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
@@ -32,6 +32,7 @@ use windows::core::{PCWSTR, PWSTR};
 
 const FULL_OVERLAY_W: i32 = 900;
 const TAB_OVERLAY_W: i32 = 960;
+const TAB_OVERLAY_H: i32 = 128;
 const HEADER_H: i32 = 54;
 const SECTION_HEADER_H: i32 = 28;
 const COL_HEADER_H: i32 = 22;
@@ -39,9 +40,7 @@ const ROW_H: i32 = 32;
 const FOOTER_H: i32 = 30;
 const MAX_ENEMY_ROWS: usize = 8;
 
-const TAB_HEADER_H: i32 = 36;
-const TAB_SUBHDR_H: i32 = 22;
-const TAB_ROW_H: i32 = 30;
+const TAB_HEADER_H: i32 = 38;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RenderMode {
@@ -247,12 +246,8 @@ fn compute_full_overlay_size(snap: &LiveTrackerSnapshot) -> (i32, i32) {
     (FULL_OVERLAY_W, h + FOOTER_H)
 }
 
-fn compute_tab_overlay_size(snap: &LiveTrackerSnapshot) -> (i32, i32) {
-    let ally_rows = snap.allies.len().clamp(1, 5);
-    let enemy_rows = snap.enemies.len().min(5);
-    let rows = ally_rows.max(enemy_rows) as i32;
-    let h = TAB_HEADER_H + 6 + TAB_SUBHDR_H + rows * TAB_ROW_H + 10;
-    (TAB_OVERLAY_W, h)
+fn compute_tab_overlay_size(_snap: &LiveTrackerSnapshot) -> (i32, i32) {
+    (TAB_OVERLAY_W, TAB_OVERLAY_H)
 }
 
 struct OverlayFonts {
@@ -341,7 +336,8 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
     let mut text_dib: Option<(HBITMAP, *mut u8)> = None;
     let mut state = TrackerOverlayState::default();
     let mut is_shown = false;
-    let mut cached_paint_key: Option<(RenderMode, String, i64, bool, String)> = None;
+    let mut cached_paint_key: Option<(RenderMode, String, i64, bool, u32, u32, usize, String)> =
+        None;
     let mut last_shown_mode: Option<RenderMode> = None;
     let mut last_topmost_refresh = std::time::Instant::now();
     let mut last_pos = (0i32, 0i32);
@@ -384,12 +380,14 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
             && state.snapshot.is_some()
             && is_tab_held_in_valorant();
 
+        // Always prioritize Hold-TAB / TAB preview over pinned Alt+T so holding TAB in-game
+        // reliably reveals the compact Round Timeline Bar right underneath the scoreboard.
         let desired_mode = if !state.enabled || state.snapshot.is_none() {
             None
-        } else if state.pinned_full {
-            Some(RenderMode::Full)
         } else if state.pinned_tab_bar || tab_held {
             Some(RenderMode::TabDocked)
+        } else if state.pinned_full {
+            Some(RenderMode::Full)
         } else {
             None
         };
@@ -411,6 +409,9 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                     snap.match_id.clone(),
                     snap.updated_at_ms,
                     snap.mmr_loaded,
+                    snap.ally_score,
+                    snap.enemy_score,
+                    snap.round_history.len(),
                     state.hotkey_label.clone(),
                 );
                 let needs_repaint = cached_paint_key.as_ref() != Some(&paint_key);
@@ -471,9 +472,9 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                     let pos_x = ((screen_w - cur_w) / 2).max(16);
                     let pos_y = match mode {
                         RenderMode::Full => ((screen_h - cur_h) / 3).max(48),
-                        // Dock neatly right below Valorant's native TAB scoreboard, above the bottom HP/Ammo HUD.
+                        // Dock right below Valorant's native TAB scoreboard, cleanly above the bottom HUD.
                         RenderMode::TabDocked => {
-                            ((screen_h * 63) / 100).min(screen_h - cur_h - 88).max(48)
+                            ((screen_h * 66) / 100).min(screen_h - cur_h - 90).max(48)
                         }
                     };
                     last_pos = (pos_x, pos_y);
@@ -615,6 +616,197 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    fn draw_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        thickness: f32,
+        rgb: (u8, u8, u8),
+    ) {
+        let half = (thickness * 0.5).max(0.5);
+        let pad = half + 1.5;
+        let min_x = (x0.min(x1) - pad).floor().max(0.0) as usize;
+        let max_x = (x0.max(x1) + pad).ceil().min(self.w as f32) as usize;
+        let min_y = (y0.min(y1) - pad).floor().max(0.0) as usize;
+        let max_y = (y0.max(y1) + pad).ceil().min(self.h as f32) as usize;
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len_sq = dx * dx + dy * dy;
+
+        for y in min_y..max_y {
+            for x in min_x..max_x {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let t = if len_sq > 1e-5 {
+                    (((px - x0) * dx + (py - y0) * dy) / len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let cx = x0 + t * dx;
+                let cy = y0 + t * dy;
+                let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+                let cov = (half + 0.5 - dist).clamp(0.0, 1.0);
+                if cov <= 0.001 {
+                    continue;
+                }
+                let idx = (y * self.w + x) * 4;
+                let inv = 1.0 - cov;
+                self.out[idx] =
+                    (rgb.2 as f32 * cov + self.out[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 1] =
+                    (rgb.1 as f32 * cov + self.out[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 2] =
+                    (rgb.0 as f32 * cov + self.out[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 3] =
+                    (255.0 * cov + self.out[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, thickness: f32, rgb: (u8, u8, u8)) {
+        let half = (thickness * 0.5).max(0.5);
+        let pad = radius + half + 1.5;
+        let x0 = ((cx - pad).floor() as i32).max(0) as usize;
+        let x1 = ((cx + pad).ceil() as i32).min(self.w as i32) as usize;
+        let y0 = ((cy - pad).floor() as i32).max(0) as usize;
+        let y1 = ((cy + pad).ceil() as i32).min(self.h as i32) as usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dx = (x as f32 + 0.5) - cx;
+                let dy = (y as f32 + 0.5) - cy;
+                let dist = ((dx * dx + dy * dy).sqrt() - radius).abs();
+                let cov = (half + 0.5 - dist).clamp(0.0, 1.0);
+                if cov <= 0.001 {
+                    continue;
+                }
+                let idx = (y * self.w + x) * 4;
+                let inv = 1.0 - cov;
+                self.out[idx] =
+                    (rgb.2 as f32 * cov + self.out[idx] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 1] =
+                    (rgb.1 as f32 * cov + self.out[idx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 2] =
+                    (rgb.0 as f32 * cov + self.out[idx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
+                self.out[idx + 3] =
+                    (255.0 * cov + self.out[idx + 3] as f32 * inv).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    /// Draws a crisp pixel-aligned vector icon representing how a round was decided (or side icon mid-match).
+    fn draw_round_icon(&mut self, cx: f32, cy: f32, outcome: &LiveRoundOutcome, rgb: (u8, u8, u8)) {
+        match outcome.reason {
+            RoundEndReason::Elimination => {
+                // Crosshair / Elimination icon
+                self.stroke_circle(cx, cy, 4.8, 1.4, rgb);
+                self.fill_circle(cx, cy, 1.3, rgb);
+                self.draw_line(cx, cy - 7.5, cx, cy - 3.6, 1.4, rgb);
+                self.draw_line(cx, cy + 3.6, cx, cy + 7.5, 1.4, rgb);
+                self.draw_line(cx - 7.5, cy, cx - 3.6, cy, 1.4, rgb);
+                self.draw_line(cx + 3.6, cy, cx + 7.5, cy, 1.4, rgb);
+            }
+            RoundEndReason::SpikeDetonated => {
+                // Starburst / Spike Explosion icon
+                self.fill_circle(cx, cy, 2.3, rgb);
+                for i in 0..8 {
+                    let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+                    let outer_r = if i % 2 == 0 { 7.4 } else { 5.4 };
+                    let sx = cx + angle.cos() * 2.4;
+                    let sy = cy + angle.sin() * 2.4;
+                    let ex = cx + angle.cos() * outer_r;
+                    let ey = cy + angle.sin() * outer_r;
+                    self.draw_line(sx, sy, ex, ey, 1.45, rgb);
+                }
+            }
+            RoundEndReason::SpikeDefused => {
+                // Defuse ring + bold checkmark
+                self.stroke_circle(cx, cy, 6.2, 1.3, rgb);
+                self.draw_line(cx - 3.0, cy + 0.3, cx - 0.6, cy + 2.8, 1.65, rgb);
+                self.draw_line(cx - 0.6, cy + 2.8, cx + 3.4, cy - 2.4, 1.65, rgb);
+            }
+            RoundEndReason::TimeExpired => {
+                // Clock face + hands
+                self.stroke_circle(cx, cy, 6.0, 1.4, rgb);
+                self.draw_line(cx, cy, cx, cy - 3.6, 1.4, rgb);
+                self.draw_line(cx, cy, cx + 2.8, cy + 1.6, 1.4, rgb);
+            }
+            RoundEndReason::Surrender => {
+                // Surrender flag
+                self.draw_line(cx - 3.2, cy - 6.0, cx - 3.2, cy + 6.2, 1.5, rgb);
+                self.draw_line(cx - 3.0, cy - 5.5, cx + 4.2, cy - 2.8, 1.5, rgb);
+                self.draw_line(cx + 4.2, cy - 2.8, cx - 3.0, cy + 0.2, 1.5, rgb);
+            }
+            RoundEndReason::Unknown => {
+                // Live mid-match fallback: draw winning side icon (Attack Blade vs Defense Shield)
+                let winner_attacking = if outcome.ally_won {
+                    outcome.ally_attacking
+                } else {
+                    !outcome.ally_attacking
+                };
+                if winner_attacking {
+                    // Attack sword / spear tip pointing up-right
+                    self.draw_line(cx - 4.8, cy + 4.8, cx + 4.6, cy - 4.6, 1.7, rgb);
+                    self.draw_line(cx + 0.8, cy - 4.8, cx + 4.8, cy - 4.8, 1.5, rgb);
+                    self.draw_line(cx + 4.8, cy - 4.8, cx + 4.8, cy - 0.8, 1.5, rgb);
+                    self.draw_line(cx - 4.4, cy + 1.2, cx - 1.2, cy + 4.4, 1.5, rgb);
+                } else {
+                    // Defense shield outline
+                    self.draw_line(cx - 4.8, cy - 4.8, cx + 4.8, cy - 4.8, 1.5, rgb);
+                    self.draw_line(cx - 4.8, cy - 4.8, cx - 4.8, cy + 0.6, 1.5, rgb);
+                    self.draw_line(cx + 4.8, cy - 4.8, cx + 4.8, cy + 0.6, 1.5, rgb);
+                    self.draw_line(cx - 4.8, cy + 0.6, cx, cy + 6.0, 1.5, rgb);
+                    self.draw_line(cx + 4.8, cy + 0.6, cx, cy + 6.0, 1.5, rgb);
+                    self.draw_line(cx, cy - 2.6, cx, cy + 3.0, 1.2, rgb);
+                }
+            }
+        }
+    }
+
+    /// Draws the half-time side-swap circular arrow icon (↻) between Round 12 and Round 13.
+    fn draw_swap_icon(&mut self, cx: f32, cy: f32, rgb: (u8, u8, u8)) {
+        let r = 6.0f32;
+        let steps = 10;
+        // Upper arc: -155 deg .. -20 deg
+        for i in 0..steps {
+            let a0 = (-155.0 + (135.0 * i as f32 / steps as f32)).to_radians();
+            let a1 = (-155.0 + (135.0 * (i + 1) as f32 / steps as f32)).to_radians();
+            self.draw_line(
+                cx + a0.cos() * r,
+                cy + a0.sin() * r,
+                cx + a1.cos() * r,
+                cy + a1.sin() * r,
+                1.4,
+                rgb,
+            );
+        }
+        // Upper-right arrowhead
+        let tip1_x = cx + (-20.0f32).to_radians().cos() * r;
+        let tip1_y = cy + (-20.0f32).to_radians().sin() * r;
+        self.draw_line(tip1_x, tip1_y, tip1_x - 3.2, tip1_y - 0.8, 1.35, rgb);
+        self.draw_line(tip1_x, tip1_y, tip1_x - 0.3, tip1_y - 3.3, 1.35, rgb);
+
+        // Lower arc: +25 deg .. +160 deg
+        for i in 0..steps {
+            let a0 = (25.0 + (135.0 * i as f32 / steps as f32)).to_radians();
+            let a1 = (25.0 + (135.0 * (i + 1) as f32 / steps as f32)).to_radians();
+            self.draw_line(
+                cx + a0.cos() * r,
+                cy + a0.sin() * r,
+                cx + a1.cos() * r,
+                cy + a1.sin() * r,
+                1.4,
+                rgb,
+            );
+        }
+        // Lower-left arrowhead
+        let tip2_x = cx + (160.0f32).to_radians().cos() * r;
+        let tip2_y = cy + (160.0f32).to_radians().sin() * r;
+        self.draw_line(tip2_x, tip2_y, tip2_x + 3.2, tip2_y + 0.8, 1.35, rgb);
+        self.draw_line(tip2_x, tip2_y, tip2_x + 0.3, tip2_y + 3.3, 1.35, rgb);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_text(
         &mut self,
@@ -735,8 +927,9 @@ fn paint_card_backdrop(out_slice: &mut [u8], w: usize, h: usize, radius: f32, ma
     }
 }
 
-/// Sleek 2-column Tracker.gg-style scoreboard companion bar shown while holding TAB in Valorant.
-/// Docked neatly underneath Valorant's native scoreboard without covering KDA/Ult/Loadout.
+/// Tracker.gg-style horizontal Round-by-Round Match Timeline Bar shown while holding TAB in Valorant.
+/// Docked neatly underneath Valorant's native scoreboard, showing live score, current round/side,
+/// half scores, streak, and a 1..12 [↻] 13..24 [OT] win/loss timeline with crisp icons.
 #[allow(clippy::too_many_arguments)]
 fn paint_tab_docked_overlay(
     out_bits: *mut u8,
@@ -753,7 +946,7 @@ fn paint_tab_docked_overlay(
     let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
     let text_slice = unsafe { std::slice::from_raw_parts_mut(text_bits, len) };
 
-    paint_card_backdrop(out_slice, w, h, 10.0, 236.0);
+    paint_card_backdrop(out_slice, w, h, 10.0, 238.0);
 
     let mut canvas = Canvas {
         out: out_slice,
@@ -763,15 +956,19 @@ fn paint_tab_docked_overlay(
         h,
     };
 
-    // Compact top Tracker.gg-style header strip
-    canvas.fill_rect(2, 2, w_i32 - 2, TAB_HEADER_H, (19, 23, 33), 235);
-    canvas.fill_rect(2, 2, 6, TAB_HEADER_H, (255, 70, 85), 255);
+    const TEAL: (u8, u8, u8) = (52, 224, 150);
+    const CRIMSON: (u8, u8, u8) = (255, 76, 92);
+    const GOLD: (u8, u8, u8) = (245, 192, 74);
+
+    // ── Top Header Strip (y: 2..38) ─────────────────────────────────────────
+    canvas.fill_rect(2, 2, w_i32 - 2, TAB_HEADER_H, (19, 23, 33), 238);
+    canvas.fill_rect(2, 2, 6, TAB_HEADER_H, CRIMSON, 255);
     canvas.fill_rect(2, TAB_HEADER_H, w_i32 - 2, TAB_HEADER_H + 1, (255, 255, 255), 26);
 
     canvas.draw_text(
         16,
         2,
-        196,
+        168,
         TAB_HEADER_H,
         fonts.section,
         "UPSCALE TRACKER",
@@ -781,334 +978,339 @@ fn paint_tab_docked_overlay(
 
     let match_meta = format!("{}  ·  {}", snap.map_name.to_uppercase(), snap.queue_mode);
     canvas.draw_text(
-        200,
+        172,
         2,
-        460,
+        356,
         TAB_HEADER_H,
         fonts.compact_bold,
         &match_meta,
-        (164, 174, 194),
+        (158, 168, 190),
         DT_LEFT,
     );
 
-    // Team Average Rank comparison pills in top bar
-    let ally_avg = snap
-        .team_avg_tier(true)
-        .map(rank_tier_short)
-        .unwrap_or("UNR");
-    let enemy_avg = snap
-        .team_avg_tier(false)
-        .map(rank_tier_short)
-        .unwrap_or("UNR");
-    let avg_summary = if snap.enemies.is_empty() {
-        format!("TEAM AVG {}", ally_avg)
+    if snap.phase == LiveMatchPhase::InGame {
+        // Live Score Pill: [ 9 : 6 ]
+        canvas.fill_rect(364, 7, 444, TAB_HEADER_H - 5, (27, 32, 46), 245);
+        canvas.draw_text(
+            366,
+            7,
+            398,
+            TAB_HEADER_H - 5,
+            fonts.row_bold,
+            &snap.ally_score.to_string(),
+            TEAL,
+            DT_RIGHT,
+        );
+        canvas.draw_text(
+            398,
+            7,
+            410,
+            TAB_HEADER_H - 5,
+            fonts.compact_bold,
+            ":",
+            (150, 160, 182),
+            DT_CENTER,
+        );
+        canvas.draw_text(
+            410,
+            7,
+            442,
+            TAB_HEADER_H - 5,
+            fonts.row_bold,
+            &snap.enemy_score.to_string(),
+            CRIMSON,
+            DT_LEFT,
+        );
+
+        // Current Round + Side Pill: [ R16 ] [ DEF ]
+        let cur_round = snap.current_round();
+        let rd_label = if cur_round > 24 {
+            format!("OT R{}", cur_round)
+        } else {
+            format!("ROUND {}", cur_round)
+        };
+        canvas.draw_text(
+            454,
+            2,
+            524,
+            TAB_HEADER_H,
+            fonts.compact_mono,
+            &rd_label,
+            (230, 236, 248),
+            DT_LEFT,
+        );
+
+        if let Some(is_atk) = snap.is_ally_attacking_round(cur_round) {
+            let (side_txt, side_rgb) = if is_atk {
+                ("ATK", CRIMSON)
+            } else {
+                ("DEF", TEAL)
+            };
+            canvas.fill_rect(528, 9, 566, TAB_HEADER_H - 7, side_rgb, 42);
+            canvas.draw_text(
+                528,
+                9,
+                566,
+                TAB_HEADER_H - 7,
+                fonts.col_hdr,
+                side_txt,
+                side_rgb,
+                DT_CENTER,
+            );
+        }
+
+        // Half Scores
+        let (h1_a, h1_e) = snap.first_half_score();
+        let half_txt = if cur_round > 12 {
+            let (h2_a, h2_e) = snap.second_half_score();
+            format!("1H {}-{}  ·  2H {}-{}", h1_a, h1_e, h2_a, h2_e)
+        } else {
+            format!("1ST HALF  {}-{}", h1_a, h1_e)
+        };
+        canvas.draw_text(
+            578,
+            2,
+            702,
+            TAB_HEADER_H,
+            fonts.compact_mono,
+            &half_txt,
+            (178, 188, 208),
+            DT_LEFT,
+        );
+
+        // Streak or Lobby Avg
+        if let Some((win_streak, count)) = snap.current_streak()
+            && count >= 2
+        {
+            let (st_txt, st_rgb) = if win_streak {
+                (format!("{}W STREAK", count), TEAL)
+            } else {
+                (format!("{}L STREAK", count), CRIMSON)
+            };
+            canvas.fill_rect(708, 9, 782, TAB_HEADER_H - 7, st_rgb, 34);
+            canvas.draw_text(
+                708,
+                9,
+                782,
+                TAB_HEADER_H - 7,
+                fonts.col_hdr,
+                &st_txt,
+                st_rgb,
+                DT_CENTER,
+            );
+        } else {
+            let ally_avg = snap
+                .team_avg_tier(true)
+                .map(rank_tier_short)
+                .unwrap_or("UNR");
+            let enemy_avg = snap
+                .team_avg_tier(false)
+                .map(rank_tier_short)
+                .unwrap_or("UNR");
+            let avg_txt = if snap.mmr_loaded {
+                format!("{} v {}", ally_avg, enemy_avg)
+            } else {
+                "SYNCING...".to_string()
+            };
+            canvas.draw_text(
+                706,
+                2,
+                784,
+                TAB_HEADER_H,
+                fonts.compact_mono,
+                &avg_txt,
+                if snap.mmr_loaded { (172, 182, 204) } else { GOLD },
+                DT_CENTER,
+            );
+        }
     } else {
-        format!("ALLY AVG {}   vs   ENEMY AVG {}", ally_avg, enemy_avg)
-    };
-    let avg_rgb = if snap.mmr_loaded {
-        (220, 228, 242)
-    } else {
-        (245, 183, 66)
-    };
-    let right_txt = if snap.mmr_loaded {
-        avg_summary
-    } else {
-        "SYNCING RANKS...".to_string()
-    };
+        canvas.fill_rect(364, 9, 466, TAB_HEADER_H - 7, GOLD, 42);
+        canvas.draw_text(
+            364,
+            9,
+            466,
+            TAB_HEADER_H - 7,
+            fonts.col_hdr,
+            "AGENT SELECT",
+            GOLD,
+            DT_CENTER,
+        );
+    }
+
+    // Right hint + [HOLD TAB] keycap badge
     canvas.draw_text(
-        464,
+        786,
         2,
-        w_i32 - 96,
+        864,
         TAB_HEADER_H,
-        fonts.compact_mono,
-        &right_txt,
-        avg_rgb,
+        fonts.col_hdr,
+        "Alt+T Ranks",
+        (132, 142, 164),
         DT_RIGHT,
     );
-
-    // Keycap badge [HOLD TAB]
-    canvas.fill_rect(w_i32 - 86, 8, w_i32 - 14, TAB_HEADER_H - 6, (34, 40, 56), 240);
+    canvas.fill_rect(w_i32 - 88, 8, w_i32 - 14, TAB_HEADER_H - 6, (34, 40, 56), 240);
     canvas.draw_text(
-        w_i32 - 86,
+        w_i32 - 88,
         8,
         w_i32 - 14,
         TAB_HEADER_H - 6,
         fonts.col_hdr,
         "HOLD TAB",
-        (182, 192, 212),
+        (188, 198, 218),
         DT_CENTER,
     );
 
-    let body_y = TAB_HEADER_H + 6;
-    if snap.enemies.is_empty() {
-        paint_compact_team_column(
-            &mut canvas,
-            fonts,
-            12,
-            w_i32 - 12,
-            body_y,
-            "MY TEAM",
-            (43, 217, 138),
-            &snap.allies[..snap.allies.len().min(5)],
-            snap.mmr_loaded,
+    // ── Round Timeline Body (y: 39..126) ────────────────────────────────────
+    if snap.phase == LiveMatchPhase::Pregame {
+        canvas.fill_circle(162.0, 82.0, 4.0, GOLD);
+        canvas.draw_text(
+            174,
+            48,
+            w_i32 - 24,
+            116,
+            fonts.compact_bold,
+            "Match round timeline starts automatically on Round 1  —  Press Alt+T anytime to inspect full lobby ranks",
+            (188, 198, 218),
+            DT_LEFT,
         );
-    } else {
-        let mid_x = w_i32 / 2;
-        paint_compact_team_column(
-            &mut canvas,
-            fonts,
-            12,
-            mid_x - 6,
-            body_y,
-            "MY TEAM",
-            (43, 217, 138),
-            &snap.allies[..snap.allies.len().min(5)],
-            snap.mmr_loaded,
-        );
+        return;
+    }
 
-        // Center divider between Allies and Enemies
-        canvas.fill_rect(mid_x, body_y, mid_x + 1, h_i32 - 10, (255, 255, 255), 22);
+    // Left Team Lane Labels (x: 12..54)
+    let center_y = 74;
+    canvas.fill_rect(12, 46, 15, center_y - 4, TEAL, 230);
+    canvas.draw_text(19, 44, 54, center_y - 2, fonts.col_hdr, "WIN", TEAL, DT_LEFT);
 
-        // In 10+ player Deathmatch, display top 5 enemies by rank to stay compact under the scoreboard.
-        let mut enemies_slice: Vec<LiveTrackerPlayer> = snap.enemies.clone();
-        if enemies_slice.len() > 5 {
-            enemies_slice.sort_by(|a, b| {
-                b.current_tier
-                    .cmp(&a.current_tier)
-                    .then_with(|| b.current_rr.cmp(&a.current_rr))
-            });
-            enemies_slice.truncate(5);
+    canvas.fill_rect(12, center_y + 4, 15, 102, CRIMSON, 230);
+    canvas.draw_text(
+        19,
+        center_y + 2,
+        54,
+        104,
+        fonts.col_hdr,
+        "LOSS",
+        CRIMSON,
+        DT_LEFT,
+    );
+
+    canvas.draw_text(
+        14,
+        104,
+        54,
+        122,
+        fonts.col_hdr,
+        "RD",
+        (114, 124, 146),
+        DT_LEFT,
+    );
+
+    // 26 horizontal slots: R1..R12 (12), Swap (1), R13..R24 (12), OT (1)
+    // Start x = 58, slot_w = 34 -> total width = 884 (ends at x = 942)
+    let timeline_x0 = 58;
+    let slot_w = 34;
+    let timeline_x1 = timeline_x0 + 26 * slot_w;
+
+    // Horizontal center divider line splitting Ally Wins (top) & Enemy Wins (bottom)
+    canvas.fill_rect(timeline_x0, center_y, timeline_x1, center_y + 1, (255, 255, 255), 36);
+
+    let current_round = snap.current_round();
+
+    for slot_idx in 0..26i32 {
+        let sx = timeline_x0 + slot_idx * slot_w;
+        let cx = sx as f32 + (slot_w as f32) * 0.5;
+
+        // Slot 12: Half-time Side-Swap Divider
+        if slot_idx == 12 {
+            canvas.fill_rect(sx + slot_w / 2, 44, sx + slot_w / 2 + 1, 63, (255, 255, 255), 26);
+            canvas.fill_rect(sx + slot_w / 2, 85, sx + slot_w / 2 + 1, 104, (255, 255, 255), 26);
+            canvas.draw_swap_icon(cx, center_y as f32, (164, 176, 200));
+            canvas.draw_text(
+                sx,
+                104,
+                sx + slot_w,
+                122,
+                fonts.col_hdr,
+                "HALF",
+                (118, 128, 150),
+                DT_CENTER,
+            );
+            continue;
         }
-        paint_compact_team_column(
-            &mut canvas,
-            fonts,
-            mid_x + 7,
-            w_i32 - 12,
-            body_y,
-            "ENEMY TEAM",
-            (255, 70, 85),
-            &enemies_slice,
-            snap.mmr_loaded,
-        );
-    }
-}
 
-#[allow(clippy::too_many_arguments)]
-fn paint_compact_team_column(
-    canvas: &mut Canvas<'_>,
-    fonts: &OverlayFonts,
-    x_left: i32,
-    x_right: i32,
-    start_y: i32,
-    title: &str,
-    accent: (u8, u8, u8),
-    players: &[LiveTrackerPlayer],
-    mmr_loaded: bool,
-) {
-    let col_w = x_right - x_left;
-    // Top team header line + column labels
-    canvas.fill_rect(x_left, start_y, x_right, start_y + 2, accent, 220);
-    canvas.fill_rect(x_left, start_y + 2, x_right, start_y + TAB_SUBHDR_H, accent, 22);
-
-    let x_agent = x_left + 8;
-    let x_name = x_left + 82;
-    let x_rank = x_right - 224;
-    let x_peak = x_right - 104;
-    let x_wr = x_right - 48;
-
-    let hdr_col = (146, 156, 176);
-    canvas.draw_text(
-        x_agent,
-        start_y + 2,
-        x_name - 4,
-        start_y + TAB_SUBHDR_H,
-        fonts.col_hdr,
-        title,
-        accent,
-        DT_LEFT,
-    );
-    if col_w >= 420 {
-        canvas.draw_text(
-            x_name,
-            start_y + 2,
-            x_rank - 4,
-            start_y + TAB_SUBHDR_H,
-            fonts.col_hdr,
-            "PLAYER",
-            hdr_col,
-            DT_LEFT,
-        );
-    }
-    canvas.draw_text(
-        x_rank,
-        start_y + 2,
-        x_peak - 4,
-        start_y + TAB_SUBHDR_H,
-        fonts.col_hdr,
-        "RANK · RR",
-        hdr_col,
-        DT_LEFT,
-    );
-    canvas.draw_text(
-        x_peak,
-        start_y + 2,
-        x_wr - 4,
-        start_y + TAB_SUBHDR_H,
-        fonts.col_hdr,
-        "PEAK",
-        hdr_col,
-        DT_LEFT,
-    );
-    canvas.draw_text(
-        x_wr,
-        start_y + 2,
-        x_right - 6,
-        start_y + TAB_SUBHDR_H,
-        fonts.col_hdr,
-        "WIN%",
-        hdr_col,
-        DT_RIGHT,
-    );
-
-    let mut y = start_y + TAB_SUBHDR_H;
-    for (idx, p) in players.iter().enumerate() {
-        let row_bg = if p.is_self {
-            (46, 54, 78)
-        } else if idx % 2 == 0 {
-            (22, 26, 38)
+        // Map slot index to round number / OT
+        let is_ot_slot = slot_idx == 25;
+        let round_num: u32 = if slot_idx < 12 {
+            (slot_idx + 1) as u32
+        } else if slot_idx < 25 {
+            slot_idx as u32 // slot 13 -> R13 .. slot 24 -> R24
         } else {
-            (17, 20, 30)
+            25
         };
-        canvas.fill_rect(
-            x_left,
-            y,
-            x_right,
-            y + TAB_ROW_H - 2,
-            row_bg,
-            if p.is_self { 220 } else { 185 },
-        );
 
-        let bar_rgb = if p.is_self { (245, 195, 72) } else { accent };
-        canvas.fill_rect(x_left, y + 3, x_left + 3, y + TAB_ROW_H - 5, bar_rgb, 240);
-
-        // Agent
-        let agent_rgb = if p.agent_locked {
-            (218, 224, 238)
+        let outcome: Option<&LiveRoundOutcome> = if is_ot_slot {
+            snap.round_history.iter().rev().find(|r| r.round_num >= 25)
         } else {
-            (145, 154, 172)
+            snap.round_history.iter().find(|r| r.round_num == round_num)
         };
-        canvas.draw_text(
-            x_agent,
-            y,
-            x_name - 4,
-            y + TAB_ROW_H - 2,
-            fonts.compact_bold,
-            &p.agent_name,
-            agent_rgb,
-            DT_LEFT,
-        );
 
-        // Compact Player Name (Name only to keep 2-column layout crisp)
-        let short_name = if p.game_name.is_empty() {
-            if p.incognito {
-                "Streamer".to_string()
+        let is_current = if is_ot_slot {
+            current_round >= 25
+        } else {
+            round_num == current_round
+        };
+
+        if let Some(o) = outcome {
+            if o.ally_won {
+                canvas.fill_rect(sx + 3, 45, sx + slot_w - 3, center_y - 1, TEAL, 26);
+                canvas.fill_rect(sx + 3, center_y - 2, sx + slot_w - 3, center_y, TEAL, 220);
+                canvas.draw_round_icon(cx, 58.0, o, TEAL);
             } else {
-                "...".to_string()
+                canvas.fill_rect(sx + 3, center_y + 2, sx + slot_w - 3, 102, CRIMSON, 26);
+                canvas.fill_rect(sx + 3, center_y + 1, sx + slot_w - 3, center_y + 3, CRIMSON, 220);
+                canvas.draw_round_icon(cx, 88.5, o, CRIMSON);
             }
-        } else if p.is_self {
-            format!("{} ★", p.game_name)
+        } else if is_current {
+            canvas.fill_rect(sx + 3, 45, sx + slot_w - 3, 102, GOLD, 18);
+            canvas.fill_circle(cx, center_y as f32 + 0.5, 3.0, GOLD);
         } else {
-            p.game_name.clone()
-        };
-        let name_rgb = if p.is_self {
-            (255, 226, 130)
-        } else {
-            (242, 246, 254)
-        };
-        canvas.draw_text(
-            x_name,
-            y,
-            x_rank - 6,
-            y + TAB_ROW_H - 2,
-            fonts.compact_bold,
-            &short_name,
-            name_rgb,
-            DT_LEFT,
-        );
+            canvas.fill_circle(cx, center_y as f32 + 0.5, 1.4, (78, 86, 104));
+        }
 
-        // Current Rank + RR
-        let tier_rgb = rank_tier_rgb(p.current_tier);
-        let rank_rr = if !mmr_loaded && p.current_tier == 0 {
-            "...".to_string()
-        } else if p.current_tier >= 3 {
-            format!("{} · {}", rank_tier_short(p.current_tier), p.current_rr)
+        // Bottom round number label
+        let lbl = if is_ot_slot {
+            "OT".to_string()
         } else {
-            "UNR".to_string()
+            round_num.to_string()
         };
-        canvas.fill_circle((x_rank + 5) as f32, (y + (TAB_ROW_H - 2) / 2) as f32, 3.8, tier_rgb);
-        canvas.draw_text(
-            x_rank + 14,
-            y,
-            x_peak - 4,
-            y + TAB_ROW_H - 2,
-            fonts.compact_mono,
-            &rank_rr,
-            tier_rgb,
-            DT_LEFT,
-        );
-
-        // Peak Rank
-        let peak_rgb = rank_tier_rgb(p.peak_tier);
-        let peak_str = if p.peak_tier >= 3 {
-            rank_tier_short(p.peak_tier)
+        if is_current {
+            canvas.fill_rect(sx + 4, 105, sx + slot_w - 4, 121, GOLD, 44);
+            canvas.draw_text(
+                sx,
+                104,
+                sx + slot_w,
+                122,
+                fonts.compact_mono,
+                &lbl,
+                (255, 224, 128),
+                DT_CENTER,
+            );
         } else {
-            "-"
-        };
-        canvas.draw_text(
-            x_peak,
-            y,
-            x_wr - 4,
-            y + TAB_ROW_H - 2,
-            fonts.compact_bold,
-            peak_str,
-            peak_rgb,
-            DT_LEFT,
-        );
-
-        // Win%
-        if let Some(wr) = p.win_rate_pct() {
-            let wr_str = format!("{:.0}%", wr);
-            let wr_rgb = if wr >= 53.0 {
-                (62, 224, 146)
-            } else if wr < 46.0 {
-                (255, 92, 108)
+            let num_col = if outcome.is_some() {
+                (206, 214, 230)
             } else {
-                (212, 218, 230)
+                (92, 102, 124)
             };
             canvas.draw_text(
-                x_wr,
-                y,
-                x_right - 6,
-                y + TAB_ROW_H - 2,
+                sx,
+                104,
+                sx + slot_w,
+                122,
                 fonts.compact_mono,
-                &wr_str,
-                wr_rgb,
-                DT_RIGHT,
-            );
-        } else {
-            canvas.draw_text(
-                x_wr,
-                y,
-                x_right - 6,
-                y + TAB_ROW_H - 2,
-                fonts.compact_mono,
-                "-",
-                (118, 126, 144),
-                DT_RIGHT,
+                &lbl,
+                num_col,
+                DT_CENTER,
             );
         }
-
-        y += TAB_ROW_H;
     }
 }
 

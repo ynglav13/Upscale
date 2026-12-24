@@ -278,38 +278,54 @@ pub struct PresenceEntry {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchPresenceData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub session_loop_state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub match_map: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub queue_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub provisioning_flow: String,
+    #[serde(default)]
+    pub party_owner_match_score_ally_team: Option<u32>,
+    #[serde(default)]
+    pub party_owner_match_score_enemy_team: Option<u32>,
+    #[serde(default)]
+    pub score_ally_team: Option<u32>,
+    #[serde(default)]
+    pub score_enemy_team: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartyPresenceData {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub party_owner_session_loop_state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub custom_game_name: String,
+    #[serde(default)]
+    pub party_owner_match_score_ally_team: Option<u32>,
+    #[serde(default)]
+    pub party_owner_match_score_enemy_team: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresencePrivate {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub session_loop_state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub party_owner_session_loop_state: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub match_map: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub queue_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub provisioning_flow: String,
+    #[serde(default)]
+    pub party_owner_match_score_ally_team: Option<u32>,
+    #[serde(default)]
+    pub party_owner_match_score_enemy_team: Option<u32>,
     #[serde(default)]
     pub match_presence_data: Option<MatchPresenceData>,
     #[serde(default)]
@@ -317,6 +333,32 @@ pub struct PresencePrivate {
 }
 
 impl PresencePrivate {
+    pub fn effective_match_scores(&self) -> Option<(u32, u32)> {
+        if let Some(m) = &self.match_presence_data {
+            if let (Some(a), Some(e)) = (
+                m.party_owner_match_score_ally_team.or(m.score_ally_team),
+                m.party_owner_match_score_enemy_team.or(m.score_enemy_team),
+            ) {
+                return Some((a, e));
+            }
+        }
+        if let (Some(a), Some(e)) = (
+            self.party_owner_match_score_ally_team,
+            self.party_owner_match_score_enemy_team,
+        ) {
+            return Some((a, e));
+        }
+        if let Some(p) = &self.party_presence_data
+            && let (Some(a), Some(e)) = (
+                p.party_owner_match_score_ally_team,
+                p.party_owner_match_score_enemy_team,
+            )
+        {
+            return Some((a, e));
+        }
+        None
+    }
+
     pub fn effective_loop_state(&self) -> &str {
         if let Some(m) = &self.match_presence_data
             && !m.session_loop_state.is_empty()
@@ -695,6 +737,55 @@ fn percent_encode_uri_component(s: &str) -> String {
     out
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RoundEndReason {
+    Elimination,
+    SpikeDetonated,
+    SpikeDefused,
+    TimeExpired,
+    Surrender,
+    Unknown,
+}
+
+impl RoundEndReason {
+    pub fn from_result_code(code: &str) -> Self {
+        let lower = code.trim().to_ascii_lowercase();
+        if lower.contains("detonat") {
+            Self::SpikeDetonated
+        } else if lower.contains("defus") {
+            Self::SpikeDefused
+        } else if lower.contains("eliminat") {
+            Self::Elimination
+        } else if lower.contains("surrender") || lower.contains("remake") {
+            Self::Surrender
+        } else if lower.contains("time") || lower.contains("timer") {
+            Self::TimeExpired
+        } else {
+            Self::Unknown
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Elimination => "Elimination",
+            Self::SpikeDetonated => "Spike Detonated",
+            Self::SpikeDefused => "Spike Defused",
+            Self::TimeExpired => "Time Expired",
+            Self::Surrender => "Surrendered",
+            Self::Unknown => "Round Decided",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveRoundOutcome {
+    /// 1-based round number (1..=24, 25+ for OT).
+    pub round_num: u32,
+    pub ally_won: bool,
+    pub ally_attacking: bool,
+    pub reason: RoundEndReason,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveTrackerSnapshot {
     pub match_id: String,
@@ -704,11 +795,80 @@ pub struct LiveTrackerSnapshot {
     pub self_puuid: String,
     pub allies: Vec<LiveTrackerPlayer>,
     pub enemies: Vec<LiveTrackerPlayer>,
+    pub ally_score: u32,
+    pub enemy_score: u32,
+    pub ally_started_attack: Option<bool>,
+    pub round_history: Vec<LiveRoundOutcome>,
     pub mmr_loaded: bool,
     pub updated_at_ms: i64,
 }
 
 impl LiveTrackerSnapshot {
+    /// Current 1-based round number being played (`ally_score + enemy_score + 1`).
+    pub fn current_round(&self) -> u32 {
+        self.ally_score.saturating_add(self.enemy_score).saturating_add(1)
+    }
+
+    /// Whether our team is Attacking on `round_num` (1-based), given `ally_started_attack`.
+    pub fn is_ally_attacking_round(&self, round_num: u32) -> Option<bool> {
+        let start_atk = self.ally_started_attack?;
+        if round_num <= 12 {
+            Some(start_atk)
+        } else if round_num <= 24 {
+            Some(!start_atk)
+        } else {
+            // Overtime alternates every round starting at round 25.
+            let ot_offset = (round_num - 25) % 2;
+            Some(if ot_offset == 0 { start_atk } else { !start_atk })
+        }
+    }
+
+    /// Current streak `(is_win_streak, count)` from `round_history`.
+    pub fn current_streak(&self) -> Option<(bool, u32)> {
+        let last = self.round_history.last()?;
+        let mut count = 0u32;
+        for r in self.round_history.iter().rev() {
+            if r.ally_won == last.ally_won {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        Some((last.ally_won, count))
+    }
+
+    /// Returns `(ally_1st_half, enemy_1st_half)` for Rounds 1..=12.
+    pub fn first_half_score(&self) -> (u32, u32) {
+        let mut a = 0u32;
+        let mut e = 0u32;
+        for r in self.round_history.iter().filter(|r| r.round_num <= 12) {
+            if r.ally_won {
+                a += 1;
+            } else {
+                e += 1;
+            }
+        }
+        (a, e)
+    }
+
+    /// Returns `(ally_2nd_half, enemy_2nd_half)` for Rounds 13..=24.
+    pub fn second_half_score(&self) -> (u32, u32) {
+        let mut a = 0u32;
+        let mut e = 0u32;
+        for r in self
+            .round_history
+            .iter()
+            .filter(|r| r.round_num >= 13 && r.round_num <= 24)
+        {
+            if r.ally_won {
+                a += 1;
+            } else {
+                e += 1;
+            }
+        }
+        (a, e)
+    }
+
     pub fn team_avg_tier(&self, allies: bool) -> Option<u32> {
         let list = if allies { &self.allies } else { &self.enemies };
         let ranked: Vec<u32> = list
@@ -755,6 +915,24 @@ impl LiveTrackerSnapshot {
             leaderboard_rank: if tier >= 24 { 412 } else { 0 },
         };
 
+        let demo_rounds = vec![
+            LiveRoundOutcome { round_num: 1, ally_won: true, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 2, ally_won: true, ally_attacking: true, reason: RoundEndReason::SpikeDetonated },
+            LiveRoundOutcome { round_num: 3, ally_won: false, ally_attacking: true, reason: RoundEndReason::SpikeDefused },
+            LiveRoundOutcome { round_num: 4, ally_won: true, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 5, ally_won: false, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 6, ally_won: false, ally_attacking: true, reason: RoundEndReason::TimeExpired },
+            LiveRoundOutcome { round_num: 7, ally_won: true, ally_attacking: true, reason: RoundEndReason::SpikeDetonated },
+            LiveRoundOutcome { round_num: 8, ally_won: true, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 9, ally_won: false, ally_attacking: true, reason: RoundEndReason::SpikeDefused },
+            LiveRoundOutcome { round_num: 10, ally_won: true, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 11, ally_won: false, ally_attacking: true, reason: RoundEndReason::Elimination },
+            LiveRoundOutcome { round_num: 12, ally_won: true, ally_attacking: true, reason: RoundEndReason::SpikeDetonated },
+            LiveRoundOutcome { round_num: 13, ally_won: false, ally_attacking: false, reason: RoundEndReason::SpikeDetonated },
+            LiveRoundOutcome { round_num: 14, ally_won: true, ally_attacking: false, reason: RoundEndReason::SpikeDefused },
+            LiveRoundOutcome { round_num: 15, ally_won: true, ally_attacking: false, reason: RoundEndReason::Elimination },
+        ];
+
         Self {
             match_id: "preview_demo".to_string(),
             phase: LiveMatchPhase::InGame,
@@ -775,6 +953,10 @@ impl LiveTrackerSnapshot {
                 mk("FlashOut", "99", "Breach", false, false, 88, 21, 12, Some(-19), 21, 18, 40),
                 mk("Phantom", "GG", "Sova", false, false, 152, 22, 33, Some(15), 23, 27, 52),
             ],
+            ally_score: 9,
+            enemy_score: 6,
+            ally_started_attack: Some(true),
+            round_history: demo_rounds,
             mmr_loaded: true,
             updated_at_ms: chrono::Utc::now().timestamp_millis(),
         }
@@ -939,8 +1121,10 @@ pub struct MatchTeamDto {
 #[serde(rename_all = "camelCase")]
 pub struct RoundResultDto {
     pub round_num: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub winning_team: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub round_result_code: String,
     #[serde(default)]
     pub plant_round_time: i64,
     #[serde(default)]
