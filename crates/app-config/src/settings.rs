@@ -137,6 +137,55 @@ fn default_audio_capture_mode() -> AudioCaptureMode {
     AudioCaptureMode::GameOnly
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MicFilterMode {
+    Off,
+    CleanVoice,
+    NoiseGate,
+    Rnnoise,
+    NvidiaBroadcast,
+}
+
+impl MicFilterMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            MicFilterMode::Off => "Off (Raw Mic)",
+            MicFilterMode::CleanVoice => "Clean Voice (Expander + Compressor)",
+            MicFilterMode::NoiseGate => "Noise Gate + Compressor",
+            MicFilterMode::Rnnoise => "RNNoise AI + Limiter",
+            MicFilterMode::NvidiaBroadcast => "NVIDIA Broadcast RTX AI",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            MicFilterMode::Off => {
+                "No OBS filters — recommended if you already use NVIDIA Broadcast, Krisp, or Sonar"
+            }
+            MicFilterMode::CleanVoice => {
+                "Smoothly reduces background fan/keyboard noise while keeping natural, non-robotic voice"
+            }
+            MicFilterMode::NoiseGate => {
+                "Cuts mic cleanly between sentences (great for loud mechanical keyboards)"
+            }
+            MicFilterMode::Rnnoise => {
+                "AI background removal for loud rooms (may slightly alter voice tone)"
+            }
+            MicFilterMode::NvidiaBroadcast => {
+                "Uses NVIDIA RTX Audio Effects SDK if installed (auto-falls back to Clean Voice)"
+            }
+        }
+    }
+}
+
+fn default_mic_filter_mode() -> MicFilterMode {
+    MicFilterMode::CleanVoice
+}
+
+fn default_mic_gate_threshold_db() -> i32 {
+    -40
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioSettings {
     #[serde(default = "default_audio_capture_mode")]
@@ -146,6 +195,10 @@ pub struct AudioSettings {
     pub record_microphone: bool,
     #[serde(default = "default_true")]
     pub mic_noise_suppression: bool,
+    #[serde(default = "default_mic_filter_mode")]
+    pub mic_filter_mode: MicFilterMode,
+    #[serde(default = "default_mic_gate_threshold_db")]
+    pub mic_gate_threshold_db: i32,
     pub mic_device_id: Option<String>,
     pub game_volume_pct: u32,
     pub mic_volume_pct: u32,
@@ -159,6 +212,8 @@ impl Default for AudioSettings {
             capture_game_audio_only: true,
             record_microphone: true,
             mic_noise_suppression: true,
+            mic_filter_mode: default_mic_filter_mode(),
+            mic_gate_threshold_db: default_mic_gate_threshold_db(),
             mic_device_id: None,
             game_volume_pct: 100,
             mic_volume_pct: 100,
@@ -248,10 +303,16 @@ pub struct HotkeySettings {
     pub manual_toggle_key: String,
     #[serde(default = "default_toggle_hud_key")]
     pub toggle_hud_key: String,
+    #[serde(default = "default_toggle_tracker_key")]
+    pub toggle_tracker_key: String,
 }
 
 fn default_toggle_hud_key() -> String {
     "Alt+X".to_string()
+}
+
+fn default_toggle_tracker_key() -> String {
+    "Alt+T".to_string()
 }
 
 fn default_discord_rpc_client_id() -> String {
@@ -264,6 +325,7 @@ impl Default for HotkeySettings {
             bookmark_key: "F9".to_string(),
             manual_toggle_key: "F10".to_string(),
             toggle_hud_key: default_toggle_hud_key(),
+            toggle_tracker_key: default_toggle_tracker_key(),
         }
     }
 }
@@ -275,6 +337,10 @@ pub struct AppSettings {
     pub minimize_to_tray_on_close: bool,
     #[serde(default = "default_true")]
     pub show_recording_hud: bool,
+    #[serde(default = "default_true")]
+    pub tracker_overlay_enabled: bool,
+    #[serde(default = "default_true")]
+    pub tracker_auto_show: bool,
     #[serde(default = "default_true")]
     pub toast_sound: bool,
     #[serde(default = "default_true")]
@@ -299,6 +365,8 @@ impl Default for AppSettings {
             stealth_in_game: true,
             minimize_to_tray_on_close: true,
             show_recording_hud: true,
+            tracker_overlay_enabled: true,
+            tracker_auto_show: true,
             toast_sound: true,
             discord_rpc_enabled: true,
             discord_rpc_client_id: default_discord_rpc_client_id(),
@@ -321,8 +389,12 @@ impl AppSettings {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(content) = std::fs::read_to_string(&path)
-            && let Ok(parsed) = toml::from_str::<AppSettings>(&content)
+            && let Ok(mut parsed) = toml::from_str::<AppSettings>(&content)
         {
+            // Migrate legacy mic_noise_suppression=false configs that predate mic_filter_mode.
+            if !content.contains("mic_filter_mode") && !parsed.audio.mic_noise_suppression {
+                parsed.audio.mic_filter_mode = MicFilterMode::Off;
+            }
             return parsed;
         }
         let default = Self::default();
@@ -338,5 +410,68 @@ impl AppSettings {
         let content = toml::to_string_pretty(self)?;
         std::fs::write(&path, content)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_settings_toml_deserializes_with_defaults() {
+        let toml_str = r#"
+capture_mode = "FullMatch"
+stealth_in_game = true
+minimize_to_tray_on_close = true
+
+[video]
+resolution = "P1080"
+fps = 60
+codec = "NvencAv1"
+quality_preset = "High"
+rate_control = "Cqp"
+custom_cqp = 19
+custom_bitrate_kbps = 35000
+nvenc_preset = "p5"
+auto_stretch_16_9 = true
+capture_cursor = false
+
+[audio]
+capture_mode = "GameAndDiscord"
+record_microphone = true
+mic_noise_suppression = true
+game_volume_pct = 100
+mic_volume_pct = 100
+audio_bitrate_kbps = 192
+
+[modes]
+competitive = true
+premier = true
+unrated = true
+swiftplay = true
+spike_rush = true
+deathmatch = true
+team_deathmatch = true
+custom = true
+shooting_range = false
+
+[storage]
+recordings_dir = "C:\\Videos"
+max_storage_gb = 60.0
+auto_cleanup = true
+highlight_lead_in_sec = 2.5
+highlight_lead_out_sec = 1.5
+merge_gap_sec = 1.5
+
+[hotkeys]
+bookmark_key = "F9"
+manual_toggle_key = "F10"
+"#;
+        let parsed: AppSettings = toml::from_str(toml_str).unwrap();
+        assert_eq!(parsed.audio.mic_filter_mode, MicFilterMode::CleanVoice);
+        assert_eq!(parsed.audio.mic_gate_threshold_db, -40);
+        assert!(parsed.tracker_overlay_enabled);
+        assert!(parsed.tracker_auto_show);
+        assert_eq!(parsed.hotkeys.toggle_tracker_key, "Alt+T");
     }
 }

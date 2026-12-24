@@ -5,6 +5,8 @@ pub mod settings_ui;
 pub mod timeline;
 pub mod toast_overlay;
 pub mod top_bar;
+pub mod tracker_overlay;
+pub mod tracker_ui;
 pub mod widgets;
 
 use crate::coordinator::{Coordinator, UiCommand, format_ms};
@@ -18,6 +20,7 @@ use crate::ui::library::draw_library_panel;
 use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
 use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
 use crate::ui::top_bar::draw_top_bar;
+use crate::ui::tracker_ui::draw_tracker_panel;
 use crate::ui::widgets::primary_button;
 use crate::updater::{APP_VERSION, UpdateState};
 use eframe::egui::{self, Stroke, ViewportCommand};
@@ -28,6 +31,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTab {
     Library,
+    Tracker,
     Settings,
 }
 
@@ -309,6 +313,9 @@ fn render_main_layout(
                     );
                 });
         }
+        AppTab::Tracker => {
+            draw_tracker_panel(ui, coord);
+        }
         AppTab::Settings => {
             draw_settings_panel(ui, coord, settings_ui);
         }
@@ -324,7 +331,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(460.0, 0.0))
+        .fixed_size(egui::vec2(480.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -340,9 +347,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Discord Rich Presence (RPC): live status showing Recording/In Match, map, mode, agent, elapsed time, and clickable GitHub & Download buttons",
-                "9:16 Vertical Export modes: choose between Blur Background or Zoom to Fill (center crop)",
-                "Separate audio tracks: Game, Discord, Desktop, and Mic can each be toggled when cutting clips or building reels",
+                "Live Valorant Tracker Overlay (Tracker.gg-style): transparent in-game overlay toggled via Alt+T showing Agent Select & Live Match teams, Riot IDs, Current Rank + RR, Peak Rank, Act Win%, Level & Team Avg Rank",
+                "New Tracker tab inside Upscale with 1-click Tracker.gg profile links per player and instant Demo Overlay Preview",
+                "Upgraded Microphone Filter Chain: choose between Clean Voice (Expander + Compressor + Limiter, natural non-robotic sound), Noise Gate, RNNoise AI, NVIDIA Broadcast RTX, or Off with adjustable noise floor threshold",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -360,10 +367,8 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed critical race condition where two FFmpeg processes remuxed the same match into one temp MP4 simultaneously (corrupting video & audio after the first few seconds)",
-                "Added per-file conversion locks, unique temp files, and multi-point (start/middle/end) video+audio verification before deleting original MKV",
-                "Fixed duplicate Upscale windows when relaunching while minimized to taskbar or hidden in system tray (now focuses the existing window)",
-                "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment",
+                "Fixed missing Valorant game audio in 'Game Only' and 'Game + Discord' modes by switching to dedicated WASAPI Application Audio Capture (wasapi_process_output_capture) with automatic fallback",
+                "Fixed Discord audio detection when Discord is minimized, and properly bundled OBS obs-filters plugin data for clean microphone DSP",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

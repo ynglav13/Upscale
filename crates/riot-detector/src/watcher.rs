@@ -4,15 +4,18 @@ use crate::log_info::{
     ValorantLogInfo, default_shooter_log_path, is_shooter_log_fresh, read_shooter_log_info,
 };
 use crate::models::{
-    EntitlementsResponse, MatchDetailsResponse, PresencePrivate, PresencesResponse,
-    SessionLoopState, ValorantQueueMode, agent_display_name, map_display_name,
+    CoreGameMatchResponse, EntitlementsResponse, LiveMatchPhase, LiveTrackerPlayer,
+    LiveTrackerSnapshot, MatchDetailsResponse, PlayerMmrSummary, PresencePrivate,
+    PresencesResponse, SessionLoopState, ValorantQueueMode, agent_display_name,
+    extract_player_mmr_summary, map_display_name,
 };
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -49,6 +52,7 @@ pub enum DetectorEvent {
         details: MatchDetailsResponse,
         clock_skew_ms: i64,
     },
+    LiveTrackerUpdated(Option<LiveTrackerSnapshot>),
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +190,7 @@ async fn watcher_loop(tx: UnboundedSender<DetectorEvent>, waker: Option<WakerCal
             } else {
                 if last_state != SessionLoopState::Offline {
                     last_state = SessionLoopState::Offline;
+                    clear_live_tracker(&tx, &waker);
                     emit_event(
                         &tx,
                         &waker,
@@ -501,6 +506,19 @@ async fn apply_resolved_state(
     }
 
     match new_state {
+        SessionLoopState::Pregame => {
+            if let Some(ent) = ent {
+                let fresh_log = read_shooter_log_info(log_path).unwrap_or_else(|_| log_info.clone());
+                maybe_spawn_pregame_tracker(
+                    api,
+                    ent,
+                    &fresh_log,
+                    queue_mode.display_name(),
+                    tx,
+                    waker,
+                );
+            }
+        }
         SessionLoopState::InGame if active_match.is_none() => {
             let fresh_log = read_shooter_log_info(log_path).unwrap_or_else(|_| log_info.clone());
             let started_at_ms = chrono::Utc::now().timestamp_millis();
@@ -518,6 +536,7 @@ async fn apply_resolved_state(
             let mut resolved_agent = "Unknown".to_string();
             let mut resolved_mode = queue_mode.clone();
             let mut puuid = fresh_log.puuid.clone().unwrap_or_default();
+            let mut prefetched_cg: Option<CoreGameMatchResponse> = None;
 
             if let Some(ent) = ent {
                 puuid = ent.subject.clone();
@@ -548,9 +567,26 @@ async fn apply_resolved_state(
                                 &mut resolved_agent,
                                 &mut resolved_mode,
                             );
+                            prefetched_cg = Some(cg);
                         }
                     }
                 }
+            }
+
+            if let Some(ent) = ent
+                && !match_id.starts_with("local_")
+            {
+                maybe_spawn_core_game_tracker(
+                    api,
+                    ent,
+                    &fresh_log,
+                    &match_id,
+                    prefetched_cg,
+                    &resolved_map,
+                    resolved_mode.display_name(),
+                    tx,
+                    waker,
+                );
             }
 
             let detail = format!(
@@ -584,11 +620,15 @@ async fn apply_resolved_state(
                 let needs_agent =
                     current.agent_name == "Unknown" || current.agent_name.is_empty();
                 let needs_map = current.map_name == "Unknown Map";
-                if needs_id || needs_agent || needs_map {
+                let needs_tracker = !current.match_id.starts_with("local_")
+                    && !tracker_has_key(&format!("ingame:{}", current.match_id));
+
+                if needs_id || needs_agent || needs_map || needs_tracker {
                     let fresh_log =
                         read_shooter_log_info(log_path).unwrap_or_else(|_| log_info.clone());
                     let mut updated = current.clone();
                     let mut changed = false;
+                    let mut prefetched_cg: Option<CoreGameMatchResponse> = None;
 
                     if updated.match_id.starts_with("local_")
                         && let Some(log_id) = &fresh_log.last_core_match_id
@@ -643,7 +683,24 @@ async fn apply_resolved_state(
                                 updated.queue_mode = next_mode;
                                 changed = true;
                             }
+                            prefetched_cg = Some(cg);
                         }
+                    }
+
+                    if let Some(ent) = ent
+                        && !updated.match_id.starts_with("local_")
+                    {
+                        maybe_spawn_core_game_tracker(
+                            api,
+                            ent,
+                            &fresh_log,
+                            &updated.match_id,
+                            prefetched_cg,
+                            &updated.map_name,
+                            updated.queue_mode.display_name(),
+                            tx,
+                            waker,
+                        );
                     }
 
                     if changed {
@@ -654,6 +711,7 @@ async fn apply_resolved_state(
             }
         }
         SessionLoopState::Menus | SessionLoopState::ClientIdle | SessionLoopState::Offline => {
+            clear_live_tracker(tx, waker);
             if let Some(ended) = active_match.take() {
                 emit_event(
                     tx,
@@ -689,7 +747,438 @@ async fn apply_resolved_state(
                 }
             }
         }
-        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct TrackerFetchState {
+    active_key: Option<String>,
+    last_pregame_poll: Option<Instant>,
+    name_cache: HashMap<String, (String, String)>,
+    mmr_cache: HashMap<String, PlayerMmrSummary>,
+}
+
+fn tracker_state() -> &'static Mutex<TrackerFetchState> {
+    static STATE: OnceLock<Mutex<TrackerFetchState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(TrackerFetchState::default()))
+}
+
+fn tracker_has_key(key: &str) -> bool {
+    tracker_state()
+        .lock()
+        .map(|s| s.active_key.as_deref() == Some(key))
+        .unwrap_or(false)
+}
+
+fn clear_live_tracker(tx: &UnboundedSender<DetectorEvent>, waker: &Option<WakerCallback>) {
+    let had_active = if let Ok(mut s) = tracker_state().lock() {
+        let was_active = s.active_key.take().is_some() || s.last_pregame_poll.take().is_some();
+        // Clear MMR cache between matches so post-game RR updates show up fresh next match.
+        s.mmr_cache.clear();
+        if s.name_cache.len() > 80 {
+            s.name_cache.clear();
+        }
+        was_active
+    } else {
+        false
+    };
+    if had_active {
+        emit_event(tx, waker, DetectorEvent::LiveTrackerUpdated(None));
+    }
+}
+
+fn maybe_spawn_pregame_tracker(
+    api: &RiotApiClient,
+    ent: &EntitlementsResponse,
+    log_info: &ValorantLogInfo,
+    fallback_mode: &str,
+    tx: &UnboundedSender<DetectorEvent>,
+    waker: &Option<WakerCallback>,
+) {
+    let (Some(glz), Some(pd), Some(ver)) = (
+        log_info.glz_base_url.clone(),
+        log_info.pd_base_url.clone(),
+        log_info.client_version.clone(),
+    ) else {
+        return;
+    };
+
+    {
+        let Ok(mut st) = tracker_state().lock() else {
+            return;
+        };
+        if let Some(last) = st.last_pregame_poll
+            && last.elapsed() < Duration::from_secs(4)
+        {
+            return;
+        }
+        st.last_pregame_poll = Some(Instant::now());
+    }
+
+    let api_c = api.clone();
+    let ent_c = ent.clone();
+    let fallback_mode = fallback_mode.to_string();
+    let tx_c = tx.clone();
+    let waker_c = waker.clone();
+
+    tokio::spawn(async move {
+        let Ok(Some(match_id)) = api_c.get_pregame_match_id(&glz, &ent_c, &ver).await else {
+            return;
+        };
+        let Ok(Some(pg)) = api_c
+            .get_pregame_match_opt(&glz, &match_id, &ent_c, &ver)
+            .await
+        else {
+            return;
+        };
+
+        let key = format!("pregame:{}", match_id);
+        if let Ok(mut st) = tracker_state().lock() {
+            if st.active_key.as_deref().is_some_and(|k| k.starts_with("ingame:")) {
+                return;
+            }
+            st.active_key = Some(key.clone());
+        }
+
+        let raw_players = pg
+            .ally_team
+            .as_ref()
+            .map(|t| t.players.as_slice())
+            .unwrap_or(&[]);
+        if raw_players.is_empty() {
+            return;
+        }
+
+        let map_name = if pg.map_id.is_empty() {
+            "Agent Select".to_string()
+        } else {
+            map_display_name(&pg.map_id)
+        };
+        let queue_mode = if !pg.queue_id.is_empty() || !pg.provisioning_flow_id.is_empty() {
+            ValorantQueueMode::from_queue_and_flow(&pg.queue_id, &pg.provisioning_flow_id)
+                .display_name()
+                .to_string()
+        } else {
+            fallback_mode
+        };
+
+        let puuids: Vec<String> = raw_players.iter().map(|p| p.subject.clone()).collect();
+        fetch_and_cache_names(&api_c, &pd, &puuids, &ent_c, &ver).await;
+
+        let build_snap = |mmr_loaded: bool| {
+            let (names, mmrs) = snapshot_caches();
+            let mut allies: Vec<LiveTrackerPlayer> = raw_players
+                .iter()
+                .map(|p| {
+                    let (gn, tl) = names
+                        .get(&p.subject)
+                        .cloned()
+                        .unwrap_or_default();
+                    let mmr = mmrs.get(&p.subject).cloned().unwrap_or_default();
+                    let ident = p.player_identity.as_ref();
+                    let agent = if p.character_id.is_empty() {
+                        "Selecting...".to_string()
+                    } else {
+                        agent_display_name(&p.character_id)
+                    };
+                    LiveTrackerPlayer {
+                        puuid: p.subject.clone(),
+                        game_name: gn,
+                        tag_line: tl,
+                        is_self: p.subject == ent_c.subject,
+                        is_ally: true,
+                        incognito: ident.is_some_and(|i| i.incognito),
+                        agent_name: agent,
+                        agent_locked: p.character_selection_state.eq_ignore_ascii_case("locked"),
+                        account_level: ident.map(|i| i.account_level).unwrap_or(0),
+                        current_tier: mmr.current_tier,
+                        current_rr: mmr.current_rr,
+                        last_rr_delta: mmr.last_rr_delta,
+                        peak_tier: mmr.peak_tier,
+                        season_wins: mmr.season_wins,
+                        season_games: mmr.season_games,
+                        leaderboard_rank: mmr.leaderboard_rank,
+                    }
+                })
+                .collect();
+            allies.sort_by_key(|p| !p.is_self);
+
+            LiveTrackerSnapshot {
+                match_id: match_id.clone(),
+                phase: LiveMatchPhase::Pregame,
+                map_name: map_name.clone(),
+                queue_mode: queue_mode.clone(),
+                self_puuid: ent_c.subject.clone(),
+                allies,
+                enemies: Vec::new(),
+                mmr_loaded,
+                updated_at_ms: chrono::Utc::now().timestamp_millis(),
+            }
+        };
+
+        let missing_mmr = find_uncached_mmr_puuids(&puuids);
+        emit_event(
+            &tx_c,
+            &waker_c,
+            DetectorEvent::LiveTrackerUpdated(Some(build_snap(missing_mmr.is_empty()))),
+        );
+
+        if !missing_mmr.is_empty() {
+            fetch_and_cache_mmrs(&api_c, &pd, &missing_mmr, &ent_c, &ver, &key).await;
+            if tracker_has_key(&key) {
+                emit_event(
+                    &tx_c,
+                    &waker_c,
+                    DetectorEvent::LiveTrackerUpdated(Some(build_snap(true))),
+                );
+            }
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn maybe_spawn_core_game_tracker(
+    api: &RiotApiClient,
+    ent: &EntitlementsResponse,
+    log_info: &ValorantLogInfo,
+    match_id: &str,
+    prefetched_cg: Option<CoreGameMatchResponse>,
+    fallback_map: &str,
+    fallback_mode: &str,
+    tx: &UnboundedSender<DetectorEvent>,
+    waker: &Option<WakerCallback>,
+) {
+    let (Some(glz), Some(pd), Some(ver)) = (
+        log_info.glz_base_url.clone(),
+        log_info.pd_base_url.clone(),
+        log_info.client_version.clone(),
+    ) else {
+        return;
+    };
+
+    let key = format!("ingame:{}", match_id);
+    {
+        let Ok(mut st) = tracker_state().lock() else {
+            return;
+        };
+        if st.active_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        st.active_key = Some(key.clone());
+    }
+
+    let api_c = api.clone();
+    let ent_c = ent.clone();
+    let match_id = match_id.to_string();
+    let fallback_map = fallback_map.to_string();
+    let fallback_mode = fallback_mode.to_string();
+    let tx_c = tx.clone();
+    let waker_c = waker.clone();
+
+    tokio::spawn(async move {
+        let cg = match prefetched_cg {
+            Some(c) => c,
+            None => match api_c
+                .get_core_game_match_opt(&glz, &match_id, &ent_c, &ver)
+                .await
+            {
+                Ok(Some(c)) => c,
+                _ => {
+                    if let Ok(mut st) = tracker_state().lock()
+                        && st.active_key.as_deref() == Some(key.as_str())
+                    {
+                        st.active_key = None;
+                    }
+                    return;
+                }
+            },
+        };
+
+        if cg.players.is_empty() {
+            return;
+        }
+
+        let map_name = if cg.map_id.is_empty() {
+            fallback_map
+        } else {
+            map_display_name(&cg.map_id)
+        };
+        let queue_mode = {
+            let q = cg
+                .matchmaking_data
+                .as_ref()
+                .map(|m| m.queue_id.as_str())
+                .unwrap_or("");
+            if !q.is_empty() || !cg.provisioning_flow.is_empty() {
+                ValorantQueueMode::from_queue_and_flow(q, &cg.provisioning_flow)
+                    .display_name()
+                    .to_string()
+            } else {
+                fallback_mode
+            }
+        };
+
+        let self_team_id = cg
+            .players
+            .iter()
+            .find(|p| p.subject == ent_c.subject)
+            .map(|p| p.team_id.clone())
+            .unwrap_or_default();
+
+        let puuids: Vec<String> = cg.players.iter().map(|p| p.subject.clone()).collect();
+        fetch_and_cache_names(&api_c, &pd, &puuids, &ent_c, &ver).await;
+
+        let build_snap = |mmr_loaded: bool| {
+            let (names, mmrs) = snapshot_caches();
+            let mut allies = Vec::new();
+            let mut enemies = Vec::new();
+
+            for p in &cg.players {
+                let (gn, tl) = names.get(&p.subject).cloned().unwrap_or_default();
+                let mmr = mmrs.get(&p.subject).cloned().unwrap_or_default();
+                let ident = p.player_identity.as_ref();
+                let is_self = p.subject == ent_c.subject;
+                let is_ally = is_self
+                    || (!self_team_id.is_empty()
+                        && p.team_id.eq_ignore_ascii_case(&self_team_id));
+                let agent = if p.character_id.is_empty() {
+                    "Agent".to_string()
+                } else {
+                    agent_display_name(&p.character_id)
+                };
+                let player = LiveTrackerPlayer {
+                    puuid: p.subject.clone(),
+                    game_name: gn,
+                    tag_line: tl,
+                    is_self,
+                    is_ally,
+                    incognito: ident.is_some_and(|i| i.incognito),
+                    agent_name: agent,
+                    agent_locked: true,
+                    account_level: ident.map(|i| i.account_level).unwrap_or(0),
+                    current_tier: mmr.current_tier,
+                    current_rr: mmr.current_rr,
+                    last_rr_delta: mmr.last_rr_delta,
+                    peak_tier: mmr.peak_tier,
+                    season_wins: mmr.season_wins,
+                    season_games: mmr.season_games,
+                    leaderboard_rank: mmr.leaderboard_rank,
+                };
+                if is_ally {
+                    allies.push(player);
+                } else {
+                    enemies.push(player);
+                }
+            }
+            allies.sort_by_key(|p| !p.is_self);
+
+            LiveTrackerSnapshot {
+                match_id: match_id.clone(),
+                phase: LiveMatchPhase::InGame,
+                map_name: map_name.clone(),
+                queue_mode: queue_mode.clone(),
+                self_puuid: ent_c.subject.clone(),
+                allies,
+                enemies,
+                mmr_loaded,
+                updated_at_ms: chrono::Utc::now().timestamp_millis(),
+            }
+        };
+
+        let missing_mmr = find_uncached_mmr_puuids(&puuids);
+        if tracker_has_key(&key) {
+            emit_event(
+                &tx_c,
+                &waker_c,
+                DetectorEvent::LiveTrackerUpdated(Some(build_snap(missing_mmr.is_empty()))),
+            );
+        }
+
+        if !missing_mmr.is_empty() {
+            fetch_and_cache_mmrs(&api_c, &pd, &missing_mmr, &ent_c, &ver, &key).await;
+            if tracker_has_key(&key) {
+                emit_event(
+                    &tx_c,
+                    &waker_c,
+                    DetectorEvent::LiveTrackerUpdated(Some(build_snap(true))),
+                );
+            }
+        }
+    });
+}
+
+fn snapshot_caches() -> (
+    HashMap<String, (String, String)>,
+    HashMap<String, PlayerMmrSummary>,
+) {
+    tracker_state()
+        .lock()
+        .map(|s| (s.name_cache.clone(), s.mmr_cache.clone()))
+        .unwrap_or_default()
+}
+
+fn find_uncached_mmr_puuids(puuids: &[String]) -> Vec<String> {
+    let Ok(st) = tracker_state().lock() else {
+        return puuids.to_vec();
+    };
+    puuids
+        .iter()
+        .filter(|id| !st.mmr_cache.contains_key(*id))
+        .cloned()
+        .collect()
+}
+
+async fn fetch_and_cache_names(
+    api: &RiotApiClient,
+    pd: &str,
+    puuids: &[String],
+    ent: &EntitlementsResponse,
+    ver: &str,
+) {
+    let missing: Vec<String> = if let Ok(st) = tracker_state().lock() {
+        puuids
+            .iter()
+            .filter(|id| !st.name_cache.contains_key(*id))
+            .cloned()
+            .collect()
+    } else {
+        puuids.to_vec()
+    };
+
+    if missing.is_empty() {
+        return;
+    }
+
+    if let Ok(entries) = api.get_player_names(pd, &missing, ent, ver).await
+        && let Ok(mut st) = tracker_state().lock()
+    {
+        for e in entries {
+            st.name_cache.insert(e.subject, (e.game_name, e.tag_line));
+        }
+    }
+}
+
+async fn fetch_and_cache_mmrs(
+    api: &RiotApiClient,
+    pd: &str,
+    puuids: &[String],
+    ent: &EntitlementsResponse,
+    ver: &str,
+    expected_key: &str,
+) {
+    for (idx, puuid) in puuids.iter().enumerate() {
+        if !tracker_has_key(expected_key) {
+            break;
+        }
+        if idx > 0 {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        }
+        if let Ok(Some(mmr)) = api.get_player_mmr_opt(pd, puuid, ent, ver).await {
+            let summary = extract_player_mmr_summary(&mmr);
+            if let Ok(mut st) = tracker_state().lock() {
+                st.mmr_cache.insert(puuid.clone(), summary);
+            }
+        }
     }
 }
 

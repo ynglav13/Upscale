@@ -1,7 +1,8 @@
 use crate::lockfile::LockfileData;
 use crate::models::{
     CoreGameMatchResponse, CoreGamePlayerResponse, EntitlementsResponse, MatchDetailsResponse,
-    MatchHistoryResponse, PresencePrivate, PresencesResponse,
+    MatchHistoryResponse, NameServiceEntry, PlayerMmrResponse, PregameMatchResponse,
+    PregamePlayerResponse, PresencePrivate, PresencesResponse,
 };
 use anyhow::{Result, anyhow};
 use base64::Engine;
@@ -69,6 +70,48 @@ impl RiotApiClient {
         Ok(None)
     }
 
+    pub async fn get_pregame_match_id(
+        &self,
+        glz_base_url: &str,
+        ent: &EntitlementsResponse,
+        client_version: &str,
+    ) -> Result<Option<String>> {
+        let url = format!("{}/pregame/v1/players/{}", glz_base_url, ent.subject);
+        let resp = self
+            .http
+            .get(url)
+            .headers(riot_remote_headers(ent, client_version)?)
+            .send()
+            .await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let ok = resp.error_for_status()?;
+        let data: PregamePlayerResponse = ok.json().await?;
+        Ok(Some(data.match_id))
+    }
+
+    pub async fn get_pregame_match_opt(
+        &self,
+        glz_base_url: &str,
+        match_id: &str,
+        ent: &EntitlementsResponse,
+        client_version: &str,
+    ) -> Result<Option<PregameMatchResponse>> {
+        let url = format!("{}/pregame/v1/matches/{}", glz_base_url, match_id);
+        let resp = self
+            .http
+            .get(url)
+            .headers(riot_remote_headers(ent, client_version)?)
+            .send()
+            .await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let ok = resp.error_for_status()?;
+        Ok(Some(ok.json::<PregameMatchResponse>().await?))
+    }
+
     pub async fn get_core_game_match_id(
         &self,
         glz_base_url: &str,
@@ -127,6 +170,49 @@ impl RiotApiClient {
         }
         let ok = resp.error_for_status()?;
         Ok(Some(ok.json::<CoreGameMatchResponse>().await?))
+    }
+
+    pub async fn get_player_names(
+        &self,
+        pd_base_url: &str,
+        puuids: &[String],
+        ent: &EntitlementsResponse,
+        client_version: &str,
+    ) -> Result<Vec<NameServiceEntry>> {
+        if puuids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/name-service/v2/players", pd_base_url);
+        let resp = self
+            .http
+            .put(url)
+            .headers(riot_remote_headers(ent, client_version)?)
+            .json(puuids)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(resp.json::<Vec<NameServiceEntry>>().await?)
+    }
+
+    pub async fn get_player_mmr_opt(
+        &self,
+        pd_base_url: &str,
+        puuid: &str,
+        ent: &EntitlementsResponse,
+        client_version: &str,
+    ) -> Result<Option<PlayerMmrResponse>> {
+        let url = format!("{}/mmr/v1/players/{}", pd_base_url, puuid);
+        let resp = self
+            .http
+            .get(url)
+            .headers(riot_remote_headers(ent, client_version)?)
+            .send()
+            .await?;
+        if matches!(resp.status().as_u16(), 404 | 429) {
+            return Ok(None);
+        }
+        let ok = resp.error_for_status()?;
+        Ok(Some(ok.json::<PlayerMmrResponse>().await?))
     }
 
     pub async fn get_match_details(

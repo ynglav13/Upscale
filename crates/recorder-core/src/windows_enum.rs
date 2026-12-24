@@ -105,6 +105,12 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         return true.into();
     }
 
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return true.into();
+    }
+
     let title = read_window_title(hwnd);
     if title.is_empty() {
         return true.into();
@@ -112,7 +118,23 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let class_name = read_window_class(hwnd);
     let is_valorant_candidate = class_name == "UnrealWindow" && title.starts_with("VALORANT");
 
-    if is_iconic && (!params.include_minimized_valorant || !is_valorant_candidate) {
+    let exe_name = read_process_exe_name(pid).unwrap_or_else(|| {
+        if is_valorant_candidate {
+            "VALORANT-Win64-Shipping.exe".to_string()
+        } else {
+            String::new()
+        }
+    });
+    if exe_name.is_empty() {
+        return true.into();
+    }
+
+    let is_discord_candidate = exe_name.eq_ignore_ascii_case("Discord.exe")
+        || exe_name.eq_ignore_ascii_case("DiscordPTB.exe")
+        || exe_name.eq_ignore_ascii_case("DiscordCanary.exe");
+    let is_minimized_allowed_target = is_valorant_candidate || is_discord_candidate;
+
+    if is_iconic && (!params.include_minimized_valorant || !is_minimized_allowed_target) {
         return true.into();
     }
 
@@ -124,29 +146,12 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         height = (rect.bottom - rect.top).max(0) as u32;
     }
     if width < 64 || height < 64 {
-        if params.include_minimized_valorant && is_valorant_candidate {
+        if params.include_minimized_valorant && is_minimized_allowed_target {
             width = 1920;
             height = 1080;
         } else {
             return true.into();
         }
-    }
-
-    let mut pid: u32 = 0;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    if pid == 0 {
-        return true.into();
-    }
-
-    let exe_name = read_process_exe_name(pid).unwrap_or_else(|| {
-        if is_valorant_candidate {
-            "VALORANT-Win64-Shipping.exe".to_string()
-        } else {
-            String::new()
-        }
-    });
-    if exe_name.is_empty() {
-        return true.into();
     }
 
     let obs_id = format!(
