@@ -46,6 +46,7 @@ pub enum BackgroundResult {
         clips: Vec<ClipRecord>,
         deleted_vod: Option<PathBuf>,
         remuxed_vod: Option<PathBuf>,
+        finished_conversion: bool,
     },
     ReplaySaved(Result<(PathBuf, i64, String, String, String), String>),
     DiscordShared(Result<String, String>),
@@ -679,6 +680,7 @@ impl Coordinator {
                 clips: Vec::new(),
                 deleted_vod: None,
                 remuxed_vod,
+                finished_conversion: true,
             });
         });
     }
@@ -1236,10 +1238,13 @@ impl Coordinator {
                     clips,
                     deleted_vod,
                     remuxed_vod,
+                    finished_conversion,
                 } => {
                     self.clip_busy = false;
                     self.compiling_reel_match_ids.remove(&match_db_id);
-                    self.converting_match_ids.remove(&match_db_id);
+                    if finished_conversion {
+                        self.converting_match_ids.remove(&match_db_id);
+                    }
                     for c in &clips {
                         let _ = self.db.insert_clip(c);
                         self.show_toast(
@@ -1290,6 +1295,7 @@ impl Coordinator {
                     };
                     if let Ok(db_id) = self.db.insert_match(&rec)
                         && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+                        && !self.converting_match_ids.contains(&db_id)
                         && let Some(ffmpeg) = self.ffmpeg_path.clone()
                     {
                         self.converting_match_ids.insert(db_id);
@@ -1307,6 +1313,7 @@ impl Coordinator {
                                 clips: Vec::new(),
                                 deleted_vod: None,
                                 remuxed_vod,
+                                finished_conversion: true,
                             });
                         });
                     }
@@ -1348,6 +1355,7 @@ impl Coordinator {
                             && m.duration_ms > 0
                             && m.score_display.is_empty()
                             && !self.syncing_match_ids.contains(&m.id)
+                            && !self.converting_match_ids.contains(&m.id)
                             && !self.expired_unsynced_ids.contains(&m.id)
                             && Path::new(&m.video_path).exists()
                     })
@@ -1440,6 +1448,7 @@ impl Coordinator {
             self.sync_match_highlights_async(id, false);
         } else if let Some((db_id, vod_path)) = manual_convert_target
             && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+            && !self.converting_match_ids.contains(&db_id)
             && let Some(ffmpeg) = self.ffmpeg_path.clone()
         {
             self.converting_match_ids.insert(db_id);
@@ -1457,6 +1466,7 @@ impl Coordinator {
                     clips: Vec::new(),
                     deleted_vod: None,
                     remuxed_vod,
+                    finished_conversion: true,
                 });
             });
         }
@@ -1634,21 +1644,25 @@ impl Coordinator {
         let _ = (already_has_reel, capture_mode);
 
         let crossfade = self.settings.storage.reel_crossfade;
+        let vod_path = PathBuf::from(&target.video_path);
+        let should_run_reel = !ranges_empty && should_compile_reel;
+        let should_convert_mp4 = convert_mp4
+            && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
+            && !self.converting_match_ids.contains(&target.id)
+            && (capture_mode != CaptureMode::HighlightsOnly || ranges_empty || !should_compile_reel);
+
         if let Some(ffmpeg) = ffmpeg
-            && ((!ranges_empty && should_compile_reel) || convert_mp4)
+            && (should_run_reel || should_convert_mp4)
         {
-            let vod_path = PathBuf::from(&target.video_path);
             let match_db_id = target.id;
             let map_name = target.map_name.clone();
             let kills = target.kills;
             let tx = self.bg_tx.clone();
-            if !ranges_empty && should_compile_reel {
+            if should_run_reel {
                 self.clip_busy = true;
                 self.compiling_reel_match_ids.insert(match_db_id);
             }
-            if vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
-                && (capture_mode != CaptureMode::HighlightsOnly || ranges_empty || !should_compile_reel)
-            {
+            if should_convert_mp4 {
                 self.converting_match_ids.insert(match_db_id);
             }
 
@@ -1657,7 +1671,7 @@ impl Coordinator {
                 let mut deleted_vod = None;
                 let mut remuxed_vod = None;
 
-                if !ranges.is_empty() && should_compile_reel {
+                if should_run_reel {
                     let safe_map: String = map_name
                         .chars()
                         .map(|c| {
@@ -1702,10 +1716,7 @@ impl Coordinator {
                     }
                 }
 
-                if deleted_vod.is_none()
-                    && convert_mp4
-                    && vod_path.extension().and_then(|e| e.to_str()) == Some("mkv")
-                {
+                if deleted_vod.is_none() && should_convert_mp4 {
                     let mp4_path = vod_path.with_extension("mp4");
                     if convert_to_compact_mp4(&ffmpeg, &vod_path, &mp4_path).is_ok() {
                         let _ = std::fs::remove_file(&vod_path);
@@ -1718,6 +1729,7 @@ impl Coordinator {
                     clips: created,
                     deleted_vod,
                     remuxed_vod,
+                    finished_conversion: should_convert_mp4,
                 });
             });
         }

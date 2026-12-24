@@ -360,9 +360,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
+                "Fixed critical race condition where two FFmpeg processes remuxed the same match into one temp MP4 simultaneously (corrupting video & audio after the first few seconds)",
+                "Added per-file conversion locks, unique temp files, and multi-point (start/middle/end) video+audio verification before deleting original MKV",
                 "Fixed duplicate Upscale windows when relaunching while minimized to taskbar or hidden in system tray (now focuses the existing window)",
-                "Fixed recorded video corruption, choppy/smeared playback, and broken MP4 timestamps (NVENC B-frames/lookahead, repeat headers, validated remux + CFR fallback)",
-                "Fixed in-app video playback failures: atomic preview cache, automatic FFmpeg decoder fallback, conversion lock guard, and Repair Video button",
                 "Fixed ~3.7s Deathmatch & TDM kill/death marker offset by prioritizing respawn-to-death alignment",
             ] {
                 ui.label(
