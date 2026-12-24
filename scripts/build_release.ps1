@@ -77,6 +77,12 @@ if (Test-Path $ObsFiltersDll) {
     New-Item -ItemType Directory -Force -Path $Plugins64Dst | Out-Null
     Copy-Item $ObsFiltersDll -Destination $Plugins64Dst -Force
 }
+$ObsFiltersData = "C:\Program Files\obs-studio\data\obs-plugins\obs-filters"
+if (Test-Path $ObsFiltersData) {
+    $FiltersDataDst = Join-Path $StageDir "data\obs-plugins\obs-filters"
+    New-Item -ItemType Directory -Force -Path $FiltersDataDst | Out-Null
+    Copy-Item (Join-Path $ObsFiltersData "*") -Destination $FiltersDataDst -Recurse -Force
+}
 
 $PortableZip = Join-Path $DistRoot "Upscale-v$Version-win64-portable.zip"
 if (Test-Path $PortableZip) {

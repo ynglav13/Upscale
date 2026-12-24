@@ -2,24 +2,26 @@ use crate::capabilities::{SystemCapabilities, probe_capabilities};
 use crate::encoder::create_configured_video_encoder;
 use crate::windows_enum::{CapturableWindow, find_discord_window, find_valorant_window};
 use anyhow::{Result, anyhow};
-use app_config::{AppSettings, AudioCaptureMode, app_data_dir};
+use app_config::{AppSettings, AudioCaptureMode, MicFilterMode, app_data_dir};
 use chrono::Utc;
 use libobs_simple::sources::windows::{
     MonitorCaptureSourceBuilder, ObsDisplayCaptureMethod, ObsWindowCaptureMethod,
     ObsWindowPriority, WindowCaptureSourceBuilder,
 };
+use libobs_wrapper::capabilities::{SourceTypeInfo, ListValue, PropertyKind};
 use libobs_wrapper::context::ObsContext;
 use libobs_wrapper::data::audio::{AudioEncoderSlot, AudioMixIndex, AudioMixMask, LinearVolume};
 use libobs_wrapper::data::output::{
     ObsOutputPipeline, ObsOutputStatisticsExt, ObsOutputTrait, ObsReplayBufferOutputRef,
 };
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
-use libobs_wrapper::data::ObsDataSetters;
+use libobs_wrapper::data::{ObsData, ObsDataSetters};
 use libobs_wrapper::encoders::audio::ObsAudioEncoder;
 use libobs_wrapper::encoders::video::ObsVideoEncoder;
 use libobs_wrapper::enums::ObsBoundsType;
 use libobs_wrapper::graphics::Vec2;
 use libobs_wrapper::scenes::{ObsTransformInfoBuilder, SceneItemTrait};
+use libobs_wrapper::settings::SettingsSchema;
 use libobs_wrapper::sources::{ObsSourceAudioExt, ObsSourceBuilder, ObsSourceRef, ObsSourceTrait};
 use libobs_wrapper::utils::{ObsPath, OutputInfo, StartupInfo, StartupPaths};
 use std::path::{Path, PathBuf};
@@ -208,7 +210,7 @@ impl RecorderEngine {
         );
 
         if let Some(win) = &target_window {
-            let mut builder = self
+            let builder = self
                 .context
                 .source_builder::<WindowCaptureSourceBuilder, _>(format!(
                     "upscale_game_capture_{}",
@@ -220,10 +222,6 @@ impl RecorderEngine {
                 .set_client_area(true)
                 .set_cursor(settings.video.capture_cursor);
 
-            if capture_per_process {
-                builder = builder.set_capture_audio(true)?;
-            }
-
             let scene_item = builder.add_to_scene(&mut scene)?;
             let transform = ObsTransformInfoBuilder::new()
                 .set_pos(Vec2::new(0.0, 0.0))
@@ -233,12 +231,32 @@ impl RecorderEngine {
             scene_item.set_transform_info(&transform)?;
 
             if capture_per_process {
-                let src = scene_item.inner_source();
-                let _ = src.set_audio_mixes(game_mix_mask);
-                if let Ok(v) = LinearVolume::new(game_vol) {
-                    let _ = src.set_volume(v);
-                }
-                if audio_mode == AudioCaptureMode::GameAndDiscord {
+                // Dedicated WASAPI Application Audio Capture (wasapi_process_output_capture)
+                // is far more reliable for Valorant than window_capture's BETA capture_audio flag.
+                let game_audio_ok = add_process_audio(
+                    &self.context,
+                    &mut scene,
+                    "upscale_game_audio",
+                    session_tag,
+                    &win.obs_id,
+                    game_mix_mask,
+                    game_vol,
+                )
+                .unwrap_or(false);
+
+                if !game_audio_ok {
+                    log::warn!(
+                        "wasapi_process_output_capture unavailable for {}; falling back to desktop audio",
+                        win.exe_name
+                    );
+                    add_desktop_audio(
+                        &self.context,
+                        &mut scene,
+                        session_tag,
+                        game_mix_mask,
+                        game_vol,
+                    )?;
+                } else if audio_mode == AudioCaptureMode::GameAndDiscord {
                     let _ = add_discord_audio(
                         &self.context,
                         &mut scene,
@@ -299,7 +317,8 @@ impl RecorderEngine {
                 settings.audio.mic_device_id.as_deref(),
                 AudioMixMask::empty().with_mix(mix_combined).with_mix(mix_mic),
                 (settings.audio.mic_volume_pct.min(150) as f32) / 100.0,
-                settings.audio.mic_noise_suppression,
+                settings.audio.mic_filter_mode,
+                settings.audio.mic_gate_threshold_db,
             )?
         } else {
             false
@@ -538,25 +557,25 @@ fn create_aac_encoder(
     Ok(enc)
 }
 
-fn add_discord_audio(
+fn add_process_audio(
     context: &ObsContext,
     scene: &mut libobs_wrapper::scenes::ObsSceneRef,
+    source_prefix: &str,
     session_tag: i64,
+    window_obs_id: &str,
     mix_mask: AudioMixMask,
     volume: f32,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(proc_type) = context.source_type("wasapi_process_output_capture")? else {
-        return Ok(());
+        return Ok(false);
     };
-    let window_obs_id = find_discord_window()
-        .map(|w| w.obs_id)
-        .unwrap_or_else(|| "Discord:Chrome_WidgetWin_1:Discord.exe".to_string());
     let mut settings = proc_type.default_settings_mut()?;
-    settings.set_string("window", window_obs_id.as_str())?;
+    settings.set_string("window", window_obs_id)?;
+    // 2 = WINDOW_PRIORITY_EXE: match by executable name (e.g. VALORANT-Win64-Shipping.exe / Discord.exe)
     settings.set_int("priority", 2)?;
     let source: ObsSourceRef = context.create_source(
         &proc_type,
-        format!("upscale_discord_audio_{}", session_tag),
+        format!("{}_{}", source_prefix, session_tag),
         Some(settings),
     )?;
     let _ = source.set_audio_mixes(mix_mask);
@@ -564,6 +583,28 @@ fn add_discord_audio(
         let _ = source.set_volume(v);
     }
     scene.add(source)?;
+    Ok(true)
+}
+
+fn add_discord_audio(
+    context: &ObsContext,
+    scene: &mut libobs_wrapper::scenes::ObsSceneRef,
+    session_tag: i64,
+    mix_mask: AudioMixMask,
+    volume: f32,
+) -> Result<()> {
+    let window_obs_id = find_discord_window()
+        .map(|w| w.obs_id)
+        .unwrap_or_else(|| "Discord:Chrome_WidgetWin_1:Discord.exe".to_string());
+    let _ = add_process_audio(
+        context,
+        scene,
+        "upscale_discord_audio",
+        session_tag,
+        &window_obs_id,
+        mix_mask,
+        volume,
+    )?;
     Ok(())
 }
 
@@ -592,6 +633,7 @@ fn add_desktop_audio(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_mic_audio(
     context: &mut ObsContext,
     scene: &mut libobs_wrapper::scenes::ObsSceneRef,
@@ -599,7 +641,8 @@ fn add_mic_audio(
     device_id: Option<&str>,
     mix_mask: AudioMixMask,
     volume: f32,
-    noise_suppression: bool,
+    filter_mode: MicFilterMode,
+    gate_threshold_db: i32,
 ) -> Result<bool> {
     let Some(mic_type) = context.source_type("wasapi_input_capture")? else {
         return Ok(false);
@@ -615,42 +658,321 @@ fn add_mic_audio(
     if let Ok(v) = LinearVolume::new(volume) {
         let _ = source.set_volume(v);
     }
-    if noise_suppression {
-        attach_mic_noise_suppression(context, &source, session_tag);
-    }
+    attach_mic_filters(context, &source, session_tag, filter_mode, gate_threshold_db);
     scene.add(source)?;
     Ok(true)
 }
 
-fn attach_mic_noise_suppression(
+fn attach_mic_filters(
     context: &mut ObsContext,
     source: &ObsSourceRef,
     session_tag: i64,
+    mode: MicFilterMode,
+    gate_threshold_db: i32,
 ) {
+    if mode == MicFilterMode::Off {
+        return;
+    }
     let Ok(caps) = context.capabilities() else {
         return;
     };
-    let filter_type = caps
-        .filter_types()
-        .iter()
-        .find(|f| f.id() == "noise_suppress_filter_v2" || f.id() == "noise_suppress_filter")
-        .cloned();
-    let Some(ft) = filter_type else {
+    let filters = caps.filter_types();
+    let threshold = gate_threshold_db.clamp(-60, -15) as f64;
+
+    match mode {
+        MicFilterMode::Off => {}
+        MicFilterMode::CleanVoice => {
+            attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+        }
+        MicFilterMode::NoiseGate => {
+            let applied_gate = attach_noise_gate(context, source, filters, session_tag, threshold);
+            if !applied_gate {
+                let _ = attach_expander(context, source, filters, session_tag, threshold);
+            }
+            attach_compressor(context, source, filters, session_tag);
+            attach_limiter(context, source, filters, session_tag);
+        }
+        MicFilterMode::Rnnoise => {
+            let applied_rnnoise = attach_rnnoise(context, source, filters, session_tag);
+            if !applied_rnnoise {
+                log::warn!("OBS RNNoise filter unavailable; falling back to CleanVoice chain");
+                attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+            } else {
+                attach_limiter(context, source, filters, session_tag);
+            }
+        }
+        MicFilterMode::NvidiaBroadcast => {
+            let applied_nvafx = attach_nvidia_broadcast(context, source, filters, session_tag);
+            if !applied_nvafx {
+                log::warn!(
+                    "NVIDIA Broadcast Audio Effects SDK not detected; falling back to CleanVoice chain"
+                );
+                attach_clean_voice_chain(context, source, filters, session_tag, threshold);
+            } else {
+                attach_limiter(context, source, filters, session_tag);
+            }
+        }
+    }
+}
+
+fn attach_clean_voice_chain(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+    threshold_db: f64,
+) {
+    if !attach_expander(context, source, filters, session_tag, threshold_db) {
+        let _ = attach_noise_gate(context, source, filters, session_tag, threshold_db);
+    }
+    attach_compressor(context, source, filters, session_tag);
+    attach_limiter(context, source, filters, session_tag);
+}
+
+fn find_filter<'a>(filters: &'a [SourceTypeInfo], id: &str) -> Option<&'a SourceTypeInfo> {
+    filters.iter().find(|f| f.id() == id)
+}
+
+fn set_schema_num(schema: &SettingsSchema, settings: &mut ObsData, key: &str, value: f64) {
+    let Some(prop) = schema.property(key) else {
+        return;
+    };
+    match prop.kind {
+        PropertyKind::Float { .. } => {
+            let _ = settings.set_double(key, value);
+        }
+        PropertyKind::Integer { .. } => {
+            let _ = settings.set_int(key, value.round() as i64);
+        }
+        _ => {}
+    }
+}
+
+fn set_schema_str(schema: &SettingsSchema, settings: &mut ObsData, key: &str, value: &str) {
+    if schema.property(key).is_some() {
+        let _ = settings.set_string(key, value);
+    }
+}
+
+fn list_has_string_value(schema: &SettingsSchema, key: &str, needle: &str) -> Option<String> {
+    let prop = schema.property(key)?;
+    if let PropertyKind::List { items, .. } = &prop.kind {
+        for item in items {
+            if let ListValue::String(v) = &item.value
+                && !item.disabled
+                && v.eq_ignore_ascii_case(needle)
+            {
+                return Some(v.clone());
+            }
+        }
+    }
+    None
+}
+
+fn list_find_string_containing(
+    schema: &SettingsSchema,
+    key: &str,
+    substrings: &[&str],
+) -> Option<String> {
+    let prop = schema.property(key)?;
+    if let PropertyKind::List { items, .. } = &prop.kind {
+        for item in items {
+            if item.disabled {
+                continue;
+            }
+            if let ListValue::String(v) = &item.value {
+                let lower = v.to_ascii_lowercase();
+                if substrings.iter().any(|s| lower.contains(s)) {
+                    return Some(v.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn attach_expander(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+    threshold_db: f64,
+) -> bool {
+    let Some(ft) = find_filter(filters, "expander_filter") else {
+        return false;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
+        return false;
+    };
+    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
+        set_schema_str(&schema, &mut f_settings, "presets", "expander");
+        set_schema_num(&schema, &mut f_settings, "ratio", 3.5);
+        set_schema_num(&schema, &mut f_settings, "threshold", threshold_db);
+        set_schema_num(&schema, &mut f_settings, "attack_time", 10.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 120.0);
+        set_schema_num(&schema, &mut f_settings, "output_gain", 0.0);
+        set_schema_str(&schema, &mut f_settings, "detector", "RMS");
+    }
+    match context.create_filter(
+        ft,
+        format!("upscale_mic_expander_{}", session_tag),
+        Some(f_settings),
+    ) {
+        Ok(filter) => source.apply_filter(&filter).is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn attach_noise_gate(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+    open_threshold_db: f64,
+) -> bool {
+    let Some(ft) = find_filter(filters, "noise_gate_filter") else {
+        return false;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
+        return false;
+    };
+    let close_db = (open_threshold_db - 4.0).clamp(-90.0, -6.0);
+    let open_db = open_threshold_db.clamp(-84.0, -2.0);
+    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
+        set_schema_num(&schema, &mut f_settings, "close_threshold", close_db);
+        set_schema_num(&schema, &mut f_settings, "open_threshold", open_db);
+        set_schema_num(&schema, &mut f_settings, "attack_time", 15.0);
+        set_schema_num(&schema, &mut f_settings, "hold_time", 220.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 180.0);
+    }
+    match context.create_filter(
+        ft,
+        format!("upscale_mic_gate_{}", session_tag),
+        Some(f_settings),
+    ) {
+        Ok(filter) => source.apply_filter(&filter).is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn attach_compressor(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+) {
+    let Some(ft) = find_filter(filters, "compressor_filter") else {
         return;
     };
     let Ok(mut f_settings) = ft.default_settings_mut() else {
         return;
     };
-    if ft.id() == "noise_suppress_filter_v2" {
-        let _ = f_settings.set_string("method", "rnnoise");
-    } else {
-        let _ = f_settings.set_int("suppress_level", -30);
+    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
+        set_schema_num(&schema, &mut f_settings, "ratio", 3.0);
+        set_schema_num(&schema, &mut f_settings, "threshold", -18.0);
+        set_schema_num(&schema, &mut f_settings, "attack_time", 6.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 80.0);
+        set_schema_num(&schema, &mut f_settings, "output_gain", 2.0);
     }
     if let Ok(filter) = context.create_filter(
-        &ft,
-        format!("upscale_mic_noise_suppress_{}", session_tag),
+        ft,
+        format!("upscale_mic_comp_{}", session_tag),
         Some(f_settings),
     ) {
         let _ = source.apply_filter(&filter);
     }
+}
+
+fn attach_limiter(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+) {
+    let Some(ft) = find_filter(filters, "limiter_filter") else {
+        return;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
+        return;
+    };
+    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
+        set_schema_num(&schema, &mut f_settings, "threshold", -2.0);
+        set_schema_num(&schema, &mut f_settings, "release_time", 60.0);
+    }
+    if let Ok(filter) = context.create_filter(
+        ft,
+        format!("upscale_mic_limiter_{}", session_tag),
+        Some(f_settings),
+    ) {
+        let _ = source.apply_filter(&filter);
+    }
+}
+
+fn attach_rnnoise(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+) -> bool {
+    // Only use noise_suppress_filter_v2 with RNNoise; never fall back to Speex (sounds underwater).
+    let Some(ft) = find_filter(filters, "noise_suppress_filter_v2") else {
+        return false;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
+        return false;
+    };
+    let Ok(schema) = ft.settings_schema_for(&f_settings) else {
+        return false;
+    };
+    let Some(rnnoise_val) = list_has_string_value(&schema, "method", "rnnoise") else {
+        return false;
+    };
+    let _ = f_settings.set_string("method", rnnoise_val.as_str());
+    match context.create_filter(
+        ft,
+        format!("upscale_mic_rnnoise_{}", session_tag),
+        Some(f_settings),
+    ) {
+        Ok(filter) => source.apply_filter(&filter).is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn attach_nvidia_broadcast(
+    context: &mut ObsContext,
+    source: &ObsSourceRef,
+    filters: &[SourceTypeInfo],
+    session_tag: i64,
+) -> bool {
+    // OBS 30+ exposes NVIDIA Audio Effects as its own filter (`nvafx_filter` or `nvidia_audio_effects_filter`),
+    // while older builds expose it under `noise_suppress_filter_v2` method `"nvafx"`.
+    for candidate_id in [
+        "nvafx_filter",
+        "nvidia_audio_effects_filter",
+        "noise_suppress_filter_v2",
+    ] {
+        let Some(ft) = find_filter(filters, candidate_id) else {
+            continue;
+        };
+        let Ok(mut f_settings) = ft.default_settings_mut() else {
+            continue;
+        };
+        let Ok(schema) = ft.settings_schema_for(&f_settings) else {
+            continue;
+        };
+        let Some(method_val) = list_find_string_containing(&schema, "method", &["nvafx", "denoising"]) else {
+            continue;
+        };
+        let _ = f_settings.set_string("method", method_val.as_str());
+        set_schema_num(&schema, &mut f_settings, "intensity", 0.85);
+        if let Ok(filter) = context.create_filter(
+            ft,
+            format!("upscale_mic_nvafx_{}", session_tag),
+            Some(f_settings),
+        ) && source.apply_filter(&filter).is_ok()
+        {
+            return true;
+        }
+    }
+    false
 }

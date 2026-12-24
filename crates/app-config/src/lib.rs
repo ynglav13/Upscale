@@ -4,7 +4,8 @@ pub mod settings;
 pub use db::{ClipRecord, Database, HighlightEventRecord, HighlightKind, MatchRecord};
 pub use settings::{
     AppSettings, AudioCaptureMode, AudioSettings, CaptureMode, EnabledGameModes, HotkeySettings,
-    QualityPreset, RateControlMode, ResolutionOption, StorageSettings, VideoCodec, VideoSettings,
+    MicFilterMode, QualityPreset, RateControlMode, ResolutionOption, StorageSettings, VideoCodec,
+    VideoSettings,
 };
 
 use std::path::PathBuf;

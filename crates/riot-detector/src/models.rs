@@ -408,12 +408,445 @@ pub struct CoreMatchmakingData {
     pub queue_id: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PlayerIdentityDto {
+    #[serde(rename = "AccountLevel", default)]
+    pub account_level: u32,
+    #[serde(rename = "Incognito", default)]
+    pub incognito: bool,
+    #[serde(rename = "HideAccountLevel", default)]
+    pub hide_account_level: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CoreGamePlayerInfo {
     #[serde(rename = "Subject")]
     pub subject: String,
+    #[serde(rename = "TeamID", default)]
+    pub team_id: String,
     #[serde(rename = "CharacterID", default)]
     pub character_id: String,
+    #[serde(rename = "PlayerIdentity", default)]
+    pub player_identity: Option<PlayerIdentityDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PregamePlayerResponse {
+    #[serde(rename = "MatchID")]
+    pub match_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PregameMatchResponse {
+    #[serde(rename = "ID", default)]
+    pub id: String,
+    #[serde(rename = "MapID", default)]
+    pub map_id: String,
+    #[serde(rename = "Mode", default)]
+    pub mode: String,
+    #[serde(rename = "ProvisioningFlowID", default)]
+    pub provisioning_flow_id: String,
+    #[serde(rename = "QueueID", default)]
+    pub queue_id: String,
+    #[serde(rename = "AllyTeam", default)]
+    pub ally_team: Option<PregameTeamDto>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PregameTeamDto {
+    #[serde(rename = "TeamID", default)]
+    pub team_id: String,
+    #[serde(rename = "Players", default)]
+    pub players: Vec<PregamePlayerInfo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PregamePlayerInfo {
+    #[serde(rename = "Subject")]
+    pub subject: String,
+    #[serde(rename = "CharacterID", default)]
+    pub character_id: String,
+    #[serde(rename = "CharacterSelectionState", default)]
+    pub character_selection_state: String,
+    #[serde(rename = "PlayerIdentity", default)]
+    pub player_identity: Option<PlayerIdentityDto>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NameServiceEntry {
+    #[serde(rename = "Subject")]
+    pub subject: String,
+    #[serde(rename = "GameName", default)]
+    pub game_name: String,
+    #[serde(rename = "TagLine", default)]
+    pub tag_line: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PlayerMmrResponse {
+    #[serde(rename = "Subject", default)]
+    pub subject: String,
+    #[serde(rename = "QueueSkills", default)]
+    pub queue_skills: std::collections::HashMap<String, QueueSkillDto>,
+    #[serde(rename = "LatestCompetitiveUpdate", default)]
+    pub latest_competitive_update: Option<LatestCompetitiveUpdateDto>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QueueSkillDto {
+    #[serde(rename = "SeasonalInfoBySeasonID", default)]
+    pub seasonal_info_by_season_id:
+        Option<std::collections::HashMap<String, SeasonalMmrInfoDto>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SeasonalMmrInfoDto {
+    #[serde(rename = "SeasonID", default)]
+    pub season_id: String,
+    #[serde(rename = "NumberOfWins", default)]
+    pub number_of_wins: u32,
+    #[serde(rename = "NumberOfWinsWithPlacements", default)]
+    pub number_of_wins_with_placements: u32,
+    #[serde(rename = "NumberOfGames", default)]
+    pub number_of_games: u32,
+    #[serde(rename = "Rank", default)]
+    pub rank: u32,
+    #[serde(rename = "CompetitiveTier", default)]
+    pub competitive_tier: u32,
+    #[serde(rename = "RankedRating", default)]
+    pub ranked_rating: i32,
+    #[serde(rename = "LeaderboardRank", default)]
+    pub leaderboard_rank: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LatestCompetitiveUpdateDto {
+    #[serde(rename = "SeasonID", default)]
+    pub season_id: String,
+    #[serde(rename = "TierAfterUpdate", default)]
+    pub tier_after_update: u32,
+    #[serde(rename = "RankedRatingAfterUpdate", default)]
+    pub ranked_rating_after_update: i32,
+    #[serde(rename = "RankedRatingEarned", default)]
+    pub ranked_rating_earned: i32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlayerMmrSummary {
+    pub current_tier: u32,
+    pub current_rr: i32,
+    pub last_rr_delta: Option<i32>,
+    pub peak_tier: u32,
+    pub season_wins: u32,
+    pub season_games: u32,
+    pub leaderboard_rank: u32,
+}
+
+pub fn extract_player_mmr_summary(mmr: &PlayerMmrResponse) -> PlayerMmrSummary {
+    let mut summary = PlayerMmrSummary::default();
+
+    let latest_season_id = mmr
+        .latest_competitive_update
+        .as_ref()
+        .map(|u| u.season_id.as_str())
+        .unwrap_or("");
+
+    if let Some(latest) = &mmr.latest_competitive_update {
+        summary.current_tier = latest.tier_after_update;
+        summary.current_rr = latest.ranked_rating_after_update;
+        if latest.tier_after_update > 0 || latest.ranked_rating_earned != 0 {
+            summary.last_rr_delta = Some(latest.ranked_rating_earned);
+        }
+    }
+
+    if let Some(comp) = mmr.queue_skills.get("competitive")
+        && let Some(seasons) = &comp.seasonal_info_by_season_id
+    {
+        for info in seasons.values() {
+            let tier = info.competitive_tier.max(info.rank);
+            if tier > summary.peak_tier {
+                summary.peak_tier = tier;
+            }
+        }
+
+        if !latest_season_id.is_empty()
+            && let Some(cur) = seasons.get(latest_season_id)
+        {
+            let cur_tier = cur.competitive_tier.max(cur.rank);
+            if cur_tier > 0 {
+                summary.current_tier = cur_tier;
+                summary.current_rr = cur.ranked_rating;
+            }
+            summary.season_wins = cur.number_of_wins_with_placements.max(cur.number_of_wins);
+            summary.season_games = cur.number_of_games;
+            summary.leaderboard_rank = cur.leaderboard_rank;
+        } else if summary.current_tier == 0 {
+            // Fallback to the season with the highest number of games if LatestCompetitiveUpdate is absent.
+            if let Some(best) = seasons
+                .values()
+                .filter(|s| s.competitive_tier.max(s.rank) > 0)
+                .max_by_key(|s| (s.number_of_games, s.competitive_tier.max(s.rank)))
+            {
+                summary.current_tier = best.competitive_tier.max(best.rank);
+                summary.current_rr = best.ranked_rating;
+                summary.season_wins = best.number_of_wins_with_placements.max(best.number_of_wins);
+                summary.season_games = best.number_of_games;
+                summary.leaderboard_rank = best.leaderboard_rank;
+            }
+        }
+    }
+
+    if summary.current_tier > summary.peak_tier {
+        summary.peak_tier = summary.current_tier;
+    }
+
+    summary
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveMatchPhase {
+    Pregame,
+    InGame,
+}
+
+impl LiveMatchPhase {
+    pub fn label(&self) -> &'static str {
+        match self {
+            LiveMatchPhase::Pregame => "AGENT SELECT",
+            LiveMatchPhase::InGame => "LIVE MATCH",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveTrackerPlayer {
+    pub puuid: String,
+    pub game_name: String,
+    pub tag_line: String,
+    pub is_self: bool,
+    pub is_ally: bool,
+    pub incognito: bool,
+    pub agent_name: String,
+    pub agent_locked: bool,
+    pub account_level: u32,
+    pub current_tier: u32,
+    pub current_rr: i32,
+    pub last_rr_delta: Option<i32>,
+    pub peak_tier: u32,
+    pub season_wins: u32,
+    pub season_games: u32,
+    pub leaderboard_rank: u32,
+}
+
+impl LiveTrackerPlayer {
+    pub fn riot_id(&self) -> String {
+        if self.game_name.is_empty() {
+            if self.incognito {
+                "Streamer Mode".to_string()
+            } else {
+                "Loading...".to_string()
+            }
+        } else if self.tag_line.is_empty() {
+            self.game_name.clone()
+        } else {
+            format!("{}#{}", self.game_name, self.tag_line)
+        }
+    }
+
+    pub fn win_rate_pct(&self) -> Option<f32> {
+        if self.season_games == 0 {
+            None
+        } else {
+            Some(((self.season_wins as f32) / (self.season_games as f32)) * 100.0)
+        }
+    }
+
+    pub fn tracker_gg_url(&self) -> Option<String> {
+        if self.game_name.is_empty() || self.tag_line.is_empty() {
+            return None;
+        }
+        let encoded_name = percent_encode_uri_component(&self.game_name);
+        let encoded_tag = percent_encode_uri_component(&self.tag_line);
+        Some(format!(
+            "https://tracker.gg/valorant/profile/riot/{}%23{}/overview",
+            encoded_name, encoded_tag
+        ))
+    }
+}
+
+fn percent_encode_uri_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveTrackerSnapshot {
+    pub match_id: String,
+    pub phase: LiveMatchPhase,
+    pub map_name: String,
+    pub queue_mode: String,
+    pub self_puuid: String,
+    pub allies: Vec<LiveTrackerPlayer>,
+    pub enemies: Vec<LiveTrackerPlayer>,
+    pub mmr_loaded: bool,
+    pub updated_at_ms: i64,
+}
+
+impl LiveTrackerSnapshot {
+    pub fn team_avg_tier(&self, allies: bool) -> Option<u32> {
+        let list = if allies { &self.allies } else { &self.enemies };
+        let ranked: Vec<u32> = list
+            .iter()
+            .filter(|p| p.current_tier >= 3)
+            .map(|p| p.current_tier)
+            .collect();
+        if ranked.is_empty() {
+            None
+        } else {
+            let sum: u32 = ranked.iter().sum();
+            Some((sum as f32 / ranked.len() as f32).round() as u32)
+        }
+    }
+
+    pub fn demo_sample() -> Self {
+        let mk = |name: &str,
+                  tag: &str,
+                  agent: &str,
+                  is_self: bool,
+                  is_ally: bool,
+                  lvl: u32,
+                  tier: u32,
+                  rr: i32,
+                  delta: Option<i32>,
+                  peak: u32,
+                  wins: u32,
+                  games: u32| LiveTrackerPlayer {
+            puuid: format!("demo_{}_{}", name, tag),
+            game_name: name.to_string(),
+            tag_line: tag.to_string(),
+            is_self,
+            is_ally,
+            incognito: false,
+            agent_name: agent.to_string(),
+            agent_locked: true,
+            account_level: lvl,
+            current_tier: tier,
+            current_rr: rr,
+            last_rr_delta: delta,
+            peak_tier: peak,
+            season_wins: wins,
+            season_games: games,
+            leaderboard_rank: if tier >= 24 { 412 } else { 0 },
+        };
+
+        Self {
+            match_id: "preview_demo".to_string(),
+            phase: LiveMatchPhase::InGame,
+            map_name: "Ascent".to_string(),
+            queue_mode: "Competitive".to_string(),
+            self_puuid: "demo_You_VN".to_string(),
+            allies: vec![
+                mk("You", "VN", "Jett", true, true, 184, 22, 68, Some(21), 24, 34, 58),
+                mk("Kuro", "777", "Omen", false, true, 241, 21, 42, Some(18), 23, 28, 54),
+                mk("SovaDiff", "AP", "Sova", false, true, 129, 22, 15, Some(-14), 22, 22, 41),
+                mk("Minh", "2k", "Killjoy", false, true, 310, 23, 81, Some(24), 25, 41, 69),
+                mk("Neko", "uwu", "KAY/O", false, true, 96, 20, 90, Some(16), 21, 19, 38),
+            ],
+            enemies: vec![
+                mk("TenZFan", "001", "Reyna", false, false, 412, 24, 145, Some(19), 26, 52, 86),
+                mk("SilentAim", "KR", "Clove", false, false, 165, 22, 54, Some(-17), 24, 30, 61),
+                mk("ViperMain", "SG", "Cypher", false, false, 204, 21, 77, Some(20), 22, 25, 49),
+                mk("FlashOut", "99", "Breach", false, false, 88, 21, 12, Some(-19), 21, 18, 40),
+                mk("Phantom", "GG", "Sova", false, false, 152, 22, 33, Some(15), 23, 27, 52),
+            ],
+            mmr_loaded: true,
+            updated_at_ms: chrono::Utc::now().timestamp_millis(),
+        }
+    }
+}
+
+pub fn rank_tier_name(tier: u32) -> &'static str {
+    match tier {
+        3 => "Iron 1",
+        4 => "Iron 2",
+        5 => "Iron 3",
+        6 => "Bronze 1",
+        7 => "Bronze 2",
+        8 => "Bronze 3",
+        9 => "Silver 1",
+        10 => "Silver 2",
+        11 => "Silver 3",
+        12 => "Gold 1",
+        13 => "Gold 2",
+        14 => "Gold 3",
+        15 => "Platinum 1",
+        16 => "Platinum 2",
+        17 => "Platinum 3",
+        18 => "Diamond 1",
+        19 => "Diamond 2",
+        20 => "Diamond 3",
+        21 => "Ascendant 1",
+        22 => "Ascendant 2",
+        23 => "Ascendant 3",
+        24 => "Immortal 1",
+        25 => "Immortal 2",
+        26 => "Immortal 3",
+        27 => "Radiant",
+        _ => "Unranked",
+    }
+}
+
+pub fn rank_tier_short(tier: u32) -> &'static str {
+    match tier {
+        3 => "IRN 1",
+        4 => "IRN 2",
+        5 => "IRN 3",
+        6 => "BRZ 1",
+        7 => "BRZ 2",
+        8 => "BRZ 3",
+        9 => "SLV 1",
+        10 => "SLV 2",
+        11 => "SLV 3",
+        12 => "GLD 1",
+        13 => "GLD 2",
+        14 => "GLD 3",
+        15 => "PLT 1",
+        16 => "PLT 2",
+        17 => "PLT 3",
+        18 => "DIA 1",
+        19 => "DIA 2",
+        20 => "DIA 3",
+        21 => "ASC 1",
+        22 => "ASC 2",
+        23 => "ASC 3",
+        24 => "IMM 1",
+        25 => "IMM 2",
+        26 => "IMM 3",
+        27 => "RAD",
+        _ => "UNR",
+    }
+}
+
+pub fn rank_tier_rgb(tier: u32) -> (u8, u8, u8) {
+    match tier {
+        3..=5 => (138, 142, 148),   // Iron
+        6..=8 => (186, 134, 86),    // Bronze
+        9..=11 => (196, 206, 214),  // Silver
+        12..=14 => (238, 192, 68),  // Gold
+        15..=17 => (74, 198, 214),  // Platinum
+        18..=20 => (186, 128, 245), // Diamond
+        21..=23 => (52, 214, 142),  // Ascendant
+        24..=26 => (240, 74, 118),  // Immortal
+        27 => (255, 240, 152),      // Radiant
+        _ => (120, 126, 140),       // Unranked
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -580,5 +1013,61 @@ mod tests {
         assert_eq!(map_display_name("/Game/Maps/HURM/HURM_Yard/HURM_Yard"), "Piazza");
         assert_eq!(map_display_name("/Game/Maps/AbilityDraft/AbilityDraft"), "Gauntlet");
         assert_eq!(map_display_name("/Game/Maps/Duel/Duel_1/Skirmish_A"), "Skirmish A");
+    }
+
+    #[test]
+    fn extracts_current_peak_and_winrate_from_mmr_response() {
+        let json = r#"{
+            "Subject": "puuid-1",
+            "LatestCompetitiveUpdate": {
+                "SeasonID": "season-cur",
+                "TierAfterUpdate": 22,
+                "RankedRatingAfterUpdate": 74,
+                "RankedRatingEarned": 19
+            },
+            "QueueSkills": {
+                "competitive": {
+                    "SeasonalInfoBySeasonID": {
+                        "season-old": {
+                            "SeasonID": "season-old",
+                            "NumberOfWins": 40,
+                            "NumberOfGames": 75,
+                            "CompetitiveTier": 25,
+                            "RankedRating": 210
+                        },
+                        "season-cur": {
+                            "SeasonID": "season-cur",
+                            "NumberOfWins": 28,
+                            "NumberOfWinsWithPlacements": 30,
+                            "NumberOfGames": 50,
+                            "CompetitiveTier": 22,
+                            "RankedRating": 74,
+                            "LeaderboardRank": 0
+                        }
+                    }
+                }
+            }
+        }"#;
+        let parsed: PlayerMmrResponse = serde_json::from_str(json).unwrap();
+        let summary = extract_player_mmr_summary(&parsed);
+        assert_eq!(summary.current_tier, 22);
+        assert_eq!(summary.current_rr, 74);
+        assert_eq!(summary.last_rr_delta, Some(19));
+        assert_eq!(summary.peak_tier, 25);
+        assert_eq!(summary.season_wins, 30);
+        assert_eq!(summary.season_games, 50);
+        assert_eq!(rank_tier_name(summary.current_tier), "Ascendant 2");
+        assert_eq!(rank_tier_short(summary.peak_tier), "IMM 2");
+    }
+
+    #[test]
+    fn tracker_gg_profile_url_encodes_spaces_and_hash() {
+        let mut p = LiveTrackerSnapshot::demo_sample().allies.remove(0);
+        p.game_name = "My Name".to_string();
+        p.tag_line = "VN 1".to_string();
+        assert_eq!(
+            p.tracker_gg_url().as_deref(),
+            Some("https://tracker.gg/valorant/profile/riot/My%20Name%23VN%201/overview")
+        );
     }
 }

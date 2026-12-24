@@ -39,6 +39,12 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 ui.add_space(16.0);
 
                 draw_nav_tab(ui, active_tab, AppTab::Library, "Library");
+                let tracker_lbl = if coord.live_tracker.is_some() {
+                    "Tracker ●"
+                } else {
+                    "Tracker"
+                };
+                draw_nav_tab(ui, active_tab, AppTab::Tracker, tracker_lbl);
                 draw_nav_tab(ui, active_tab, AppTab::Settings, "Settings");
 
                 ui.add_space(12.0);

@@ -10,6 +10,7 @@ const REQUIRED_PLUGINS: &[&str] = &[
     "obs-x264",
     "obs-qsv11",
     "obs-outputs",
+    "obs-filters",
 ];
 
 fn main() {
@@ -42,6 +43,11 @@ fn main() {
             .join("obs-plugins")
             .join("64bit")
             .join("obs-nvenc.dll")
+            .is_file()
+        && profile_dir
+            .join("obs-plugins")
+            .join("64bit")
+            .join("obs-filters.dll")
             .is_file()
     {
         return;

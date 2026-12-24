@@ -11,7 +11,8 @@ use crate::ui::widgets::{
 };
 use crate::updater::APP_VERSION;
 use app_config::{
-    AudioCaptureMode, CaptureMode, QualityPreset, RateControlMode, ResolutionOption, VideoCodec,
+    AudioCaptureMode, CaptureMode, MicFilterMode, QualityPreset, RateControlMode,
+    ResolutionOption, VideoCodec,
 };
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
@@ -609,14 +610,54 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
             divider(ui);
             setting_row(
                 ui,
-                "Mic Noise Suppression",
-                "Filter keyboard clicks and background fan noise (RNNoise)",
+                "Mic Noise Filter",
+                coord.settings.audio.mic_filter_mode.description(),
                 |ui| {
-                    *changed |= ui
-                        .checkbox(&mut coord.settings.audio.mic_noise_suppression, "Enabled")
-                        .changed();
+                    let modes = [
+                        MicFilterMode::CleanVoice,
+                        MicFilterMode::NoiseGate,
+                        MicFilterMode::Rnnoise,
+                        MicFilterMode::NvidiaBroadcast,
+                        MicFilterMode::Off,
+                    ];
+                    egui::ComboBox::from_id_salt("mic_filter_mode_combo")
+                        .width(240.0)
+                        .selected_text(coord.settings.audio.mic_filter_mode.label())
+                        .show_ui(ui, |ui| {
+                            for mode in modes {
+                                let is_sel = coord.settings.audio.mic_filter_mode == mode;
+                                if ui.selectable_label(is_sel, mode.label()).clicked() {
+                                    coord.settings.audio.mic_filter_mode = mode;
+                                    coord.settings.audio.mic_noise_suppression =
+                                        mode != MicFilterMode::Off;
+                                    *changed = true;
+                                }
+                            }
+                        });
                 },
             );
+            if matches!(
+                coord.settings.audio.mic_filter_mode,
+                MicFilterMode::CleanVoice | MicFilterMode::NoiseGate
+            ) {
+                divider(ui);
+                setting_row(
+                    ui,
+                    "Noise Floor Threshold",
+                    "Lower (e.g. -48 dB) if soft words get cut; higher (e.g. -32 dB) for loud keyboards",
+                    |ui| {
+                        *changed |= ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut coord.settings.audio.mic_gate_threshold_db,
+                                    -60..=-20,
+                                )
+                                .suffix(" dB"),
+                            )
+                            .changed();
+                    },
+                );
+            }
         }
     });
 
@@ -846,6 +887,47 @@ fn draw_storage_and_keys_tab(
                 keycap(ui, &coord.settings.hotkeys.toggle_hud_key);
             },
         );
+        divider(ui);
+        setting_row(
+            ui,
+            "Toggle Tracker Overlay",
+            "Show or hide the live Valorant Tracker.gg overlay in-game",
+            |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut coord.settings.hotkeys.toggle_tracker_key)
+                            .desired_width(72.0),
+                    )
+                    .changed()
+                {
+                    *changed = true;
+                    *hotkeys_changed = true;
+                }
+                keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
+            },
+        );
+        divider(ui);
+        if setting_toggle_row(
+            ui,
+            "Live Match Tracker Overlay",
+            "Display transparent in-game lobby ranks, RR, peak rank, and win rates",
+            &mut coord.settings.tracker_overlay_enabled,
+        ) {
+            *changed = true;
+            if !coord.settings.tracker_overlay_enabled {
+                coord.tracker_overlay_visible = false;
+            }
+            coord.sync_tracker_overlay_now();
+        }
+        if coord.settings.tracker_overlay_enabled {
+            divider(ui);
+            *changed |= setting_toggle_row(
+                ui,
+                "Auto-Show Tracker on Match Start",
+                "Automatically reveal the overlay during Agent Select and when a match loads",
+                &mut coord.settings.tracker_auto_show,
+            );
+        }
     });
 
     section_card(ui, "FFmpeg Clipper", |ui| {

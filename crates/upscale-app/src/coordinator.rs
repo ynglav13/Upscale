@@ -1,5 +1,6 @@
 use crate::discord_rpc::{DiscordRpc, RpcActivity, RpcButton};
 use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
+use crate::ui::tracker_overlay::TrackerOverlay;
 use crate::updater::{
     PreparedUpdate, UpdateManifest, UpdateState, apply_prepared_update_and_relaunch,
     check_for_updates_blocking, download_and_prepare_update_blocking,
@@ -19,9 +20,9 @@ use media_manager::{
 };
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
-    ActiveMatchContext, DetectorEvent, MatchSyncStatus, SessionLoopState, WakerCallback,
-    default_shooter_log_path, find_match_t0_from_rounds, probe_match_details_blocking,
-    spawn_riot_watcher_with_waker,
+    ActiveMatchContext, DetectorEvent, LiveTrackerSnapshot, MatchSyncStatus, SessionLoopState,
+    WakerCallback, default_shooter_log_path, find_match_t0_from_rounds,
+    probe_match_details_blocking, spawn_riot_watcher_with_waker,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -68,6 +69,9 @@ pub struct Coordinator {
     pub riot_status_text: String,
     pub active_match: Option<ActiveMatchContext>,
     pub active_match_db_id: Option<i64>,
+    pub live_tracker: Option<LiveTrackerSnapshot>,
+    pub tracker_overlay_visible: bool,
+    pub tracker_preview_mode: bool,
     pub matches: Vec<MatchRecord>,
     pub clips: Vec<ClipRecord>,
     pub highlights_cache: HashMap<i64, Vec<HighlightEventRecord>>,
@@ -85,7 +89,9 @@ pub struct Coordinator {
     bookmark_hotkey: Option<HotKey>,
     manual_hotkey: Option<HotKey>,
     hud_hotkey: Option<HotKey>,
+    tracker_hotkey: Option<HotKey>,
     toast: Option<ToastOverlay>,
+    tracker_overlay: Option<TrackerOverlay>,
     discord_rpc: Option<DiscordRpc>,
     last_rpc_sync: Option<Instant>,
     syncing_match_ids: HashSet<i64>,
@@ -124,6 +130,11 @@ impl Coordinator {
         } else {
             None
         };
+        let tracker_overlay = if with_desktop_integrations {
+            Some(TrackerOverlay::spawn())
+        } else {
+            None
+        };
         let discord_rpc = if with_desktop_integrations {
             Some(DiscordRpc::spawn())
         } else {
@@ -139,6 +150,9 @@ impl Coordinator {
             riot_status_text: "Waiting for Valorant".to_string(),
             active_match: None,
             active_match_db_id: None,
+            live_tracker: None,
+            tracker_overlay_visible: false,
+            tracker_preview_mode: false,
             matches,
             clips,
             highlights_cache,
@@ -156,7 +170,9 @@ impl Coordinator {
             bookmark_hotkey: None,
             manual_hotkey: None,
             hud_hotkey: None,
+            tracker_hotkey: None,
             toast,
+            tracker_overlay,
             discord_rpc,
             last_rpc_sync: None,
             syncing_match_ids: HashSet::new(),
@@ -207,6 +223,9 @@ impl Coordinator {
         if let Some(old) = self.hud_hotkey.take() {
             let _ = mgr.unregister(old);
         }
+        if let Some(old) = self.tracker_hotkey.take() {
+            let _ = mgr.unregister(old);
+        }
 
         let bm = parse_hotkey_or(&self.settings.hotkeys.bookmark_key, None, Code::F9);
         if mgr.register(bm).is_ok() {
@@ -223,6 +242,14 @@ impl Coordinator {
         );
         if mgr.register(hud_hk).is_ok() {
             self.hud_hotkey = Some(hud_hk);
+        }
+        let tracker_hk = parse_hotkey_or(
+            &self.settings.hotkeys.toggle_tracker_key,
+            Some(Modifiers::ALT),
+            Code::KeyT,
+        );
+        if mgr.register(tracker_hk).is_ok() {
+            self.tracker_hotkey = Some(tracker_hk);
         }
     }
 
@@ -421,6 +448,65 @@ impl Coordinator {
         };
         self.banner_message = Some(format!("{}: {}", title, sub));
         self.show_toast(ToastKind::Bookmark, title, sub);
+    }
+
+    pub fn active_tracker_snapshot(&self) -> Option<LiveTrackerSnapshot> {
+        if let Some(live) = &self.live_tracker {
+            Some(live.clone())
+        } else if self.tracker_preview_mode {
+            Some(LiveTrackerSnapshot::demo_sample())
+        } else {
+            None
+        }
+    }
+
+    pub fn sync_tracker_overlay_now(&self) {
+        let Some(ov) = &self.tracker_overlay else {
+            return;
+        };
+        let snap = self.active_tracker_snapshot();
+        let should_show = self.settings.tracker_overlay_enabled
+            && self.tracker_overlay_visible
+            && snap.is_some();
+        ov.update(
+            snap,
+            should_show,
+            self.settings.hotkeys.toggle_tracker_key.clone(),
+        );
+    }
+
+    pub fn toggle_tracker_overlay(&mut self) {
+        if !self.settings.tracker_overlay_enabled {
+            self.settings.tracker_overlay_enabled = true;
+            let _ = self.settings.save();
+        }
+        if self.live_tracker.is_none() && !self.tracker_preview_mode {
+            self.banner_message = Some(
+                "No live Valorant match yet — open Tracker tab to preview demo overlay".to_string(),
+            );
+            self.show_toast(
+                ToastKind::Bookmark,
+                "Tracker Waiting for Match",
+                "Enter Agent Select or a match, or preview in Tracker tab",
+            );
+            return;
+        }
+        self.tracker_overlay_visible = !self.tracker_overlay_visible;
+        self.sync_tracker_overlay_now();
+    }
+
+    pub fn toggle_tracker_preview(&mut self) {
+        self.tracker_preview_mode = !self.tracker_preview_mode;
+        if self.tracker_preview_mode {
+            if !self.settings.tracker_overlay_enabled {
+                self.settings.tracker_overlay_enabled = true;
+                let _ = self.settings.save();
+            }
+            self.tracker_overlay_visible = true;
+        } else if self.live_tracker.is_none() {
+            self.tracker_overlay_visible = false;
+        }
+        self.sync_tracker_overlay_now();
     }
 
     pub fn is_match_waiting_on_server(&self, match_db_id: i64) -> bool {
@@ -880,6 +966,8 @@ impl Coordinator {
                 self.banner_message = Some(format!("Recording error: {}", err));
             } else if self.hud_hotkey.is_some_and(|h| h.id() == hk.id) {
                 self.toggle_recording_hud();
+            } else if self.tracker_hotkey.is_some_and(|t| t.id() == hk.id) {
+                self.toggle_tracker_overlay();
             }
         }
 
@@ -1045,6 +1133,29 @@ impl Coordinator {
                         clock_skew_ms,
                     );
                 }
+                DetectorEvent::LiveTrackerUpdated(opt_snap) => match opt_snap {
+                    Some(snap) => {
+                        let is_new_match_or_phase = self.live_tracker.as_ref().is_none_or(|prev| {
+                            prev.match_id != snap.match_id || prev.phase != snap.phase
+                        });
+                        self.live_tracker = Some(snap);
+                        self.tracker_preview_mode = false;
+                        if is_new_match_or_phase
+                            && self.settings.tracker_overlay_enabled
+                            && self.settings.tracker_auto_show
+                        {
+                            self.tracker_overlay_visible = true;
+                        }
+                        self.sync_tracker_overlay_now();
+                    }
+                    None => {
+                        self.live_tracker = None;
+                        if !self.tracker_preview_mode {
+                            self.tracker_overlay_visible = false;
+                        }
+                        self.sync_tracker_overlay_now();
+                    }
+                },
             }
         }
 
@@ -1780,6 +1891,9 @@ impl Coordinator {
         if let Some(t) = self.toast.take() {
             t.shutdown();
         }
+        if let Some(ov) = self.tracker_overlay.take() {
+            ov.shutdown();
+        }
     }
 
     #[cfg(test)]
@@ -1799,6 +1913,9 @@ impl Coordinator {
             riot_status_text: "In Lobby".to_string(),
             active_match: None,
             active_match_db_id: None,
+            live_tracker: None,
+            tracker_overlay_visible: false,
+            tracker_preview_mode: false,
             matches: Vec::new(),
             clips: Vec::new(),
             highlights_cache: HashMap::new(),
@@ -1816,7 +1933,9 @@ impl Coordinator {
             bookmark_hotkey: None,
             manual_hotkey: None,
             hud_hotkey: None,
+            tracker_hotkey: None,
             toast: None,
+            tracker_overlay: None,
             discord_rpc: None,
             last_rpc_sync: None,
             syncing_match_ids: HashSet::new(),
