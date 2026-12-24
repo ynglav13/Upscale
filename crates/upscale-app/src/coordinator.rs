@@ -1,4 +1,4 @@
-use crate::discord_rpc::{DiscordRpc, RpcActivity};
+use crate::discord_rpc::{DiscordRpc, RpcActivity, RpcButton};
 use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
 use crate::updater::{
     PreparedUpdate, UpdateManifest, UpdateState, apply_prepared_update_and_relaunch,
@@ -388,6 +388,16 @@ impl Coordinator {
                     start_epoch_secs,
                     large_image: "upscale_logo".to_string(),
                     large_text: format!("Upscale v{}", env!("CARGO_PKG_VERSION")),
+                    buttons: vec![
+                        RpcButton {
+                            label: "Get Upscale (GitHub)".to_string(),
+                            url: "https://github.com/ynglav13/Upscale".to_string(),
+                        },
+                        RpcButton {
+                            label: "Download Latest".to_string(),
+                            url: "https://github.com/ynglav13/Upscale/releases/latest".to_string(),
+                        },
+                    ],
                 },
             );
         }

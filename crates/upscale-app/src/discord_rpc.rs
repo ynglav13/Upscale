@@ -10,12 +10,19 @@ const OPCODE_FRAME: u32 = 1;
 const OPCODE_CLOSE: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RpcButton {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcActivity {
     pub details: String,
     pub state: String,
     pub start_epoch_secs: Option<i64>,
     pub large_image: String,
     pub large_text: String,
+    pub buttons: Vec<RpcButton>,
 }
 
 enum RpcCommand {
@@ -101,6 +108,28 @@ pub fn build_set_activity_payload(pid: u32, activity: &RpcActivity, nonce: &str)
                 "large_text": activity.large_text,
             }),
         );
+    }
+    let buttons: Vec<Value> = activity
+        .buttons
+        .iter()
+        .filter_map(|b| {
+            let label = b.label.trim();
+            let url = b.url.trim();
+            if label.is_empty()
+                || label.len() > 32
+                || !(url.starts_with("http://") || url.starts_with("https://"))
+            {
+                return None;
+            }
+            Some(json!({
+                "label": label,
+                "url": url,
+            }))
+        })
+        .take(2)
+        .collect();
+    if !buttons.is_empty() {
+        act.insert("buttons".to_string(), Value::Array(buttons));
     }
     json!({
         "cmd": "SET_ACTIVITY",
@@ -263,7 +292,21 @@ mod tests {
             state: "Competitive · Jett".to_string(),
             start_epoch_secs: Some(1_700_000_000),
             large_image: "upscale_logo".to_string(),
-            large_text: "Upscale v0.2.8".to_string(),
+            large_text: "Upscale v0.2.11".to_string(),
+            buttons: vec![
+                RpcButton {
+                    label: "Get Upscale (GitHub)".to_string(),
+                    url: "https://github.com/ynglav13/Upscale".to_string(),
+                },
+                RpcButton {
+                    label: "Download Latest".to_string(),
+                    url: "https://github.com/ynglav13/Upscale/releases/latest".to_string(),
+                },
+                RpcButton {
+                    label: "Ignored Third".to_string(),
+                    url: "https://example.com".to_string(),
+                },
+            ],
         };
         let raw = build_set_activity_payload(4242, &activity, "1");
         let parsed: Value = serde_json::from_str(&raw).unwrap();
@@ -273,6 +316,36 @@ mod tests {
         assert_eq!(parsed["args"]["activity"]["state"], "Competitive · Jett");
         assert_eq!(parsed["args"]["activity"]["timestamps"]["start"], 1_700_000_000);
         assert_eq!(parsed["args"]["activity"]["assets"]["large_image"], "upscale_logo");
+        let btns = parsed["args"]["activity"]["buttons"].as_array().unwrap();
+        assert_eq!(btns.len(), 2);
+        assert_eq!(btns[0]["label"], "Get Upscale (GitHub)");
+        assert_eq!(btns[0]["url"], "https://github.com/ynglav13/Upscale");
+        assert_eq!(btns[1]["label"], "Download Latest");
+        assert_eq!(btns[1]["url"], "https://github.com/ynglav13/Upscale/releases/latest");
         assert_eq!(parsed["nonce"], "1");
+    }
+
+    #[test]
+    fn omits_empty_or_invalid_buttons() {
+        let activity = RpcActivity {
+            details: "Waiting for Valorant".to_string(),
+            state: "1080p · 60fps".to_string(),
+            start_epoch_secs: None,
+            large_image: String::new(),
+            large_text: String::new(),
+            buttons: vec![
+                RpcButton {
+                    label: "".to_string(),
+                    url: "https://github.com/ynglav13/Upscale".to_string(),
+                },
+                RpcButton {
+                    label: "Bad URL".to_string(),
+                    url: "ftp://example.com".to_string(),
+                },
+            ],
+        };
+        let raw = build_set_activity_payload(4242, &activity, "2");
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert!(parsed["args"]["activity"].get("buttons").is_none());
     }
 }

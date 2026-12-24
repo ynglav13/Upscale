@@ -327,7 +327,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Discord Rich Presence (RPC): live status showing Recording/In Match, map, mode, agent, and elapsed time",
+                "Discord Rich Presence (RPC): live status showing Recording/In Match, map, mode, agent, elapsed time, and clickable GitHub & Download buttons",
                 "9:16 Vertical Export modes: choose between Blur Background or Zoom to Fill (center crop)",
                 "Separate audio tracks: Game, Discord, Desktop, and Mic can each be toggled when cutting clips or building reels",
             ] {
