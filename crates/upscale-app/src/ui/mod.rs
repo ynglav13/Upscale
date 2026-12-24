@@ -347,9 +347,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Live Valorant Tracker Overlay (Tracker.gg-style): transparent in-game overlay toggled via Alt+T showing Agent Select & Live Match teams, Riot IDs, Current Rank + RR, Peak Rank, Act Win%, Level & Team Avg Rank",
-                "New Tracker tab inside Upscale with 1-click Tracker.gg profile links per player and instant Demo Overlay Preview",
-                "Upgraded Microphone Filter Chain: choose between Clean Voice (Expander + Compressor + Limiter, natural non-robotic sound), Noise Gate, RNNoise AI, NVIDIA Broadcast RTX, or Off with adjustable noise floor threshold",
+                "Hold TAB Scoreboard Tracker Bar: hold TAB in Valorant to reveal a sleek 2-column rank/RR/Peak/Win% bar docked right underneath Valorant's native scoreboard (instant hide on release, ignores Alt+Tab)",
+                "Full Live Match Tracker Overlay (Alt+T) & Tracker tab with 1-click Tracker.gg profile links and instant Preview TAB Bar / Preview Full buttons",
+                "Upgraded Microphone Filter Chain: Clean Voice (Expander + Compressor + Limiter), Noise Gate, RNNoise AI, NVIDIA Broadcast RTX, or Off with adjustable Noise Floor Threshold",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

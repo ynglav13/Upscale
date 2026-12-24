@@ -1,6 +1,6 @@
 use crate::discord_rpc::{DiscordRpc, RpcActivity, RpcButton};
 use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
-use crate::ui::tracker_overlay::TrackerOverlay;
+use crate::ui::tracker_overlay::{TrackerOverlay, TrackerOverlayState};
 use crate::updater::{
     PreparedUpdate, UpdateManifest, UpdateState, apply_prepared_update_and_relaunch,
     check_for_updates_blocking, download_and_prepare_update_blocking,
@@ -20,8 +20,8 @@ use media_manager::{
 };
 use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
 use riot_detector::{
-    ActiveMatchContext, DetectorEvent, LiveTrackerSnapshot, MatchSyncStatus, SessionLoopState,
-    WakerCallback, default_shooter_log_path, find_match_t0_from_rounds,
+    ActiveMatchContext, DetectorEvent, LiveMatchPhase, LiveTrackerSnapshot, MatchSyncStatus,
+    SessionLoopState, WakerCallback, default_shooter_log_path, find_match_t0_from_rounds,
     probe_match_details_blocking, spawn_riot_watcher_with_waker,
 };
 use std::collections::{HashMap, HashSet};
@@ -72,6 +72,7 @@ pub struct Coordinator {
     pub live_tracker: Option<LiveTrackerSnapshot>,
     pub tracker_overlay_visible: bool,
     pub tracker_preview_mode: bool,
+    pub tracker_tab_preview: bool,
     pub matches: Vec<MatchRecord>,
     pub clips: Vec<ClipRecord>,
     pub highlights_cache: HashMap<i64, Vec<HighlightEventRecord>>,
@@ -153,6 +154,7 @@ impl Coordinator {
             live_tracker: None,
             tracker_overlay_visible: false,
             tracker_preview_mode: false,
+            tracker_tab_preview: false,
             matches,
             clips,
             highlights_cache,
@@ -453,7 +455,7 @@ impl Coordinator {
     pub fn active_tracker_snapshot(&self) -> Option<LiveTrackerSnapshot> {
         if let Some(live) = &self.live_tracker {
             Some(live.clone())
-        } else if self.tracker_preview_mode {
+        } else if self.tracker_preview_mode || self.tracker_tab_preview {
             Some(LiveTrackerSnapshot::demo_sample())
         } else {
             None
@@ -464,15 +466,14 @@ impl Coordinator {
         let Some(ov) = &self.tracker_overlay else {
             return;
         };
-        let snap = self.active_tracker_snapshot();
-        let should_show = self.settings.tracker_overlay_enabled
-            && self.tracker_overlay_visible
-            && snap.is_some();
-        ov.update(
-            snap,
-            should_show,
-            self.settings.hotkeys.toggle_tracker_key.clone(),
-        );
+        ov.update(TrackerOverlayState {
+            snapshot: self.active_tracker_snapshot(),
+            enabled: self.settings.tracker_overlay_enabled,
+            pinned_full: self.tracker_overlay_visible,
+            pinned_tab_bar: self.tracker_tab_preview,
+            hold_tab_enabled: self.settings.tracker_hold_tab,
+            hotkey_label: self.settings.hotkeys.toggle_tracker_key.clone(),
+        });
     }
 
     pub fn toggle_tracker_overlay(&mut self) {
@@ -480,30 +481,46 @@ impl Coordinator {
             self.settings.tracker_overlay_enabled = true;
             let _ = self.settings.save();
         }
-        if self.live_tracker.is_none() && !self.tracker_preview_mode {
+        if self.live_tracker.is_none() && !self.tracker_preview_mode && !self.tracker_tab_preview {
             self.banner_message = Some(
-                "No live Valorant match yet — open Tracker tab to preview demo overlay".to_string(),
+                "No live Valorant match yet — open Tracker tab to preview Hold-TAB bar".to_string(),
             );
             self.show_toast(
                 ToastKind::Bookmark,
                 "Tracker Waiting for Match",
-                "Enter Agent Select or a match, or preview in Tracker tab",
+                "Hold TAB in-game or preview in the Tracker tab",
             );
             return;
         }
+        self.tracker_tab_preview = false;
         self.tracker_overlay_visible = !self.tracker_overlay_visible;
         self.sync_tracker_overlay_now();
     }
 
     pub fn toggle_tracker_preview(&mut self) {
-        self.tracker_preview_mode = !self.tracker_preview_mode;
-        if self.tracker_preview_mode {
+        let turning_on = !(self.tracker_preview_mode && self.tracker_overlay_visible);
+        self.tracker_tab_preview = false;
+        self.tracker_preview_mode = turning_on;
+        if turning_on {
             if !self.settings.tracker_overlay_enabled {
                 self.settings.tracker_overlay_enabled = true;
                 let _ = self.settings.save();
             }
             self.tracker_overlay_visible = true;
-        } else if self.live_tracker.is_none() {
+        } else {
+            self.tracker_overlay_visible = false;
+        }
+        self.sync_tracker_overlay_now();
+    }
+
+    pub fn toggle_tracker_tab_preview(&mut self) {
+        self.tracker_tab_preview = !self.tracker_tab_preview;
+        if self.tracker_tab_preview {
+            if !self.settings.tracker_overlay_enabled {
+                self.settings.tracker_overlay_enabled = true;
+                let _ = self.settings.save();
+            }
+            self.tracker_preview_mode = false;
             self.tracker_overlay_visible = false;
         }
         self.sync_tracker_overlay_now();
@@ -1138,19 +1155,33 @@ impl Coordinator {
                         let is_new_match_or_phase = self.live_tracker.as_ref().is_none_or(|prev| {
                             prev.match_id != snap.match_id || prev.phase != snap.phase
                         });
+                        let phase = snap.phase;
                         self.live_tracker = Some(snap);
                         self.tracker_preview_mode = false;
-                        if is_new_match_or_phase
-                            && self.settings.tracker_overlay_enabled
-                            && self.settings.tracker_auto_show
-                        {
-                            self.tracker_overlay_visible = true;
+                        self.tracker_tab_preview = false;
+                        if is_new_match_or_phase && self.settings.tracker_overlay_enabled {
+                            match phase {
+                                LiveMatchPhase::Pregame => {
+                                    if self.settings.tracker_auto_show {
+                                        self.tracker_overlay_visible = true;
+                                    }
+                                }
+                                LiveMatchPhase::InGame => {
+                                    // When Hold-TAB is enabled, keep the viewport clear during live gameplay
+                                    // and reveal the docked bar instantaneously whenever TAB is held.
+                                    if self.settings.tracker_hold_tab {
+                                        self.tracker_overlay_visible = false;
+                                    } else if self.settings.tracker_auto_show {
+                                        self.tracker_overlay_visible = true;
+                                    }
+                                }
+                            }
                         }
                         self.sync_tracker_overlay_now();
                     }
                     None => {
                         self.live_tracker = None;
-                        if !self.tracker_preview_mode {
+                        if !self.tracker_preview_mode && !self.tracker_tab_preview {
                             self.tracker_overlay_visible = false;
                         }
                         self.sync_tracker_overlay_now();
@@ -1916,6 +1947,7 @@ impl Coordinator {
             live_tracker: None,
             tracker_overlay_visible: false,
             tracker_preview_mode: false,
+            tracker_tab_preview: false,
             matches: Vec::new(),
             clips: Vec::new(),
             highlights_cache: HashMap::new(),

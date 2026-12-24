@@ -916,15 +916,26 @@ fn draw_storage_and_keys_tab(
             *changed = true;
             if !coord.settings.tracker_overlay_enabled {
                 coord.tracker_overlay_visible = false;
+                coord.tracker_tab_preview = false;
             }
             coord.sync_tracker_overlay_now();
         }
         if coord.settings.tracker_overlay_enabled {
             divider(ui);
+            if setting_toggle_row(
+                ui,
+                "Show Overlay While Holding TAB",
+                "Docked 2-column rank bar appears cleanly under Valorant's scoreboard while holding TAB",
+                &mut coord.settings.tracker_hold_tab,
+            ) {
+                *changed = true;
+                coord.sync_tracker_overlay_now();
+            }
+            divider(ui);
             *changed |= setting_toggle_row(
                 ui,
-                "Auto-Show Tracker on Match Start",
-                "Automatically reveal the overlay during Agent Select and when a match loads",
+                "Auto-Show Tracker in Agent Select",
+                "Automatically reveal the full team overlay during Agent Select",
                 &mut coord.settings.tracker_auto_show,
             );
         }
