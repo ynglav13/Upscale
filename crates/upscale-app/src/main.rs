@@ -7,6 +7,7 @@ mod coordinator;
 mod discord_rpc;
 mod player_view;
 mod share;
+mod single_instance;
 mod theme;
 mod ui;
 mod updater;
@@ -79,6 +80,15 @@ fn main() -> Result<()> {
         }
     }
 
+    let wait_for_relaunch = args.iter().any(|a| a == "--relaunch");
+    let single_instance = match single_instance::acquire(wait_for_relaunch) {
+        single_instance::AcquireOutcome::Primary(guard) => guard,
+        single_instance::AcquireOutcome::AlreadyRunning => {
+            log::info!("Upscale is already running; signaled existing window to focus.");
+            return Ok(());
+        }
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("Upscale v{}", env!("CARGO_PKG_VERSION")))
@@ -91,7 +101,7 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Upscale",
         options,
-        Box::new(|cc| Ok(Box::new(ui::UpscaleApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(ui::UpscaleApp::new(cc, single_instance)))),
     )
     .map_err(|e| anyhow::anyhow!("eframe error: {}", e))
 }
