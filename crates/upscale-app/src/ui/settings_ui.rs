@@ -1,7 +1,7 @@
 use crate::coordinator::{Coordinator, open_in_explorer};
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_PAGE, BG_RAISED, BG_SIDEBAR,
-    HAIRLINE, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
+    HAIRLINE, PIN_GOLD, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::icons::{Icon, paint_icon};
@@ -636,27 +636,58 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                         });
                 },
             );
-            if matches!(
-                coord.settings.audio.mic_filter_mode,
-                MicFilterMode::CleanVoice | MicFilterMode::NoiseGate
-            ) {
+            if coord.settings.audio.mic_filter_mode != MicFilterMode::Off {
                 divider(ui);
                 setting_row(
                     ui,
                     "Noise Floor Threshold",
-                    "Lower (e.g. -48 dB) if soft words get cut; higher (e.g. -32 dB) for loud keyboards",
+                    "Lower (e.g. -45 dB) if soft words get cut; higher (e.g. -30 dB) for loud keyboards/fans",
                     |ui| {
                         *changed |= ui
                             .add(
                                 egui::Slider::new(
                                     &mut coord.settings.audio.mic_gate_threshold_db,
-                                    -60..=-20,
+                                    -60..=-18,
                                 )
                                 .suffix(" dB"),
                             )
                             .changed();
                     },
                 );
+                divider(ui);
+                let mf = &coord.capabilities.mic_filters;
+                let (status_label, status_color, status_desc) = if mf.nvafx_available {
+                    (
+                        "RTX AI + RNNoise Ready",
+                        SEMANTIC_POS,
+                        "OBS obs-filters plugin & NVIDIA Broadcast RTX Audio Effects detected",
+                    )
+                } else if mf.rnnoise_available {
+                    (
+                        "RNNoise AI + Expander Ready",
+                        SEMANTIC_POS,
+                        "OBS obs-filters plugin loaded with RNNoise AI & Expander/Gate",
+                    )
+                } else if mf.obs_filters_loaded {
+                    (
+                        "Expander / Gate Ready",
+                        PIN_GOLD,
+                        "OBS obs-filters loaded (RNNoise unavailable on this build)",
+                    )
+                } else {
+                    (
+                        "OBS Filter Plugin Missing",
+                        SIGNAL_REC,
+                        "obs-filters.dll not found — reinstall or update via Upscale-Setup.exe to enable AI noise suppression",
+                    )
+                };
+                setting_row(ui, "Filter Engine Status", status_desc, |ui| {
+                    ui.label(
+                        RichText::new(status_label)
+                            .font(font_semibold(12.0))
+                            .color(status_color),
+                    );
+                });
             }
         }
     });
@@ -781,26 +812,6 @@ fn draw_storage_and_keys_tab(
         ) {
             *changed = true;
             coord.sync_discord_rpc_now();
-        }
-        if coord.settings.discord_rpc_enabled {
-            setting_row(
-                ui,
-                "Discord App Client ID",
-                "Create an app at discord.com/developers/applications and paste its Client ID",
-                |ui| {
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut coord.settings.discord_rpc_client_id)
-                                .desired_width(240.0)
-                                .hint_text("1234567890123456789"),
-                        )
-                        .changed()
-                    {
-                        *changed = true;
-                        coord.sync_discord_rpc_now();
-                    }
-                },
-            );
         }
         divider(ui);
         setting_row(

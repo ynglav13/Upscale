@@ -408,13 +408,22 @@ pub struct CoreMatchmakingData {
     pub queue_id: String,
 }
 
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PlayerIdentityDto {
-    #[serde(rename = "AccountLevel", default)]
+    #[serde(rename = "AccountLevel", default, deserialize_with = "deserialize_null_default")]
     pub account_level: u32,
-    #[serde(rename = "Incognito", default)]
+    #[serde(rename = "Incognito", default, deserialize_with = "deserialize_null_default")]
     pub incognito: bool,
-    #[serde(rename = "HideAccountLevel", default)]
+    #[serde(rename = "HideAccountLevel", default, deserialize_with = "deserialize_null_default")]
     pub hide_account_level: bool,
 }
 
@@ -422,9 +431,9 @@ pub struct PlayerIdentityDto {
 pub struct CoreGamePlayerInfo {
     #[serde(rename = "Subject")]
     pub subject: String,
-    #[serde(rename = "TeamID", default)]
+    #[serde(rename = "TeamID", default, deserialize_with = "deserialize_null_default")]
     pub team_id: String,
-    #[serde(rename = "CharacterID", default)]
+    #[serde(rename = "CharacterID", default, deserialize_with = "deserialize_null_default")]
     pub character_id: String,
     #[serde(rename = "PlayerIdentity", default)]
     pub player_identity: Option<PlayerIdentityDto>,
@@ -438,15 +447,15 @@ pub struct PregamePlayerResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PregameMatchResponse {
-    #[serde(rename = "ID", default)]
+    #[serde(rename = "ID", default, deserialize_with = "deserialize_null_default")]
     pub id: String,
-    #[serde(rename = "MapID", default)]
+    #[serde(rename = "MapID", default, deserialize_with = "deserialize_null_default")]
     pub map_id: String,
-    #[serde(rename = "Mode", default)]
+    #[serde(rename = "Mode", default, deserialize_with = "deserialize_null_default")]
     pub mode: String,
-    #[serde(rename = "ProvisioningFlowID", default)]
+    #[serde(rename = "ProvisioningFlowID", default, deserialize_with = "deserialize_null_default")]
     pub provisioning_flow_id: String,
-    #[serde(rename = "QueueID", default)]
+    #[serde(rename = "QueueID", default, deserialize_with = "deserialize_null_default")]
     pub queue_id: String,
     #[serde(rename = "AllyTeam", default)]
     pub ally_team: Option<PregameTeamDto>,
@@ -454,9 +463,9 @@ pub struct PregameMatchResponse {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PregameTeamDto {
-    #[serde(rename = "TeamID", default)]
+    #[serde(rename = "TeamID", default, deserialize_with = "deserialize_null_default")]
     pub team_id: String,
-    #[serde(rename = "Players", default)]
+    #[serde(rename = "Players", default, deserialize_with = "deserialize_null_default")]
     pub players: Vec<PregamePlayerInfo>,
 }
 
@@ -464,9 +473,9 @@ pub struct PregameTeamDto {
 pub struct PregamePlayerInfo {
     #[serde(rename = "Subject")]
     pub subject: String,
-    #[serde(rename = "CharacterID", default)]
+    #[serde(rename = "CharacterID", default, deserialize_with = "deserialize_null_default")]
     pub character_id: String,
-    #[serde(rename = "CharacterSelectionState", default)]
+    #[serde(rename = "CharacterSelectionState", default, deserialize_with = "deserialize_null_default")]
     pub character_selection_state: String,
     #[serde(rename = "PlayerIdentity", default)]
     pub player_identity: Option<PlayerIdentityDto>,
@@ -476,17 +485,17 @@ pub struct PregamePlayerInfo {
 pub struct NameServiceEntry {
     #[serde(rename = "Subject")]
     pub subject: String,
-    #[serde(rename = "GameName", default)]
+    #[serde(rename = "GameName", default, deserialize_with = "deserialize_null_default")]
     pub game_name: String,
-    #[serde(rename = "TagLine", default)]
+    #[serde(rename = "TagLine", default, deserialize_with = "deserialize_null_default")]
     pub tag_line: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct PlayerMmrResponse {
-    #[serde(rename = "Subject", default)]
+    #[serde(rename = "Subject", default, deserialize_with = "deserialize_null_default")]
     pub subject: String,
-    #[serde(rename = "QueueSkills", default)]
+    #[serde(rename = "QueueSkills", default, deserialize_with = "deserialize_null_default")]
     pub queue_skills: std::collections::HashMap<String, QueueSkillDto>,
     #[serde(rename = "LatestCompetitiveUpdate", default)]
     pub latest_competitive_update: Option<LatestCompetitiveUpdateDto>,
@@ -501,33 +510,33 @@ pub struct QueueSkillDto {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SeasonalMmrInfoDto {
-    #[serde(rename = "SeasonID", default)]
+    #[serde(rename = "SeasonID", default, deserialize_with = "deserialize_null_default")]
     pub season_id: String,
-    #[serde(rename = "NumberOfWins", default)]
+    #[serde(rename = "NumberOfWins", default, deserialize_with = "deserialize_null_default")]
     pub number_of_wins: u32,
-    #[serde(rename = "NumberOfWinsWithPlacements", default)]
+    #[serde(rename = "NumberOfWinsWithPlacements", default, deserialize_with = "deserialize_null_default")]
     pub number_of_wins_with_placements: u32,
-    #[serde(rename = "NumberOfGames", default)]
+    #[serde(rename = "NumberOfGames", default, deserialize_with = "deserialize_null_default")]
     pub number_of_games: u32,
-    #[serde(rename = "Rank", default)]
+    #[serde(rename = "Rank", default, deserialize_with = "deserialize_null_default")]
     pub rank: u32,
-    #[serde(rename = "CompetitiveTier", default)]
+    #[serde(rename = "CompetitiveTier", default, deserialize_with = "deserialize_null_default")]
     pub competitive_tier: u32,
-    #[serde(rename = "RankedRating", default)]
+    #[serde(rename = "RankedRating", default, deserialize_with = "deserialize_null_default")]
     pub ranked_rating: i32,
-    #[serde(rename = "LeaderboardRank", default)]
+    #[serde(rename = "LeaderboardRank", default, deserialize_with = "deserialize_null_default")]
     pub leaderboard_rank: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct LatestCompetitiveUpdateDto {
-    #[serde(rename = "SeasonID", default)]
+    #[serde(rename = "SeasonID", default, deserialize_with = "deserialize_null_default")]
     pub season_id: String,
-    #[serde(rename = "TierAfterUpdate", default)]
+    #[serde(rename = "TierAfterUpdate", default, deserialize_with = "deserialize_null_default")]
     pub tier_after_update: u32,
-    #[serde(rename = "RankedRatingAfterUpdate", default)]
+    #[serde(rename = "RankedRatingAfterUpdate", default, deserialize_with = "deserialize_null_default")]
     pub ranked_rating_after_update: i32,
-    #[serde(rename = "RankedRatingEarned", default)]
+    #[serde(rename = "RankedRatingEarned", default, deserialize_with = "deserialize_null_default")]
     pub ranked_rating_earned: i32,
 }
 

@@ -150,9 +150,9 @@ impl MicFilterMode {
     pub fn label(&self) -> &'static str {
         match self {
             MicFilterMode::Off => "Off (Raw Mic)",
-            MicFilterMode::CleanVoice => "Clean Voice (Expander + Compressor)",
-            MicFilterMode::NoiseGate => "Noise Gate + Compressor",
-            MicFilterMode::Rnnoise => "RNNoise AI + Limiter",
+            MicFilterMode::CleanVoice => "AI Clean Voice (RNNoise + Expander)",
+            MicFilterMode::NoiseGate => "Noise Gate + Compressor (No AI)",
+            MicFilterMode::Rnnoise => "RNNoise AI + Noise Gate (Strong)",
             MicFilterMode::NvidiaBroadcast => "NVIDIA Broadcast RTX AI",
         }
     }
@@ -163,16 +163,16 @@ impl MicFilterMode {
                 "No OBS filters — recommended if you already use NVIDIA Broadcast, Krisp, or Sonar"
             }
             MicFilterMode::CleanVoice => {
-                "Smoothly reduces background fan/keyboard noise while keeping natural, non-robotic voice"
+                "AI noise removal (RTX AI or RNNoise) + smooth expander & limiter — removes fan/static even while speaking"
             }
             MicFilterMode::NoiseGate => {
-                "Cuts mic cleanly between sentences (great for loud mechanical keyboards)"
+                "Pure non-AI gate + compressor — cuts mic between sentences without AI voice processing"
             }
             MicFilterMode::Rnnoise => {
-                "AI background removal for loud rooms (may slightly alter voice tone)"
+                "Maximum suppression for loud rooms/keyboards: RNNoise AI + hard Noise Gate + Limiter"
             }
             MicFilterMode::NvidiaBroadcast => {
-                "Uses NVIDIA RTX Audio Effects SDK if installed (auto-falls back to Clean Voice)"
+                "Uses NVIDIA RTX Audio Effects SDK if installed (auto-falls back to RNNoise AI + Expander)"
             }
         }
     }
@@ -183,7 +183,7 @@ fn default_mic_filter_mode() -> MicFilterMode {
 }
 
 fn default_mic_gate_threshold_db() -> i32 {
-    -40
+    -36
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -472,7 +472,7 @@ manual_toggle_key = "F10"
 "#;
         let parsed: AppSettings = toml::from_str(toml_str).unwrap();
         assert_eq!(parsed.audio.mic_filter_mode, MicFilterMode::CleanVoice);
-        assert_eq!(parsed.audio.mic_gate_threshold_db, -40);
+        assert_eq!(parsed.audio.mic_gate_threshold_db, -36);
         assert!(parsed.tracker_overlay_enabled);
         assert!(parsed.tracker_auto_show);
         assert!(parsed.tracker_hold_tab);

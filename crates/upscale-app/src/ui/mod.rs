@@ -347,9 +347,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Hold TAB Scoreboard Tracker Bar: hold TAB in Valorant to reveal a sleek 2-column rank/RR/Peak/Win% bar docked right underneath Valorant's native scoreboard (instant hide on release, ignores Alt+Tab)",
-                "Full Live Match Tracker Overlay (Alt+T) & Tracker tab with 1-click Tracker.gg profile links and instant Preview TAB Bar / Preview Full buttons",
-                "Upgraded Microphone Filter Chain: Clean Voice (Expander + Compressor + Limiter), Noise Gate, RNNoise AI, NVIDIA Broadcast RTX, or Off with adjustable Noise Floor Threshold",
+                "AI Clean Voice Mic Pipeline: default mic filter now runs AI noise suppression (NVIDIA RTX AI or RNNoise) first, followed by a smooth Expander, zero-noise-boost Compressor, and Limiter — with a live Filter Engine Status indicator in Settings -> Audio",
+                "Pure-Rust AAC/MP3/PCM Audio Engine for In-App Video Preview: instant hardware-accelerated video with reliable zero-latency audio playback and automatic FFmpeg audio fallback",
+                "Hold TAB Scoreboard Tracker Bar: hold TAB in Valorant (Windowed Fullscreen) to show ranks, RR, Peak, and Win% right below the native scoreboard",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -367,8 +367,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed missing Valorant game audio in 'Game Only' and 'Game + Discord' modes by switching to dedicated WASAPI Application Audio Capture (wasapi_process_output_capture) with automatic fallback",
-                "Fixed Discord audio detection when Discord is minimized, and properly bundled OBS obs-filters plugin data for clean microphone DSP",
+                "Fixed silent in-app video preview caused by Windows Media Foundation failing silently on Matroska AAC audio streams",
+                "Fixed auto-updater skipping missing OBS audio filter plugins (obs-filters.dll & data) when updating from older installs",
+                "Fixed Hold TAB Tracker overlay visibility in-game (Win32 topmost Z-order, process exe fallback, null-safe Riot Live API parsing, and automatic shard PD URL resolution)",
+                "Hid the Discord App Client ID input from Settings (built-in Upscale Discord RPC remains active automatically)",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

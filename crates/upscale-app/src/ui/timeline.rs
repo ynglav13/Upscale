@@ -989,6 +989,14 @@ fn draw_transport_and_export_bar(
                 {
                     player.set_volume(vol);
                 }
+                if let Some(audio_warn) = player.last_warning().map(str::to_string) {
+                    ui.label(
+                        RichText::new("Audio warn")
+                            .size(11.0)
+                            .color(PIN_GOLD),
+                    )
+                    .on_hover_text(audio_warn);
+                }
 
                 if let Some(m_id) = match_db_id
                     && small_chip_button(ui, "+ Bookmark", false)
