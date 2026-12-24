@@ -195,141 +195,238 @@ pub fn probe_audio_stream_count(ffmpeg_exe: &Path, input: &Path) -> usize {
     stderr.lines().filter(|l| l.contains("Audio:")).count()
 }
 
-fn build_audio_filter_and_map(
-    input_idx: usize,
-    audio_count: usize,
+#[derive(Debug, Clone, Copy, Default)]
+struct AudioTrackActivity {
+    count: usize,
+    /// Whether audio track `i` (0..5) has real non-silent audio (`max_volume > -80 dB`).
+    audible: [bool; 5],
+}
+
+fn parse_max_volume_db(stderr: &str) -> Option<f32> {
+    for line in stderr.lines() {
+        if let Some(idx) = line.find("max_volume:") {
+            let after = line[idx + "max_volume:".len()..].trim_start();
+            let token = after.split_whitespace().next()?;
+            if let Ok(val) = token.parse::<f32>()
+                && val.is_finite()
+            {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+fn probe_single_track_audible(
+    ffmpeg_exe: &Path,
+    input: &Path,
+    stream_idx: usize,
+    sample_start_secs: f64,
+) -> bool {
+    let mut args = vec!["-hide_banner".to_string(), "-nostats".to_string()];
+    if sample_start_secs > 0.5 {
+        args.push("-ss".to_string());
+        args.push(format!("{:.2}", sample_start_secs));
+    }
+    args.extend([
+        "-t".to_string(),
+        "10".to_string(),
+        "-i".to_string(),
+        input.to_string_lossy().to_string(),
+        "-map".to_string(),
+        format!("0:a:{}", stream_idx),
+        "-af".to_string(),
+        "volumedetect".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
+    ]);
+    let Ok(out) = silent_cmd(ffmpeg_exe).args(&args).output() else {
+        return true;
+    };
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Pure digital silence from an unused OBS track reports -91.0 dB (or no output).
+    // Treat anything above -78 dB as containing actual audio.
+    parse_max_volume_db(&stderr).is_some_and(|db| db > -78.0)
+}
+
+fn probe_audio_track_activity(
+    ffmpeg_exe: &Path,
+    input: &Path,
+    sample_start_secs: f64,
     opts: ClipExportOptions,
-) -> (Option<String>, String) {
+) -> AudioTrackActivity {
+    let count = probe_audio_stream_count(ffmpeg_exe, input);
+    let mut act = AudioTrackActivity {
+        count,
+        audible: [false; 5],
+    };
+    if count == 0 {
+        return act;
+    }
+    if count == 1 {
+        act.audible[0] = true;
+        return act;
+    }
+    // Check a second window at midpoint if the first window happens to be a quiet moment (e.g. buy phase).
+    let dur = probe_duration_secs(ffmpeg_exe, input).unwrap_or(0.0);
+    let fallback_window = if dur > 30.0 {
+        (dur * 0.5).max(0.0)
+    } else {
+        0.0
+    };
+    let probe_idx = |idx: usize| -> bool {
+        if idx >= count {
+            return false;
+        }
+        if probe_single_track_audible(ffmpeg_exe, input, idx, sample_start_secs) {
+            return true;
+        }
+        if (fallback_window - sample_start_secs).abs() > 8.0 {
+            return probe_single_track_audible(ffmpeg_exe, input, idx, fallback_window);
+        }
+        false
+    };
+
+    // Fast path: if all tracks are enabled at 1.0x gain, we use combined track 0:a:0 directly.
+    let all_selected = opts.include_game_audio
+        && opts.include_mic_audio
+        && (count < 4 || opts.include_discord_audio)
+        && (count < 5 || opts.include_desktop_audio)
+        && (opts.mic_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02;
+    if all_selected {
+        act.audible[0] = true;
+        return act;
+    }
+
+    for idx in 0..count.min(5) {
+        act.audible[idx] = probe_idx(idx);
+    }
+    act
+}
+
+/// Resolves which `(audio_stream_idx, volume_gain)` tracks to mix for an export.
+/// Automatically falls back when a requested track (e.g. Game Audio `0:a:1`) is completely silent
+/// because the VOD was recorded in AllDesktop mode (`0:a:4`) or an older build (`0:a:0`).
+fn resolve_audio_plan(activity: &AudioTrackActivity, opts: ClipExportOptions) -> Vec<(usize, f32)> {
     let any_audio = opts.include_game_audio
         || opts.include_mic_audio
         || opts.include_discord_audio
         || opts.include_desktop_audio;
-    if audio_count == 0 || !any_audio {
-        return (None, String::new());
+    if activity.count == 0 || !any_audio {
+        return Vec::new();
     }
     let gain = opts.mic_gain.clamp(0.0, 2.0);
-    if audio_count >= 5 {
-        if opts.include_game_audio
-            && opts.include_mic_audio
-            && opts.include_discord_audio
-            && opts.include_desktop_audio
-            && (gain - 1.0).abs() <= 0.02
-        {
-            return (None, format!("{}:a:0", input_idx));
-        }
-        let mut selected = Vec::new();
-        let mut pre_filters = Vec::new();
-        if opts.include_game_audio {
-            selected.push(format!("[{}:a:1]", input_idx));
-        }
-        if opts.include_mic_audio {
-            if (gain - 1.0).abs() > 0.02 {
-                let lbl = format!("amic{}", input_idx);
-                pre_filters.push(format!("[{}:a:2]volume={:.2}[{}]", input_idx, gain, lbl));
-                selected.push(format!("[{}]", lbl));
-            } else {
-                selected.push(format!("[{}:a:2]", input_idx));
-            }
-        }
-        if opts.include_discord_audio {
-            selected.push(format!("[{}:a:3]", input_idx));
-        }
-        if opts.include_desktop_audio {
-            selected.push(format!("[{}:a:4]", input_idx));
-        }
-        if selected.len() == 1 && pre_filters.is_empty() {
-            let single = selected[0].trim_matches(|c| c == '[' || c == ']').to_string();
-            return (None, single);
-        }
-        if selected.len() == 1 {
-            return (Some(pre_filters.join(";")), selected[0].clone());
-        }
-        let mix_lbl = format!("amix{}", input_idx);
-        pre_filters.push(format!(
-            "{}amix=inputs={}:duration=longest:normalize=0[{}]",
-            selected.join(""),
-            selected.len(),
-            mix_lbl
-        ));
-        return (Some(pre_filters.join(";")), format!("[{}]", mix_lbl));
+    if activity.count == 1 {
+        return vec![(0, 1.0)];
     }
-    if audio_count == 4 {
-        if opts.include_game_audio
-            && opts.include_mic_audio
-            && opts.include_discord_audio
-            && (gain - 1.0).abs() <= 0.02
-        {
-            return (None, format!("{}:a:0", input_idx));
-        }
-        let mut selected = Vec::new();
-        let mut pre_filters = Vec::new();
-        if opts.include_game_audio {
-            selected.push(format!("[{}:a:1]", input_idx));
-        }
-        if opts.include_mic_audio {
-            if (gain - 1.0).abs() > 0.02 {
-                let lbl = format!("amic{}", input_idx);
-                pre_filters.push(format!("[{}:a:2]volume={:.2}[{}]", input_idx, gain, lbl));
-                selected.push(format!("[{}]", lbl));
-            } else {
-                selected.push(format!("[{}:a:2]", input_idx));
-            }
-        }
-        if opts.include_discord_audio {
-            selected.push(format!("[{}:a:3]", input_idx));
-        }
-        if selected.len() == 1 && pre_filters.is_empty() {
-            let single = selected[0].trim_matches(|c| c == '[' || c == ']').to_string();
-            return (None, single);
-        }
-        if selected.len() == 1 {
-            return (Some(pre_filters.join(";")), selected[0].clone());
-        }
-        let mix_lbl = format!("amix{}", input_idx);
-        pre_filters.push(format!(
-            "{}amix=inputs={}:duration=longest:normalize=0[{}]",
-            selected.join(""),
-            selected.len(),
-            mix_lbl
-        ));
-        return (Some(pre_filters.join(";")), format!("[{}]", mix_lbl));
+
+    let all_selected = opts.include_game_audio
+        && opts.include_mic_audio
+        && (activity.count < 4 || opts.include_discord_audio)
+        && (activity.count < 5 || opts.include_desktop_audio)
+        && (gain - 1.0).abs() <= 0.02;
+    if all_selected {
+        return vec![(0, 1.0)];
     }
-    if audio_count == 3 {
-        match (opts.include_game_audio, opts.include_mic_audio) {
-            (true, false) => (None, format!("{}:a:1", input_idx)),
-            (false, true) => {
-                if (gain - 1.0).abs() > 0.02 {
-                    let lbl = format!("aout{}", input_idx);
-                    (
-                        Some(format!("[{}:a:2]volume={:.2}[{}]", input_idx, gain, lbl)),
-                        format!("[{}]", lbl),
-                    )
-                } else {
-                    (None, format!("{}:a:2", input_idx))
-                }
-            }
-            (true, true) => {
-                if (gain - 1.0).abs() > 0.02 {
-                    let mic_lbl = format!("amic{}", input_idx);
-                    let mix_lbl = format!("amix{}", input_idx);
-                    (
-                        Some(format!(
-                            "[{}:a:2]volume={:.2}[{}];[{}:a:1][{}]amix=inputs=2:duration=longest:normalize=0[{}]",
-                            input_idx, gain, mic_lbl, input_idx, mic_lbl, mix_lbl
-                        )),
-                        format!("[{}]", mix_lbl),
-                    )
-                } else {
-                    (None, format!("{}:a:0", input_idx))
-                }
-            }
-            (false, false) => (None, String::new()),
+
+    let mut tracks: Vec<(usize, f32)> = Vec::new();
+    fn push_unique(tracks: &mut Vec<(usize, f32)>, count: usize, idx: usize, g: f32) {
+        if idx < count && !tracks.iter().any(|(i, _)| *i == idx) {
+            tracks.push((idx, g));
         }
-    } else if audio_count == 2 && opts.include_game_audio && !opts.include_mic_audio {
-        (None, format!("{}:a:1", input_idx))
-    } else {
-        (None, format!("{}:a:0", input_idx))
     }
+
+    if opts.include_game_audio {
+        if activity.audible[1] {
+            push_unique(&mut tracks, activity.count, 1, 1.0);
+        } else if activity.count >= 5 && activity.audible[4] {
+            // Recorded in AllDesktop / Display Capture mode: desktop track (4) holds game audio without mic.
+            log::info!("Game track 0:a:1 is silent; falling back to Desktop track 0:a:4 for Game Audio");
+            push_unique(&mut tracks, activity.count, 4, 1.0);
+        } else if activity.audible[0] {
+            // Legacy recording where individual game track wasn't populated, but combined track has audio.
+            log::info!("Game track 0:a:1 is silent; falling back to Combined track 0:a:0 for Game Audio");
+            push_unique(&mut tracks, activity.count, 0, 1.0);
+        } else {
+            push_unique(&mut tracks, activity.count, 1, 1.0);
+        }
+    }
+    if opts.include_mic_audio && activity.count >= 3 && !tracks.iter().any(|(i, _)| *i == 0) {
+        if activity.audible[2] || tracks.is_empty() {
+            push_unique(&mut tracks, activity.count, 2, gain);
+        }
+    }
+    if opts.include_discord_audio && activity.count >= 4 && !tracks.iter().any(|(i, _)| *i == 0) {
+        if activity.audible[3] || tracks.is_empty() {
+            push_unique(&mut tracks, activity.count, 3, 1.0);
+        }
+    }
+    if opts.include_desktop_audio && activity.count >= 5 && !tracks.iter().any(|(i, _)| *i == 0) {
+        if activity.audible[4] {
+            push_unique(&mut tracks, activity.count, 4, 1.0);
+        } else if !opts.include_game_audio && activity.audible[1] {
+            push_unique(&mut tracks, activity.count, 1, 1.0);
+        } else if tracks.is_empty() && activity.audible[0] {
+            push_unique(&mut tracks, activity.count, 0, 1.0);
+        }
+    }
+
+    // Safety net: if every chosen individual track is silent but combined track 0:a:0 has audio, use 0:a:0.
+    let any_selected_audible = tracks
+        .iter()
+        .any(|(idx, _)| *idx < 5 && activity.audible[*idx]);
+    if (!any_selected_audible || tracks.is_empty()) && activity.audible[0] {
+        return vec![(0, 1.0)];
+    }
+
+    tracks
+}
+
+fn build_audio_filter_and_map_for_plan(
+    input_idx: usize,
+    plan: &[(usize, f32)],
+) -> (Option<String>, String) {
+    if plan.is_empty() {
+        return (None, String::new());
+    }
+    if plan.len() == 1 {
+        let (track_idx, gain) = plan[0];
+        if (gain - 1.0).abs() <= 0.02 {
+            return (None, format!("{}:a:{}", input_idx, track_idx));
+        }
+        let lbl = format!("aout{}", input_idx);
+        return (
+            Some(format!(
+                "[{}:a:{}]volume={:.2}[{}]",
+                input_idx, track_idx, gain, lbl
+            )),
+            format!("[{}]", lbl),
+        );
+    }
+
+    let mut selected = Vec::with_capacity(plan.len());
+    let mut pre_filters = Vec::new();
+    for &(track_idx, gain) in plan {
+        if (gain - 1.0).abs() > 0.02 {
+            let lbl = format!("ag{}_{}", input_idx, track_idx);
+            pre_filters.push(format!(
+                "[{}:a:{}]volume={:.2}[{}]",
+                input_idx, track_idx, gain, lbl
+            ));
+            selected.push(format!("[{}]", lbl));
+        } else {
+            selected.push(format!("[{}:a:{}]", input_idx, track_idx));
+        }
+    }
+    let mix_lbl = format!("amix{}", input_idx);
+    pre_filters.push(format!(
+        "{}amix=inputs={}:duration=longest:normalize=0[{}]",
+        selected.join(""),
+        selected.len(),
+        mix_lbl
+    ));
+    (Some(pre_filters.join(";")), format!("[{}]", mix_lbl))
 }
 
 pub fn cut_clip_accurate(
@@ -364,12 +461,14 @@ pub fn cut_clip_with_options(
         std::fs::create_dir_all(parent)?;
     }
 
-    let start_sec = format!("{:.3}", (start_ms.max(0) as f64) / 1000.0);
+    let start_sec_f = (start_ms.max(0) as f64) / 1000.0;
+    let start_sec = format!("{:.3}", start_sec_f);
     let dur_sec = format!("{:.3}", ((end_ms - start_ms) as f64) / 1000.0);
     let in_str = input_path.to_string_lossy().to_string();
     let out_str = output_mp4.to_string_lossy().to_string();
-    let audio_count = probe_audio_stream_count(ffmpeg_exe, input_path);
-    let (audio_filter, audio_map) = build_audio_filter_and_map(0, audio_count, opts);
+    let activity = probe_audio_track_activity(ffmpeg_exe, input_path, start_sec_f, opts);
+    let audio_plan = resolve_audio_plan(&activity, opts);
+    let (audio_filter, audio_map) = build_audio_filter_and_map_for_plan(0, &audio_plan);
 
     let mut filter_parts = Vec::new();
     let video_map = if opts.vertical_9_16 {
@@ -506,7 +605,9 @@ pub fn compile_highlight_reel_with_options(
     }
 
     let in_str = input_path.to_string_lossy().to_string();
-    let audio_count = probe_audio_stream_count(ffmpeg_exe, input_path);
+    let sample_start_s = (ranges[0].start_ms.max(0) as f64) / 1000.0;
+    let activity = probe_audio_track_activity(ffmpeg_exe, input_path, sample_start_s, opts);
+    let audio_plan = resolve_audio_plan(&activity, opts);
     let mut input_args = Vec::with_capacity(ranges.len() * 6);
     let mut dur_secs = Vec::with_capacity(ranges.len());
     for r in ranges {
@@ -522,12 +623,7 @@ pub fn compile_highlight_reel_with_options(
     }
 
     let mut last_err = anyhow!("Failed to compile highlight reel");
-    let audio_attempts: &[bool] = if audio_count > 0
-        && (opts.include_game_audio
-            || opts.include_mic_audio
-            || opts.include_discord_audio
-            || opts.include_desktop_audio)
-    {
+    let audio_attempts: &[bool] = if !audio_plan.is_empty() {
         &[true, false]
     } else {
         &[false]
@@ -538,14 +634,17 @@ pub fn compile_highlight_reel_with_options(
                 ffmpeg_exe,
                 &input_args,
                 &dur_secs,
-                audio_count,
+                &audio_plan,
                 with_audio,
                 opts,
                 encoder,
                 output_mp4,
             ) {
                 Ok(()) => return Ok(total_ms),
-                Err(e) => last_err = e,
+                Err(e) => {
+                    log::warn!("Highlight concat (audio={}, encoder={}) failed: {}", with_audio, encoder, e);
+                    last_err = e;
+                }
             }
         }
     }
@@ -553,11 +652,12 @@ pub fn compile_highlight_reel_with_options(
     Err(last_err)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_concat_ffmpeg(
     ffmpeg_exe: &Path,
     input_args: &[String],
     dur_secs: &[f64],
-    audio_count: usize,
+    audio_plan: &[(usize, f32)],
     with_audio: bool,
     opts: ClipExportOptions,
     encoder: &str,
@@ -583,7 +683,7 @@ fn run_concat_ffmpeg(
         concat_inputs.push_str(&v_lbl);
 
         if with_audio {
-            let (pre_af, amap) = build_audio_filter_and_map(i, audio_count, opts);
+            let (pre_af, amap) = build_audio_filter_and_map_for_plan(i, audio_plan);
             if let Some(af) = pre_af {
                 filter.push_str(&af);
                 filter.push(';');
@@ -1284,5 +1384,60 @@ mod tests {
         assert_ne!(a, b);
         assert_ne!(a, out);
         assert_eq!(a.extension().and_then(|e| e.to_str()), Some("mp4"));
+    }
+
+    #[test]
+    fn parses_volumedetect_max_volume() {
+        let silent = "[Parsed_volumedetect_0 @ 0x1] mean_volume: -91.0 dB\n[Parsed_volumedetect_0 @ 0x1] max_volume: -91.0 dB\n";
+        assert_eq!(parse_max_volume_db(silent), Some(-91.0));
+        let active = "[Parsed_volumedetect_0 @ 0x1] max_volume: -12.4 dB\n";
+        assert_eq!(parse_max_volume_db(active), Some(-12.4));
+        assert_eq!(parse_max_volume_db("no volume info"), None);
+    }
+
+    #[test]
+    fn resolve_audio_plan_falls_back_when_game_track_is_silent() {
+        let game_only_opts = ClipExportOptions {
+            include_game_audio: true,
+            include_discord_audio: false,
+            include_desktop_audio: false,
+            include_mic_audio: false,
+            ..Default::default()
+        };
+
+        // Case 1: Dedicated game track (1) is audible -> pick ONLY track 1.
+        let per_process = AudioTrackActivity {
+            count: 5,
+            audible: [true, true, true, true, false],
+        };
+        assert_eq!(resolve_audio_plan(&per_process, game_only_opts), vec![(1, 1.0)]);
+
+        // Case 2: AllDesktop recording -> track 1 silent, desktop track 4 audible -> pick track 4 (no mic).
+        let all_desktop = AudioTrackActivity {
+            count: 5,
+            audible: [true, false, true, false, true],
+        };
+        assert_eq!(resolve_audio_plan(&all_desktop, game_only_opts), vec![(4, 1.0)]);
+
+        // Case 3: Legacy recording where tracks 1 & 4 are silent, combined track 0 is audible -> pick track 0.
+        let legacy = AudioTrackActivity {
+            count: 5,
+            audible: [true, false, true, false, false],
+        };
+        assert_eq!(resolve_audio_plan(&legacy, game_only_opts), vec![(0, 1.0)]);
+
+        // Case 4: Game + Mic with custom gain -> mixes tracks 1 and 2 with gain.
+        let game_and_mic = ClipExportOptions {
+            include_game_audio: true,
+            include_discord_audio: false,
+            include_desktop_audio: false,
+            include_mic_audio: true,
+            mic_gain: 1.4,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_audio_plan(&per_process, game_and_mic),
+            vec![(1, 1.0), (2, 1.4)]
+        );
     }
 }

@@ -367,6 +367,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
+                "Fixed silent Highlight Reels when exporting with only 'Include Game Audio' selected (automatically detects silent tracks and falls back to Desktop/Combined audio on AllDesktop, Display Capture, or older VODs, and routes AllDesktop into the Game track for new recordings)",
                 "Fixed silent in-app video preview caused by Windows Media Foundation failing silently on Matroska AAC audio streams",
                 "Fixed auto-updater skipping missing OBS audio filter plugins (obs-filters.dll & data) when updating from older installs",
                 "Fixed Hold TAB Tracker overlay visibility in-game (Win32 topmost Z-order, process exe fallback, null-safe Riot Live API parsing, and automatic shard PD URL resolution)",

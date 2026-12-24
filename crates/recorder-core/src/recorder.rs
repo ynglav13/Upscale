@@ -193,6 +193,7 @@ impl RecorderEngine {
             .with_mix(mix_discord);
         let desktop_mix_mask = AudioMixMask::empty()
             .with_mix(mix_combined)
+            .with_mix(mix_game)
             .with_mix(mix_desktop);
         let game_vol = (settings.audio.game_volume_pct.min(150) as f32) / 100.0;
 
