@@ -367,9 +367,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Hardened strict click-through & zero focus/mouse capture across all overlays (WM_NCHITTEST = HTTRANSPARENT, WM_MOUSEACTIVATE = MA_NOACTIVATE, WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)",
-                "Eliminated UI lag caused by repeated OpenProcess syscalls while holding TAB, 4x4 supersampled toast SDF loops, and redundant SetWindowPos(SWP_SHOWWINDOW) calls",
-                "Fixed Hold-TAB bar clipping on 4:3 / narrow resolutions and fixed Overtime rounds past R25 only showing a single slot",
+                "Fixed crash when entering a match: CleanVoice default mic filter now uses OBS's built-in RNNoise AI directly instead of auto-loading external NVIDIA Broadcast SDK DLLs (prevents NVAudioEffects.dll ABI crashes on RTX systems)",
+                "Fixed GDI bitmap handle lifecycle when switching Tracker overlay between Agent Select (Full) and In-Game (Hold-TAB) and guarded against degenerate viewport sizes",
+                "Built-in Crash & Runtime Diagnostics: automatic panic + native Windows exception logger writing to %LOCALAPPDATA%\\Upscale\\crash.log and upscale.log",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

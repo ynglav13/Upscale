@@ -158,7 +158,7 @@ fn pump_messages() {
 struct ForegroundCache {
     hwnd_raw: isize,
     is_valorant: bool,
-    last_checked: Instant,
+    last_checked: Option<Instant>,
     viewport: GameViewport,
 }
 
@@ -167,7 +167,7 @@ impl ForegroundCache {
         Self {
             hwnd_raw: 0,
             is_valorant: false,
-            last_checked: Instant::now() - Duration::from_secs(10),
+            last_checked: None,
             viewport: GameViewport::primary_monitor(),
         }
     }
@@ -177,15 +177,18 @@ impl ForegroundCache {
     fn refresh(&mut self) -> (bool, GameViewport) {
         let hwnd = unsafe { GetForegroundWindow() };
         let raw = hwnd.0 as isize;
-        let elapsed = self.last_checked.elapsed();
 
-        if raw == self.hwnd_raw && elapsed < Duration::from_millis(500) {
+        if raw == self.hwnd_raw
+            && self
+                .last_checked
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
             return (self.is_valorant, self.viewport);
         }
 
-        let need_proc_check = raw != self.hwnd_raw;
+        let need_proc_check = raw != self.hwnd_raw || self.last_checked.is_none();
         self.hwnd_raw = raw;
-        self.last_checked = Instant::now();
+        self.last_checked = Some(Instant::now());
 
         if hwnd.0.is_null() {
             self.is_valorant = false;
@@ -495,6 +498,8 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
     let mut cur_h = 0i32;
     let mut out_dib: Option<(HBITMAP, *mut u8)> = None;
     let mut text_dib: Option<(HBITMAP, *mut u8)> = None;
+    let mut default_out_obj = None;
+    let mut default_text_obj = None;
     let mut state = TrackerOverlayState::default();
     let mut is_shown = false;
     let mut cached_paint_key: Option<PaintKey> = None;
@@ -597,6 +602,13 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                 if needs_repaint {
                     fonts.ensure_scale(scale);
                     if desired_w != cur_w || desired_h != cur_h || out_dib.is_none() {
+                        // Deselect previous bitmaps before deleting so GDI never leaks or corrupts DC state.
+                        if let Some(old_obj) = default_out_obj {
+                            unsafe { SelectObject(mem_dc, old_obj) };
+                        }
+                        if let Some(old_obj) = default_text_obj {
+                            unsafe { SelectObject(text_dc, old_obj) };
+                        }
                         if let Some((hbmp, _)) = out_dib.take() {
                             let _ = unsafe { DeleteObject(hbmp.into()) };
                         }
@@ -606,10 +618,16 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
                         out_dib = create_dib(mem_dc, desired_w, desired_h);
                         text_dib = create_dib(text_dc, desired_w, desired_h);
                         if let Some((hbmp, _)) = out_dib {
-                            unsafe { SelectObject(mem_dc, hbmp.into()) };
+                            let prev = unsafe { SelectObject(mem_dc, hbmp.into()) };
+                            if default_out_obj.is_none() {
+                                default_out_obj = Some(prev);
+                            }
                         }
                         if let Some((hbmp, _)) = text_dib {
-                            unsafe { SelectObject(text_dc, hbmp.into()) };
+                            let prev = unsafe { SelectObject(text_dc, hbmp.into()) };
+                            if default_text_obj.is_none() {
+                                default_text_obj = Some(prev);
+                            }
                         }
                         cur_w = desired_w;
                         cur_h = desired_h;
@@ -721,6 +739,12 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
     }
 
     fonts.destroy();
+    if let Some(old_obj) = default_out_obj {
+        unsafe { SelectObject(mem_dc, old_obj) };
+    }
+    if let Some(old_obj) = default_text_obj {
+        unsafe { SelectObject(text_dc, old_obj) };
+    }
     if let Some((hbmp, _)) = out_dib {
         let _ = unsafe { DeleteObject(hbmp.into()) };
     }
@@ -1138,6 +1162,9 @@ fn rounded_rect_alpha(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
 /// Fast rounded-card backdrop rasterizer: evaluates exact SDF only inside the 4 corner regions
 /// and fills the entire interior with a tight premultiplied pixel write (>20x faster than full SDF).
 fn paint_card_backdrop(out_slice: &mut [u8], w: usize, h: usize, radius: f32, max_alpha: f32) {
+    if w < 4 || h < 4 || out_slice.len() < w * h * 4 {
+        return;
+    }
     let wf = w as f32;
     let hf = h as f32;
     let r_ceil = (radius.ceil() as usize + 2).min(w / 2).min(h / 2);

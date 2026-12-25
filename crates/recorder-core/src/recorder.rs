@@ -759,10 +759,9 @@ fn attach_clean_voice_chain(
     threshold_db: f64,
     attached: &mut Vec<&'static str>,
 ) {
-    // Stage 1: AI noise suppression removes constant fan/AC/static/keyboard noise even while talking.
-    if attach_nvidia_broadcast(context, source, filters, session_tag) {
-        attached.push("nvidia_rtx_ai");
-    } else if attach_rnnoise(context, source, filters, session_tag) {
+    // Stage 1: Built-in OBS RNNoise AI removes fan/AC/static/keyboard noise cleanly without
+    // loading external NVIDIA Broadcast SDK DLLs (which can crash on driver/SDK ABI mismatches).
+    if attach_rnnoise(context, source, filters, session_tag) {
         attached.push("rnnoise");
     }
     // Stage 2: Smooth expander attenuates residual breath/bumps between sentences.

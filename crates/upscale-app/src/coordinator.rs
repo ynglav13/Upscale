@@ -1000,6 +1000,14 @@ impl Coordinator {
                     }
                 }
                 DetectorEvent::MatchStarted(ctx) => {
+                    log::info!(
+                        "MatchStarted: id={} map={} mode={:?} capture_mode={:?} mic_filter={:?}",
+                        ctx.match_id,
+                        ctx.map_name,
+                        ctx.queue_mode,
+                        self.settings.capture_mode,
+                        self.settings.audio.mic_filter_mode
+                    );
                     self.active_match = Some(ctx.clone());
                     let should_record = self.settings.capture_mode != CaptureMode::Manual
                         && ctx.queue_mode.is_enabled(&self.settings.modes);
