@@ -344,10 +344,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Minimalist Pill Toast & Mini HUD: slim 1-line Dynamic-Island pill anchored to your active game window (never blocks Killfeed or Minimap)",
-                "Pro Timeline Editor: scroll-wheel Zoom (1x–8x), Quick Round Jump bar (R1..OT), Skip Dead Time playback, and J/K/L/,/./M shortcuts",
-                "Compact 2-Row Player Bar & Collapsible Sidebar: Audio Tracks, Mic Gain, Fast Cut (<1s stream copy), 9:16 Shorts & Discord 10MB/25MB Auto-Fit inside a clean Options drawer",
-                "Near-0% Background CPU: event-driven tray sleep, zero-spin Mini HUD thread, non-blocking delete, and automatic orphaned temp cleanup",
+                "YouTube-Style Video Overlay (Timeline 1): progress bar, Play/Pause, Volume, Timecode, Bookmark, and Skip Dead are now docked cleanly inside the bottom of the video player",
+                "APM Activity Graph Timeline (Timeline 2): smooth Action-Per-Minute intensity curve underneath the video with crisp Ace/Multi-kill/Clutch/Kill/Death/Bookmark icon pins, Trim handles, and 1x–8x scroll zoom",
+                "Zero-Spin Background Threads: Discord Rich Presence worker now sleeps completely via event-driven recv() at 0% idle CPU",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
