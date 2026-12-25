@@ -110,6 +110,10 @@ impl Coordinator {
     pub fn init(with_desktop_integrations: bool, waker: Option<WakerCallback>) -> Result<Self> {
         let settings = AppSettings::load();
         std::fs::create_dir_all(&settings.storage.recordings_dir)?;
+        let cleaned = media_manager::cleanup_orphaned_converting_files(&settings.storage.recordings_dir);
+        if cleaned > 0 {
+            log::info!("Cleaned up {} orphaned temp converting file(s)", cleaned);
+        }
         let db = Database::open_default()?;
         let recorder = RecorderEngine::new(&settings)?;
         let capabilities = recorder.probe_capabilities()?;

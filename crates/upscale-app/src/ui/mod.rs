@@ -217,7 +217,8 @@ impl eframe::App for UpscaleApp {
 
         self.update_tray_status();
 
-        ctx.request_repaint_after(Duration::from_millis(250));
+        let idle_ms = if self.window_hidden { 1500 } else { 250 };
+        ctx.request_repaint_after(Duration::from_millis(idle_ms));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -282,22 +283,24 @@ fn render_main_layout(
 
     match *active_tab {
         AppTab::Library => {
-            egui::Panel::left("library_sidebar")
-                .exact_size(320.0)
-                .resizable(false)
-                .frame(
-                    egui::Frame::NONE
-                        .fill(BG_SIDEBAR)
-                        .stroke(Stroke::new(1.0, HAIRLINE))
-                        .inner_margin(16.0),
-                )
-                .show(ui, |ui| {
-                    let mut changed = false;
-                    draw_library_panel(ui, coord, filter, search, selected, &mut changed);
-                    if changed {
-                        player.unload();
-                    }
-                });
+            if !timeline.sidebar_collapsed {
+                egui::Panel::left("library_sidebar")
+                    .exact_size(320.0)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(BG_SIDEBAR)
+                            .stroke(Stroke::new(1.0, HAIRLINE))
+                            .inner_margin(16.0),
+                    )
+                    .show(ui, |ui| {
+                        let mut changed = false;
+                        draw_library_panel(ui, coord, filter, search, selected, &mut changed);
+                        if changed {
+                            player.unload();
+                        }
+                    });
+            }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(20.0))
@@ -341,10 +344,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Timeline Icon Pins: Ace, Multi-kill, Clutch, Kill, Death, and Bookmark markers now show distinct vector icons directly on the scrubber",
-                "Icon-First Navigation & Filters: icons added to Top Bar tabs and timeline event filters",
-                "Cleaner Interface: removed demo/preview clutter, fake home preview widget, and redundant text across Tracker, Library, and Settings",
-                "Crisp Typography: native Segoe UI / Cascadia Mono stack with symbol fallback",
+                "Minimalist Pill Toast & Mini HUD: slim 1-line Dynamic-Island pill anchored to your active game window (never blocks Killfeed or Minimap)",
+                "Pro Timeline Editor: scroll-wheel Zoom (1x–8x), Quick Round Jump bar (R1..OT), Skip Dead Time playback, and J/K/L/,/./M shortcuts",
+                "Compact 2-Row Player Bar & Collapsible Sidebar: Audio Tracks, Mic Gain, Fast Cut (<1s stream copy), 9:16 Shorts & Discord 10MB/25MB Auto-Fit inside a clean Options drawer",
+                "Near-0% Background CPU: event-driven tray sleep, zero-spin Mini HUD thread, non-blocking delete, and automatic orphaned temp cleanup",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

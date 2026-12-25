@@ -4,25 +4,26 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
-    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, HBITMAP, HDC, HFONT, LOGFONTW, OUT_DEFAULT_PRECIS, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    BLENDFUNCTION, CLIP_DEFAULT_PRECIS, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
+    CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, HBITMAP, HDC, HFONT, LOGFONTW,
+    OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
-    HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXSCREEN, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage,
-    ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    GetForegroundWindow, GetSystemMetrics, HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
-const TOAST_W: i32 = 360;
-const TOAST_H: i32 = 72;
-const HUD_W: i32 = 178;
-const HUD_H: i32 = 30;
+const TOAST_W: i32 = 308;
+const TOAST_H: i32 = 38;
+const HUD_W: i32 = 138;
+const HUD_H: i32 = 28;
 
 #[link(name = "winmm")]
 unsafe extern "system" {
@@ -149,6 +150,30 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Returns `(left, top, width, height)` of the active fullscreen/borderless window,
+/// falling back to the primary monitor when no large window is focused.
+fn active_viewport_rect() -> (i32, i32, i32, i32) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let mut rc = RECT::default();
+            if GetClientRect(fg, &mut rc).is_ok() {
+                let w = rc.right - rc.left;
+                let h = rc.bottom - rc.top;
+                if w >= 640 && h >= 480 {
+                    let mut origin = POINT { x: 0, y: 0 };
+                    if ClientToScreen(fg, &mut origin).as_bool() {
+                        return (origin.x, origin.y, w, h);
+                    }
+                }
+            }
+        }
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(800);
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(600);
+        (0, 0, sw, sh)
+    }
+}
+
 fn create_dib(hdc: HDC, w: i32, h: i32) -> Option<(HBITMAP, *mut u8)> {
     let mut bmi = BITMAPINFO::default();
     bmi.bmiHeader = BITMAPINFOHEADER {
@@ -198,13 +223,13 @@ fn pump_messages() {
 fn kind_color(kind: ToastKind) -> (u8, u8, u8) {
     match kind {
         ToastKind::RecordingStarted => (255, 70, 85),
-        ToastKind::RecordingSaved => (43, 217, 138),
-        ToastKind::Bookmark | ToastKind::Warning => (245, 183, 66),
+        ToastKind::RecordingSaved => (46, 222, 142),
+        ToastKind::Bookmark | ToastKind::Warning => (245, 187, 68),
     }
 }
 
 #[inline]
-fn rounded_rect_coverage(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
+fn pill_coverage(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
     let cx = w * 0.5;
     let cy = h * 0.5;
     let dx = (px + 0.5 - cx).abs() - (cx - r);
@@ -217,8 +242,7 @@ fn paint_toast_bitmap(
     out_bits: *mut u8,
     text_bits: *mut u8,
     text_dc: HDC,
-    title_font: HFONT,
-    sub_font: HFONT,
+    font: HFONT,
     kind: ToastKind,
     title: &str,
     subtitle: &str,
@@ -228,42 +252,31 @@ fn paint_toast_bitmap(
     let len = w * h * 4;
     let (ar, ag, ab) = kind_color(kind);
 
+    let line = if subtitle.trim().is_empty() {
+        title.to_string()
+    } else {
+        format!("{}  ·  {}", title, subtitle)
+    };
+
     unsafe {
         std::ptr::write_bytes(text_bits, 0, len);
         let _ = SetBkMode(text_dc, TRANSPARENT);
         let _ = SetTextColor(text_dc, COLORREF(0x00FF_FFFF));
 
-        let mut title_u16: Vec<u16> = title.encode_utf16().collect();
-        let mut title_rc = RECT {
-            left: 58,
-            top: 14,
+        let mut text_u16: Vec<u16> = line.encode_utf16().collect();
+        let mut rc = RECT {
+            left: 34,
+            top: 0,
             right: TOAST_W - 16,
-            bottom: 36,
+            bottom: TOAST_H,
         };
-        let old_f = SelectObject(text_dc, title_font.into());
-        if !title_u16.is_empty() {
+        let old_f = SelectObject(text_dc, font.into());
+        if !text_u16.is_empty() {
             let _ = DrawTextW(
                 text_dc,
-                &mut title_u16,
-                &mut title_rc,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-            );
-        }
-
-        let mut sub_u16: Vec<u16> = subtitle.encode_utf16().collect();
-        let mut sub_rc = RECT {
-            left: 58,
-            top: 38,
-            right: TOAST_W - 16,
-            bottom: 58,
-        };
-        SelectObject(text_dc, sub_font.into());
-        if !sub_u16.is_empty() {
-            let _ = DrawTextW(
-                text_dc,
-                &mut sub_u16,
-                &mut sub_rc,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                &mut text_u16,
+                &mut rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
         }
         SelectObject(text_dc, old_f);
@@ -274,6 +287,9 @@ fn paint_toast_bitmap(
 
     let wf = TOAST_W as f32;
     let hf = TOAST_H as f32;
+    let radius = hf * 0.5;
+    let icon_cx = 19.0f32;
+    let icon_cy = hf * 0.5;
 
     for y in 0..h {
         let yf = y as f32 + 0.5;
@@ -281,7 +297,7 @@ fn paint_toast_bitmap(
             let xf = x as f32 + 0.5;
             let idx = (y * w + x) * 4;
 
-            let cov = rounded_rect_coverage(x as f32, y as f32, wf, hf, 12.0);
+            let cov = pill_coverage(x as f32, y as f32, wf, hf, radius);
             if cov <= 0.001 {
                 out_slice[idx] = 0;
                 out_slice[idx + 1] = 0;
@@ -290,82 +306,71 @@ fn paint_toast_bitmap(
                 continue;
             }
 
-            let mut r = 17.0f32;
-            let mut g = 19.0f32;
-            let mut b = 25.0f32;
-            let card_alpha = (cov * 248.0).clamp(0.0, 255.0);
+            let mut r = 14.0f32;
+            let mut g = 16.0f32;
+            let mut b = 22.0f32;
 
-            let inner = rounded_rect_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, 11.0);
-            let is_border = (cov - inner).clamp(0.0, 1.0);
-            let on_edge = x < 2 || x + 2 >= w || y < 2 || y + 2 >= h;
-            if is_border > 0.05 || on_edge {
-                let border_mix = if on_edge { 0.10 } else { is_border * 0.14 };
-                r = r + (255.0 - r) * border_mix;
-                g = g + (255.0 - g) * border_mix;
-                b = b + (255.0 - b) * border_mix;
+            let inner = pill_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, radius - 1.0);
+            let border = (cov - inner).clamp(0.0, 1.0);
+            if border > 0.02 {
+                let mix = border * 0.16;
+                r += (255.0 - r) * mix;
+                g += (255.0 - g) * mix;
+                b += (255.0 - b) * mix;
             }
 
-            if (10.0..=13.0).contains(&xf) && (18.0..=54.0).contains(&yf) {
-                let pill_a = ((xf - 10.0).min(13.0 - xf).clamp(0.0, 1.0) * 1.5).clamp(0.0, 1.0);
-                r = r + (ar as f32 - r) * pill_a;
-                g = g + (ag as f32 - g) * pill_a;
-                b = b + (ab as f32 - b) * pill_a;
-            }
-
-            let dx = xf - 34.0;
-            let dy = yf - 36.0;
+            // Minimal status glyph on the left
+            let dx = xf - icon_cx;
+            let dy = yf - icon_cy;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 13.5 {
-                let disc_a = (13.5 - dist).clamp(0.0, 1.0);
-                r = r + (27.0 - r) * disc_a;
-                g = g + (31.0 - g) * disc_a;
-                b = b + (43.0 - b) * disc_a;
-                if dist >= 12.2 {
-                    r = r + (ar as f32 - r) * 0.32;
-                    g = g + (ag as f32 - g) * 0.32;
-                    b = b + (ab as f32 - b) * 0.32;
+            if dist <= 8.5 {
+                let glow = ((8.5 - dist) / 8.5).powi(2) * 0.24;
+                r += (ar as f32 - r) * glow;
+                g += (ag as f32 - g) * glow;
+                b += (ab as f32 - b) * glow;
+            }
+            match kind {
+                ToastKind::Bookmark => {
+                    let manh = dx.abs() + dy.abs();
+                    let a = (4.6 - manh).clamp(0.0, 1.0);
+                    if a > 0.0 {
+                        r += (ar as f32 - r) * a;
+                        g += (ag as f32 - g) * a;
+                        b += (ab as f32 - b) * a;
+                    }
+                }
+                ToastKind::RecordingSaved => {
+                    let c1 = ((dx + 1.8) + (dy - 1.8)).abs();
+                    let c2 = ((dx - 1.2) - (dy + 1.2)).abs();
+                    let left = dx >= -4.2 && dx <= -0.3 && dy >= -1.2 && dy <= 3.0 && c1 <= 2.0;
+                    let right = dx >= -1.0 && dx <= 4.6 && dy >= -3.8 && dy <= 3.0 && c2 <= 2.0;
+                    if left || right {
+                        r = ar as f32;
+                        g = ag as f32;
+                        b = ab as f32;
+                    }
+                }
+                ToastKind::RecordingStarted | ToastKind::Warning => {
+                    let a = (4.0 - dist).clamp(0.0, 1.0);
+                    if a > 0.0 {
+                        r += (ar as f32 - r) * a;
+                        g += (ag as f32 - g) * a;
+                        b += (ab as f32 - b) * a;
+                    }
                 }
             }
 
-            if kind == ToastKind::Bookmark {
-                let manh = dx.abs() + dy.abs();
-                let d_alpha = (5.5 - manh).clamp(0.0, 1.0);
-                if d_alpha > 0.0 {
-                    r = r + (ar as f32 - r) * d_alpha;
-                    g = g + (ag as f32 - g) * d_alpha;
-                    b = b + (ab as f32 - b) * d_alpha;
-                }
-            } else if kind == ToastKind::RecordingSaved {
-                let c1 = ((dx + 2.0) + (dy - 2.0)).abs();
-                let c2 = ((dx - 1.5) - (dy + 1.5)).abs();
-                let in_left = dx >= -4.8 && dx <= -0.5 && dy >= -1.5 && dy <= 3.5 && c1 <= 2.4;
-                let in_right = dx >= -1.2 && dx <= 5.2 && dy >= -4.5 && dy <= 3.5 && c2 <= 2.4;
-                if in_left || in_right {
-                    r = ar as f32;
-                    g = ag as f32;
-                    b = ab as f32;
-                }
-            } else {
-                let core_alpha = (4.8 - dist).clamp(0.0, 1.0);
-                if core_alpha > 0.0 {
-                    r = r + (ar as f32 - r) * core_alpha;
-                    g = g + (ag as f32 - g) * core_alpha;
-                    b = b + (ab as f32 - b) * core_alpha;
-                }
-            }
-
-            let mask = text_slice[idx].max(text_slice[idx + 1]).max(text_slice[idx + 2]) as f32 / 255.0;
+            let mask = text_slice[idx]
+                .max(text_slice[idx + 1])
+                .max(text_slice[idx + 2]) as f32
+                / 255.0;
             if mask > 0.0 {
-                let (tr, tg, tb) = if y < 37 {
-                    (245.0f32, 247.0f32, 250.0f32)
-                } else {
-                    (158.0f32, 167.0f32, 184.0f32)
-                };
-                r = r + (tr - r) * mask;
-                g = g + (tg - g) * mask;
-                b = b + (tb - b) * mask;
+                r += (242.0 - r) * mask;
+                g += (245.0 - g) * mask;
+                b += (250.0 - b) * mask;
             }
 
+            let card_alpha = (cov * 232.0).clamp(0.0, 255.0);
             let a_norm = card_alpha / 255.0;
             out_slice[idx] = (b * a_norm).clamp(0.0, 255.0) as u8;
             out_slice[idx + 1] = (g * a_norm).clamp(0.0, 255.0) as u8;
@@ -378,10 +383,10 @@ fn paint_toast_bitmap(
 fn build_toast_wav(kind: ToastKind) -> Vec<u8> {
     let sample_rate = 22050u32;
     let notes: &[(f32, f32)] = match kind {
-        ToastKind::RecordingStarted => &[(523.25, 0.08), (659.25, 0.11)],
-        ToastKind::RecordingSaved => &[(587.33, 0.07), (880.0, 0.12)],
-        ToastKind::Bookmark => &[(783.99, 0.09)],
-        ToastKind::Warning => &[(392.0, 0.08), (329.63, 0.11)],
+        ToastKind::RecordingStarted => &[(523.25, 0.07), (659.25, 0.09)],
+        ToastKind::RecordingSaved => &[(587.33, 0.06), (880.0, 0.10)],
+        ToastKind::Bookmark => &[(783.99, 0.08)],
+        ToastKind::Warning => &[(392.0, 0.07), (329.63, 0.09)],
     };
 
     let mut samples: Vec<i16> = Vec::new();
@@ -394,8 +399,8 @@ fn build_toast_wav(kind: ToastKind) -> Vec<u8> {
             let decay = ((1.0 - progress) / 0.88).clamp(0.0, 1.0).powf(1.4);
             let env = attack * decay;
             let wave = (2.0 * std::f32::consts::PI * freq * t).sin()
-                + 0.22 * (2.0 * std::f32::consts::PI * (freq * 2.0) * t).sin();
-            let s = (wave * env * 4200.0).clamp(-32000.0, 32000.0) as i16;
+                + 0.2 * (2.0 * std::f32::consts::PI * (freq * 2.0) * t).sin();
+            let s = (wave * env * 3600.0).clamp(-32000.0, 32000.0) as i16;
             samples.push(s);
         }
     }
@@ -422,12 +427,18 @@ fn build_toast_wav(kind: ToastKind) -> Vec<u8> {
     wav
 }
 
-fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8, first_frame: bool) {
+fn push_layered(
+    hwnd: HWND,
+    mem_dc: HDC,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    alpha: u8,
+    raise_topmost: bool,
+) {
     let pt_dst = POINT { x, y };
-    let sz = SIZE {
-        cx: TOAST_W,
-        cy: TOAST_H,
-    };
+    let sz = SIZE { cx: w, cy: h };
     let pt_src = POINT { x: 0, y: 0 };
     let blend = BLENDFUNCTION {
         BlendOp: AC_SRC_OVER as u8,
@@ -436,7 +447,7 @@ fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8, first_frame:
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     unsafe {
-        if first_frame {
+        if raise_topmost {
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),
@@ -502,18 +513,25 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     let mem_dc = unsafe { CreateCompatibleDC(None) };
     let text_dc = unsafe { CreateCompatibleDC(None) };
     let Some((out_bmp, out_bits)) = create_dib(mem_dc, TOAST_W, TOAST_H) else {
-        let _ = unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DeleteDC(mem_dc);
+            let _ = DeleteDC(text_dc);
+            let _ = DestroyWindow(hwnd);
+        }
         return;
     };
     let Some((text_bmp, text_bits)) = create_dib(text_dc, TOAST_W, TOAST_H) else {
-        let _ = unsafe { DeleteObject(out_bmp.into()) };
-        let _ = unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DeleteObject(out_bmp.into());
+            let _ = DeleteDC(mem_dc);
+            let _ = DeleteDC(text_dc);
+            let _ = DestroyWindow(hwnd);
+        }
         return;
     };
     let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
     let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
-    let title_font = create_font("Segoe UI Semibold", -16, 600);
-    let sub_font = create_font("Consolas", -13, 400);
+    let font = create_font("Segoe UI Semibold", -14, 600);
 
     let mut active_wav: Vec<u8>;
 
@@ -548,16 +566,16 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 out_bits,
                 text_bits,
                 text_dc,
-                title_font,
-                sub_font,
+                font,
                 current.0,
                 &current.1,
                 &current.2,
             );
 
-            let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
-            let base_x = (screen_w - TOAST_W - 24).max(12);
-            let y = 20;
+            // Dock top-center of active viewport (never overlaps Valorant killfeed or minimap)
+            let (vp_x, vp_y, vp_w, _) = active_viewport_rect();
+            let x = vp_x + ((vp_w - TOAST_W) / 2).max(12);
+            let base_y = vp_y + 14;
             let started = Instant::now();
             let mut first_frame = true;
             let mut last_pushed: Option<(i32, u8)> = None;
@@ -584,30 +602,30 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 }
 
                 let ms = started.elapsed().as_millis() as f32;
-                if ms >= 3400.0 {
+                if ms >= 2420.0 {
                     break;
                 }
 
-                let (x, alpha) = if ms < 140.0 {
-                    let t = ms / 140.0;
+                let (y, alpha) = if ms < 110.0 {
+                    let t = ms / 110.0;
                     let ease = 1.0 - (1.0 - t).powi(3);
-                    (base_x + ((1.0 - ease) * 14.0) as i32, (ease * 255.0) as u8)
-                } else if ms < 3100.0 {
-                    (base_x, 255)
+                    (base_y - ((1.0 - ease) * 8.0) as i32, (ease * 255.0) as u8)
+                } else if ms < 2200.0 {
+                    (base_y, 255)
                 } else {
-                    let t = ((ms - 3100.0) / 300.0).clamp(0.0, 1.0);
-                    (base_x, ((1.0 - t) * 255.0) as u8)
+                    let t = ((ms - 2200.0) / 220.0).clamp(0.0, 1.0);
+                    (base_y - (t * 4.0) as i32, ((1.0 - t) * 255.0) as u8)
                 };
 
-                if last_pushed != Some((x, alpha)) {
-                    push_layered(hwnd, mem_dc, x, y, alpha, first_frame);
-                    last_pushed = Some((x, alpha));
+                if last_pushed != Some((y, alpha)) {
+                    push_layered(hwnd, mem_dc, x, y, TOAST_W, TOAST_H, alpha, first_frame);
+                    last_pushed = Some((y, alpha));
                     first_frame = false;
                 }
-                std::thread::sleep(Duration::from_millis(if ms < 140.0 || ms >= 3100.0 {
+                std::thread::sleep(Duration::from_millis(if ms < 110.0 || ms >= 2200.0 {
                     16
                 } else {
-                    50
+                    60
                 }));
             }
 
@@ -621,8 +639,7 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     unsafe {
         SelectObject(mem_dc, old_out);
         SelectObject(text_dc, old_text);
-        let _ = DeleteObject(title_font.into());
-        let _ = DeleteObject(sub_font.into());
+        let _ = DeleteObject(font.into());
         let _ = DeleteObject(out_bmp.into());
         let _ = DeleteObject(text_bmp.into());
         let _ = DeleteDC(mem_dc);
@@ -655,8 +672,8 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title_w.as_ptr()),
             WS_POPUP,
-            20,
-            20,
+            14,
+            14,
             HUD_W,
             HUD_H,
             None,
@@ -671,21 +688,37 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
     let mem_dc = unsafe { CreateCompatibleDC(None) };
     let text_dc = unsafe { CreateCompatibleDC(None) };
     let Some((out_bmp, out_bits)) = create_dib(mem_dc, HUD_W, HUD_H) else {
-        let _ = unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DeleteDC(mem_dc);
+            let _ = DeleteDC(text_dc);
+            let _ = DestroyWindow(hwnd);
+        }
         return;
     };
     let Some((text_bmp, text_bits)) = create_dib(text_dc, HUD_W, HUD_H) else {
-        let _ = unsafe { DeleteObject(out_bmp.into()) };
-        let _ = unsafe { DestroyWindow(hwnd) };
+        unsafe {
+            let _ = DeleteObject(out_bmp.into());
+            let _ = DeleteDC(mem_dc);
+            let _ = DeleteDC(text_dc);
+            let _ = DestroyWindow(hwnd);
+        }
         return;
     };
     let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
     let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
-    let hud_font = create_font("Consolas", -14, 700);
+    let hud_font = create_font("Cascadia Mono", -13, 600);
     let mut visible = false;
 
     loop {
-        match rx.recv_timeout(Duration::from_millis(80)) {
+        // Sleep completely when hidden (0% CPU); poll messages only while visible
+        let recv_res = if visible {
+            rx.recv_timeout(Duration::from_millis(120))
+        } else {
+            rx.recv()
+                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+        };
+
+        match recv_res {
             Ok(HudCommand::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 break;
             }
@@ -701,7 +734,8 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
                 }
                 if let Some((pulse_on, elapsed_str)) = state {
                     paint_hud_bitmap(out_bits, text_bits, text_dc, hud_font, pulse_on, &elapsed_str);
-                    if !visible {
+                    let just_shown = !visible;
+                    if just_shown {
                         unsafe {
                             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
                                 hwnd,
@@ -710,40 +744,17 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
                         }
                         visible = true;
                     }
-                    let pt_dst = POINT { x: 20, y: 20 };
-                    let sz = SIZE {
-                        cx: HUD_W,
-                        cy: HUD_H,
-                    };
-                    let pt_src = POINT { x: 0, y: 0 };
-                    let blend = BLENDFUNCTION {
-                        BlendOp: AC_SRC_OVER as u8,
-                        BlendFlags: 0,
-                        SourceConstantAlpha: 235,
-                        AlphaFormat: AC_SRC_ALPHA as u8,
-                    };
-                    unsafe {
-                        let _ = SetWindowPos(
-                            hwnd,
-                            Some(HWND_TOPMOST),
-                            20,
-                            20,
-                            0,
-                            0,
-                            SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                        );
-                        let _ = UpdateLayeredWindow(
-                            hwnd,
-                            None,
-                            Some(&pt_dst),
-                            Some(&sz),
-                            Some(mem_dc),
-                            Some(&pt_src),
-                            COLORREF(0),
-                            Some(&blend),
-                            ULW_ALPHA,
-                        );
-                    }
+                    let (vp_x, vp_y, _, _) = active_viewport_rect();
+                    push_layered(
+                        hwnd,
+                        mem_dc,
+                        vp_x + 14,
+                        vp_y + 14,
+                        HUD_W,
+                        HUD_H,
+                        232,
+                        just_shown,
+                    );
                 } else if visible {
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, SW_HIDE);
@@ -779,25 +790,24 @@ fn paint_hud_bitmap(
     let w = HUD_W as usize;
     let h = HUD_H as usize;
     let len = w * h * 4;
-    let label = elapsed_str;
 
     unsafe {
         std::ptr::write_bytes(text_bits, 0, len);
         let _ = SetBkMode(text_dc, TRANSPARENT);
         let _ = SetTextColor(text_dc, COLORREF(0x00FF_FFFF));
-        let mut label_u16: Vec<u16> = label.encode_utf16().collect();
+        let mut label_u16: Vec<u16> = elapsed_str.encode_utf16().collect();
         let mut rc = RECT {
-            left: 28,
-            top: 2,
+            left: 26,
+            top: 0,
             right: HUD_W - 10,
-            bottom: HUD_H - 2,
+            bottom: HUD_H,
         };
         let old_f = SelectObject(text_dc, font.into());
         let _ = DrawTextW(
             text_dc,
             &mut label_u16,
             &mut rc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
         );
         SelectObject(text_dc, old_f);
     }
@@ -806,10 +816,11 @@ fn paint_hud_bitmap(
     let text_slice = unsafe { std::slice::from_raw_parts(text_bits, len) };
     let wf = HUD_W as f32;
     let hf = HUD_H as f32;
+    let radius = hf * 0.5;
     let (dot_r, dot_g, dot_b) = if pulse_on {
         (255.0f32, 70.0f32, 85.0f32)
     } else {
-        (160.0f32, 42.0f32, 54.0f32)
+        (175.0f32, 48.0f32, 60.0f32)
     };
 
     for y in 0..h {
@@ -817,7 +828,7 @@ fn paint_hud_bitmap(
         for x in 0..w {
             let xf = x as f32 + 0.5;
             let idx = (y * w + x) * 4;
-            let cov = rounded_rect_coverage(x as f32, y as f32, wf, hf, 14.0);
+            let cov = pill_coverage(x as f32, y as f32, wf, hf, radius);
             if cov <= 0.001 {
                 out_slice[idx] = 0;
                 out_slice[idx + 1] = 0;
@@ -825,33 +836,38 @@ fn paint_hud_bitmap(
                 out_slice[idx + 3] = 0;
                 continue;
             }
-            let mut r = 12.0f32;
-            let mut g = 14.0f32;
-            let mut b = 19.0f32;
-            let inner = rounded_rect_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, 13.0);
-            let is_border = (cov - inner).clamp(0.0, 1.0);
-            r += (255.0 - r) * is_border * 0.45;
-            g += (70.0 - g) * is_border * 0.45;
-            b += (85.0 - b) * is_border * 0.45;
+            let mut r = 14.0f32;
+            let mut g = 16.0f32;
+            let mut b = 22.0f32;
 
-            let d_dot = ((xf - 16.0).powi(2) + (yf - hf * 0.5).powi(2)).sqrt();
-            if d_dot <= 5.2 {
-                let da = (5.2 - d_dot).clamp(0.0, 1.0);
-                r = r * (1.0 - da) + dot_r * da;
-                g = g * (1.0 - da) + dot_g * da;
-                b = b * (1.0 - da) + dot_b * da;
+            let inner = pill_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, radius - 1.0);
+            let border = (cov - inner).clamp(0.0, 1.0);
+            if border > 0.02 {
+                let mix = border * 0.16;
+                r += (255.0 - r) * mix;
+                g += (255.0 - g) * mix;
+                b += (255.0 - b) * mix;
             }
 
-            let txt_lum =
-                (text_slice[idx] as f32).max(text_slice[idx + 1] as f32).max(text_slice[idx + 2] as f32)
-                    / 255.0;
+            let d_dot = ((xf - 15.0).powi(2) + (yf - radius).powi(2)).sqrt();
+            if d_dot <= 4.2 {
+                let da = (4.2 - d_dot).clamp(0.0, 1.0);
+                r += (dot_r - r) * da;
+                g += (dot_g - g) * da;
+                b += (dot_b - b) * da;
+            }
+
+            let txt_lum = (text_slice[idx] as f32)
+                .max(text_slice[idx + 1] as f32)
+                .max(text_slice[idx + 2] as f32)
+                / 255.0;
             if txt_lum > 0.01 {
-                r = r * (1.0 - txt_lum) + 245.0 * txt_lum;
-                g = g * (1.0 - txt_lum) + 247.0 * txt_lum;
-                b = b * (1.0 - txt_lum) + 250.0 * txt_lum;
+                r += (242.0 - r) * txt_lum;
+                g += (245.0 - g) * txt_lum;
+                b += (250.0 - b) * txt_lum;
             }
 
-            let card_alpha = (cov * 238.0).clamp(0.0, 255.0);
+            let card_alpha = (cov * 228.0).clamp(0.0, 255.0);
             let a_norm = card_alpha / 255.0;
             out_slice[idx] = (b * a_norm).clamp(0.0, 255.0) as u8;
             out_slice[idx + 1] = (g * a_norm).clamp(0.0, 255.0) as u8;

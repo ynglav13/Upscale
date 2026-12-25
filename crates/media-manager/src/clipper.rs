@@ -154,6 +154,8 @@ pub struct ClipExportOptions {
     pub vertical_9_16: bool,
     pub vertical_mode: VerticalMode,
     pub crossfade: bool,
+    pub fast_cut: bool,
+    pub target_size_mb: Option<f32>,
 }
 
 impl Default for ClipExportOptions {
@@ -167,8 +169,31 @@ impl Default for ClipExportOptions {
             vertical_9_16: false,
             vertical_mode: VerticalMode::BlurBackground,
             crossfade: true,
+            fast_cut: false,
+            target_size_mb: None,
         }
     }
+}
+
+/// Remove orphaned `*.converting.*.mp4` files left behind after an abrupt power loss or crash.
+pub fn cleanup_orphaned_converting_files(recordings_dir: &Path) -> usize {
+    let mut removed = 0usize;
+    let Ok(entries) = std::fs::read_dir(recordings_dir) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.contains(".converting.") && name.ends_with(".mp4")
+            && std::fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 fn vertical_filter_chain(input_label: &str, mode: VerticalMode) -> String {
@@ -462,13 +487,24 @@ pub fn cut_clip_with_options(
     }
 
     let start_sec_f = (start_ms.max(0) as f64) / 1000.0;
+    let dur_sec_f = ((end_ms - start_ms) as f64) / 1000.0;
     let start_sec = format!("{:.3}", start_sec_f);
-    let dur_sec = format!("{:.3}", ((end_ms - start_ms) as f64) / 1000.0);
+    let dur_sec = format!("{:.3}", dur_sec_f);
     let in_str = input_path.to_string_lossy().to_string();
     let out_str = output_mp4.to_string_lossy().to_string();
     let activity = probe_audio_track_activity(ffmpeg_exe, input_path, start_sec_f, opts);
     let audio_plan = resolve_audio_plan(&activity, opts);
     let (audio_filter, audio_map) = build_audio_filter_and_map_for_plan(0, &audio_plan);
+
+    // Fast Cut: zero re-encode (<1s) when keeping original 16:9 video and single unmodified audio stream
+    if opts.fast_cut
+        && !opts.vertical_9_16
+        && opts.target_size_mb.is_none()
+        && audio_filter.is_none()
+        && cut_clip_stream_copy(ffmpeg_exe, input_path, output_mp4, start_ms, end_ms).is_ok()
+    {
+        return Ok(());
+    }
 
     let mut filter_parts = Vec::new();
     let video_map = if opts.vertical_9_16 {
@@ -480,6 +516,18 @@ pub fn cut_clip_with_options(
     if let Some(af) = audio_filter {
         filter_parts.push(af);
     }
+
+    // Target bitrate for Discord Auto-Fit (e.g. 9.5 MB for Free, 24 MB for Nitro)
+    let audio_kbps: u32 = if opts.target_size_mb.is_some_and(|mb| mb <= 12.0) {
+        128
+    } else {
+        192
+    };
+    let target_video_kbps: Option<u32> = opts.target_size_mb.map(|mb| {
+        let total_kbits = (mb as f64) * 8_000.0 * 0.90;
+        let total_kbps = total_kbits / dur_sec_f.max(1.0);
+        (total_kbps - audio_kbps as f64).clamp(350.0, 20_000.0) as u32
+    });
 
     for encoder in ["h264_nvenc", "libx264"] {
         let mut args = vec![
@@ -504,7 +552,12 @@ pub fn cut_clip_with_options(
         if !audio_map.is_empty() {
             args.push("-map".to_string());
             args.push(audio_map.clone());
-            args.extend(["-c:a".to_string(), "aac".to_string(), "-b:a".to_string(), "192k".to_string()]);
+            args.extend([
+                "-c:a".to_string(),
+                "aac".to_string(),
+                "-b:a".to_string(),
+                format!("{}k", audio_kbps),
+            ]);
         }
         args.extend(["-avoid_negative_ts".to_string(), "make_zero".to_string()]);
         if encoder == "h264_nvenc" {
@@ -517,15 +570,31 @@ pub fn cut_clip_with_options(
                 "high".to_string(),
                 "-bf".to_string(),
                 "0".to_string(),
-                "-rc".to_string(),
-                "vbr".to_string(),
-                "-cq".to_string(),
-                "19".to_string(),
-                "-b:v".to_string(),
-                "0".to_string(),
-                "-pix_fmt".to_string(),
-                "yuv420p".to_string(),
             ]);
+            if let Some(vkbps) = target_video_kbps {
+                let maxrate = (vkbps as f32 * 1.15) as u32;
+                let bufsize = vkbps * 2;
+                args.extend([
+                    "-rc".to_string(),
+                    "vbr".to_string(),
+                    "-b:v".to_string(),
+                    format!("{}k", vkbps),
+                    "-maxrate".to_string(),
+                    format!("{}k", maxrate),
+                    "-bufsize".to_string(),
+                    format!("{}k", bufsize),
+                ]);
+            } else {
+                args.extend([
+                    "-rc".to_string(),
+                    "vbr".to_string(),
+                    "-cq".to_string(),
+                    "19".to_string(),
+                    "-b:v".to_string(),
+                    "0".to_string(),
+                ]);
+            }
+            args.extend(["-pix_fmt".to_string(), "yuv420p".to_string()]);
         } else {
             args.extend([
                 "-c:v".to_string(),
@@ -536,11 +605,22 @@ pub fn cut_clip_with_options(
                 "high".to_string(),
                 "-bf".to_string(),
                 "0".to_string(),
-                "-crf".to_string(),
-                "19".to_string(),
-                "-pix_fmt".to_string(),
-                "yuv420p".to_string(),
             ]);
+            if let Some(vkbps) = target_video_kbps {
+                let maxrate = (vkbps as f32 * 1.15) as u32;
+                let bufsize = vkbps * 2;
+                args.extend([
+                    "-b:v".to_string(),
+                    format!("{}k", vkbps),
+                    "-maxrate".to_string(),
+                    format!("{}k", maxrate),
+                    "-bufsize".to_string(),
+                    format!("{}k", bufsize),
+                ]);
+            } else {
+                args.extend(["-crf".to_string(), "19".to_string()]);
+            }
+            args.extend(["-pix_fmt".to_string(), "yuv420p".to_string()]);
         }
         args.extend(["-movflags".to_string(), "+faststart".to_string(), out_str.clone()]);
         if silent_cmd(ffmpeg_exe)
