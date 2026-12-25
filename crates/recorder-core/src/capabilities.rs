@@ -95,8 +95,7 @@ pub fn probe_capabilities(context: &ObsContext) -> Result<SystemCapabilities> {
             }
             "noise_suppress_filter_v2" | "nvafx_filter" | "nvidia_audio_effects_filter" => {
                 mic_filters.obs_filters_loaded = true;
-                if let Ok(defaults) = ft.default_settings_mut()
-                    && let Ok(schema) = ft.settings_schema_for(&defaults)
+                if let Ok(schema) = ft.settings_schema()
                     && let Some(prop) = schema.property("method")
                     && let PropertyKind::List { items, .. } = &prop.kind
                 {
