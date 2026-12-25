@@ -141,6 +141,10 @@ impl RecorderEngine {
         } else {
             fallback_window.cloned().or_else(find_valorant_window)
         };
+        log::info!(
+            "recorder[1/8]: target_window={:?}",
+            target_window.as_ref().map(|w| (&w.exe_name, w.width, w.height))
+        );
 
         let (base_w, base_h) = target_window
             .as_ref()
@@ -155,6 +159,7 @@ impl RecorderEngine {
         }
 
         if self.current_video_cfg != (out_w, out_h, fps) {
+            log::info!("recorder[2/8]: reset_video {}x{}@{}fps", out_w, out_h, fps);
             let ovi = ObsVideoInfoBuilder::new()
                 .base_width(out_w)
                 .base_height(out_h)
@@ -211,6 +216,7 @@ impl RecorderEngine {
         );
 
         if let Some(win) = &target_window {
+            log::info!("recorder[3/8]: adding WGC window capture ({})", win.obs_id);
             let builder = self
                 .context
                 .source_builder::<WindowCaptureSourceBuilder, _>(format!(
@@ -231,6 +237,7 @@ impl RecorderEngine {
                 .build_with_fallback(&scene_item)?;
             scene_item.set_transform_info(&transform)?;
 
+            log::info!("recorder[4/8]: adding game/discord audio (mode={:?})", audio_mode);
             if capture_per_process {
                 // Dedicated WASAPI Application Audio Capture (wasapi_process_output_capture)
                 // is far more reliable for Valorant than window_capture's BETA capture_audio flag.
@@ -278,6 +285,7 @@ impl RecorderEngine {
 
             capture_source_label = format!("WGC Window ({})", win.exe_name);
         } else {
+            log::info!("recorder[3/8]: adding WGC monitor capture");
             let monitor = MonitorCaptureSourceBuilder::get_monitors()?
                 .into_iter()
                 .next();
@@ -300,6 +308,7 @@ impl RecorderEngine {
                 .build_with_fallback(&scene_item)?;
             scene_item.set_transform_info(&transform)?;
 
+            log::info!("recorder[4/8]: adding desktop audio");
             add_desktop_audio(
                 &self.context,
                 &mut scene,
@@ -310,6 +319,11 @@ impl RecorderEngine {
             capture_source_label = "WGC Display".to_string();
         }
 
+        log::info!(
+            "recorder[5/8]: adding mic audio (enabled={} filter={:?})",
+            settings.audio.record_microphone,
+            settings.audio.mic_filter_mode
+        );
         let _has_mic = if settings.audio.record_microphone {
             add_mic_audio(
                 &mut self.context,
@@ -325,9 +339,11 @@ impl RecorderEngine {
             false
         };
 
+        log::info!("recorder[6/8]: creating video encoder ({:?})", settings.video.codec);
         let (video_encoder, encoder_id) =
             create_configured_video_encoder(&self.context, &settings.video)?;
 
+        log::info!("recorder[7/8]: creating 5 AAC encoders (video={})", encoder_id);
         let caps = self.context.capabilities()?;
         let aac_type = caps
             .select_audio_encoder()
@@ -397,6 +413,7 @@ impl RecorderEngine {
         let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
             self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window)?;
 
+        log::info!("recorder[8/8]: building & starting ffmpeg_muxer ({})", output_path.display());
         let caps = self.context.capabilities()?;
         let output_type = caps
             .outputs()
@@ -419,6 +436,7 @@ impl RecorderEngine {
 
         let built = pipeline.build()?;
         built.start()?;
+        log::info!("recorder: ffmpeg_muxer started OK");
 
         let info = RecordingSessionInfo {
             output_path: output_path.to_path_buf(),

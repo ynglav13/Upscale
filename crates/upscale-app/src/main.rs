@@ -40,8 +40,10 @@ fn append_crash_log(text: &str) {
 }
 
 #[cfg(target_os = "windows")]
-unsafe extern "system" fn seh_crash_handler(
+unsafe fn log_native_exception(
+    kind: &str,
     info: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+    only_fatal: bool,
 ) -> i32 {
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::Diagnostics::Debug::EXCEPTION_CONTINUE_SEARCH;
@@ -59,6 +61,21 @@ unsafe extern "system" fn seh_crash_handler(
         let rec = unsafe { (*info).ExceptionRecord };
         if !rec.is_null() {
             code = unsafe { (*rec).ExceptionCode.0 as u32 };
+            if only_fatal {
+                let is_fatal = matches!(
+                    code,
+                    0xC000_0005 // ACCESS_VIOLATION
+                    | 0xC000_001D // ILLEGAL_INSTRUCTION
+                    | 0xC000_00FD // STACK_OVERFLOW
+                    | 0xC000_0409 // STACK_BUFFER_OVERRUN / FAST_FAIL
+                    | 0xC000_0094 // INT_DIVIDE_BY_ZERO
+                    | 0xC000_0096 // PRIV_INSTRUCTION
+                    | 0xC000_0374 // STATUS_HEAP_CORRUPTION
+                );
+                if !is_fatal {
+                    return EXCEPTION_CONTINUE_SEARCH;
+                }
+            }
             addr = unsafe { (*rec).ExceptionAddress as usize };
             let mut hmod = HMODULE::default();
             let got = unsafe {
@@ -82,7 +99,8 @@ unsafe extern "system" fn seh_crash_handler(
     }
 
     let report = format!(
-        "\n=== NATIVE CRASH v{} ({}) ===\nExceptionCode: 0x{:08X}\nAddress: 0x{:016X}\nModule: {}\n",
+        "\n=== {} v{} ({}) ===\nExceptionCode: 0x{:08X}\nAddress: 0x{:016X}\nModule: {}\n",
+        kind,
         env!("CARGO_PKG_VERSION"),
         chrono::Utc::now().to_rfc3339(),
         code,
@@ -91,6 +109,20 @@ unsafe extern "system" fn seh_crash_handler(
     );
     append_crash_log(&report);
     EXCEPTION_CONTINUE_SEARCH
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn seh_crash_handler(
+    info: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    unsafe { log_native_exception("SEH CRASH", info, false) }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn veh_crash_handler(
+    info: *mut windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    unsafe { log_native_exception("VEH FATAL CRASH", info as *const _, true) }
 }
 
 fn install_crash_and_log_handlers() {
@@ -123,6 +155,10 @@ fn install_crash_and_log_handlers() {
 
     #[cfg(target_os = "windows")]
     unsafe {
+        windows::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(
+            1,
+            Some(veh_crash_handler),
+        );
         windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(
             seh_crash_handler,
         ));
