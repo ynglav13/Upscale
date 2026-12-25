@@ -16,11 +16,138 @@ use anyhow::Result;
 use app_config::AppSettings;
 use coordinator::Coordinator;
 use recorder_core::RecorderEngine;
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+fn crash_log_path() -> PathBuf {
+    app_config::app_data_dir().join("crash.log")
+}
+
+fn append_crash_log(text: &str) {
+    let path = crash_log_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(text.as_bytes());
+        let _ = f.flush();
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn seh_crash_handler(
+    info: *const windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS,
+) -> i32 {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::Diagnostics::Debug::EXCEPTION_CONTINUE_SEARCH;
+    use windows::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+    use windows::core::PCWSTR;
+
+    let mut code = 0u32;
+    let mut addr = 0usize;
+    let mut module_desc = String::from("<unknown>");
+
+    if !info.is_null() {
+        let rec = unsafe { (*info).ExceptionRecord };
+        if !rec.is_null() {
+            code = unsafe { (*rec).ExceptionCode.0 as u32 };
+            addr = unsafe { (*rec).ExceptionAddress as usize };
+            let mut hmod = HMODULE::default();
+            let got = unsafe {
+                GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                        | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    PCWSTR(addr as *const u16),
+                    &mut hmod,
+                )
+            };
+            if got.is_ok() && !hmod.0.is_null() {
+                let mut buf = [0u16; 512];
+                let len = unsafe { GetModuleFileNameW(Some(hmod), &mut buf) } as usize;
+                if len > 0 {
+                    let mod_path = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+                    let offset = addr.saturating_sub(hmod.0 as usize);
+                    module_desc = format!("{} + 0x{:X}", mod_path, offset);
+                }
+            }
+        }
+    }
+
+    let report = format!(
+        "\n=== NATIVE CRASH v{} ({}) ===\nExceptionCode: 0x{:08X}\nAddress: 0x{:016X}\nModule: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        chrono::Utc::now().to_rfc3339(),
+        code,
+        addr,
+        module_desc,
+    );
+    append_crash_log(&report);
+    EXCEPTION_CONTINUE_SEARCH
+}
+
+fn install_crash_and_log_handlers() {
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let tname = thread.name().unwrap_or("<unnamed>");
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_string());
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "<non-string panic>".to_string()
+        };
+        let bt = std::backtrace::Backtrace::force_capture();
+        let report = format!(
+            "\n=== RUST PANIC v{} ({}) ===\nThread: {}\nLocation: {}\nMessage: {}\nBacktrace:\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            chrono::Utc::now().to_rfc3339(),
+            tname,
+            loc,
+            payload,
+            bt,
+        );
+        append_crash_log(&report);
+    }));
+
+    #[cfg(target_os = "windows")]
+    unsafe {
+        windows::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(
+            seh_crash_handler,
+        ));
+    }
+
+    // Write runtime logs to %LOCALAPPDATA%\Upscale\upscale.log so GUI builds always keep breadcrumbs.
+    let log_path = app_config::app_data_dir().join("upscale.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut builder =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
+    if let Ok(file) = std::fs::File::create(&log_path) {
+        builder.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    builder.init();
+    log::info!(
+        "Upscale v{} starting (log={})",
+        env!("CARGO_PKG_VERSION"),
+        log_path.display()
+    );
+}
+
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    install_crash_and_log_handlers();
     updater::cleanup_old_exe_on_startup();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
