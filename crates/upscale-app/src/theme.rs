@@ -4,32 +4,32 @@ use egui::{
 };
 use std::sync::Arc;
 
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(8, 9, 12);
-pub const BG_PAGE: Color32 = Color32::from_rgb(14, 16, 21);
-pub const BG_CARD: Color32 = Color32::from_rgb(21, 24, 33);
-pub const BG_RAISED: Color32 = Color32::from_rgb(30, 34, 46);
-pub const BG_HOVER: Color32 = Color32::from_rgb(39, 45, 60);
+pub const BG_SIDEBAR: Color32 = Color32::from_rgb(11, 13, 18);
+pub const BG_PAGE: Color32 = Color32::from_rgb(16, 19, 26);
+pub const BG_CARD: Color32 = Color32::from_rgb(23, 27, 36);
+pub const BG_RAISED: Color32 = Color32::from_rgb(32, 38, 52);
+pub const BG_HOVER: Color32 = Color32::from_rgb(41, 49, 67);
 
-pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-pub const HAIRLINE_STRONG: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
+pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+pub const HAIRLINE_STRONG: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 
 pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(255, 70, 85);
-pub const ACCENT_CRIMSON_HOVER: Color32 = Color32::from_rgb(255, 92, 105);
-pub const ACCENT_CRIMSON_SOFT: Color32 = Color32::from_rgba_premultiplied(36, 10, 12, 36);
-pub const ACCENT_CRIMSON_BORDER: Color32 = Color32::from_rgba_premultiplied(120, 33, 40, 120);
+pub const ACCENT_CRIMSON_HOVER: Color32 = Color32::from_rgb(255, 96, 109);
+pub const ACCENT_CRIMSON_SOFT: Color32 = Color32::from_rgba_premultiplied(34, 9, 11, 34);
+pub const ACCENT_CRIMSON_BORDER: Color32 = Color32::from_rgba_premultiplied(135, 37, 45, 135);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 250);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(182, 190, 204);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(130, 140, 160);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 245, 249);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(178, 189, 206);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(125, 138, 163);
 
 pub const SIGNAL_REC: Color32 = ACCENT_CRIMSON;
-pub const SEMANTIC_POS: Color32 = Color32::from_rgb(43, 217, 138);
-pub const SEMANTIC_POS_SOFT: Color32 = Color32::from_rgba_premultiplied(5, 24, 15, 28);
-pub const PIN_GOLD: Color32 = Color32::from_rgb(245, 183, 66);
-pub const PIN_GOLD_SOFT: Color32 = Color32::from_rgba_premultiplied(27, 20, 7, 28);
+pub const SEMANTIC_POS: Color32 = Color32::from_rgb(46, 222, 142);
+pub const SEMANTIC_POS_SOFT: Color32 = Color32::from_rgba_premultiplied(5, 26, 17, 30);
+pub const PIN_GOLD: Color32 = Color32::from_rgb(245, 187, 68);
+pub const PIN_GOLD_SOFT: Color32 = Color32::from_rgba_premultiplied(29, 22, 8, 30);
 pub const PIN_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
 
-pub const RADIUS_TAG: u8 = 4;
+pub const RADIUS_TAG: u8 = 6;
 pub const RADIUS_CONTROL: u8 = 8;
 pub const RADIUS_CARD: u8 = 12;
 
@@ -41,42 +41,97 @@ pub fn font_semibold(size: f32) -> FontId {
     FontId::new(size, semibold_family())
 }
 
+fn load_first_font(paths: &[&str]) -> Option<FontData> {
+    for path in paths {
+        if let Ok(bytes) = std::fs::read(path) {
+            return Some(FontData::from_owned(bytes));
+        }
+    }
+    None
+}
+
 pub fn install_theme(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf")
-        .or_else(|_| std::fs::read(r"C:\Windows\Fonts\SegUIVar.ttf"))
-    {
-        fonts
-            .font_data
-            .insert("segoe_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "segoe_ui".to_owned());
+
+    let has_segoe = if let Some(data) = load_first_font(&[
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\SegUIVar.ttf",
+    ]) {
+        fonts.font_data.insert("segoe_ui".to_owned(), Arc::new(data));
+        true
+    } else {
+        false
+    };
+
+    let has_segoe_sb = if let Some(data) = load_first_font(&[r"C:\Windows\Fonts\seguisb.ttf"]) {
+        fonts.font_data.insert("segoe_sb".to_owned(), Arc::new(data));
+        true
+    } else {
+        false
+    };
+
+    let has_segoe_sym = if let Some(data) = load_first_font(&[r"C:\Windows\Fonts\seguisym.ttf"]) {
+        fonts.font_data.insert("segoe_sym".to_owned(), Arc::new(data));
+        true
+    } else {
+        false
+    };
+
+    let has_mono = if let Some(data) = load_first_font(&[
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+        r"C:\Windows\Fonts\CascadiaCode.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+    ]) {
+        fonts.font_data.insert("app_mono".to_owned(), Arc::new(data));
+        true
+    } else {
+        false
+    };
+
+    // Proportional: Segoe UI -> Segoe UI Symbol -> default egui fallback
+    let prop_defaults = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let mut prop_chain = Vec::new();
+    if has_segoe {
+        prop_chain.push("segoe_ui".to_owned());
     }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
-        fonts
-            .font_data
-            .insert("segoe_sb".to_owned(), Arc::new(FontData::from_owned(bytes)));
-        fonts
-            .families
-            .entry(semibold_family())
-            .or_default()
-            .insert(0, "segoe_sb".to_owned());
-    } else if let Some(prop) = fonts.families.get(&FontFamily::Proportional).cloned() {
-        fonts.families.insert(semibold_family(), prop);
+    if has_segoe_sym {
+        prop_chain.push("segoe_sym".to_owned());
     }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
-        fonts
-            .font_data
-            .insert("consolas".to_owned(), Arc::new(FontData::from_owned(bytes)));
-        fonts
-            .families
-            .entry(FontFamily::Monospace)
-            .or_default()
-            .insert(0, "consolas".to_owned());
+    prop_chain.extend(prop_defaults.clone());
+    fonts.families.insert(FontFamily::Proportional, prop_chain.clone());
+
+    // Semibold: Segoe UI Semibold -> Segoe UI -> Segoe UI Symbol -> default fallback
+    // Ensures symbols (↗, ↻, ★) and Vietnamese diacritics never render as missing-glyph boxes.
+    let mut sb_chain = Vec::new();
+    if has_segoe_sb {
+        sb_chain.push("segoe_sb".to_owned());
     }
+    sb_chain.extend(prop_chain);
+    fonts.families.insert(semibold_family(), sb_chain);
+
+    // Monospace: Cascadia Mono (or Consolas) -> Segoe UI -> default mono fallback
+    let mono_defaults = fonts
+        .families
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+    let mut mono_chain = Vec::new();
+    if has_mono {
+        mono_chain.push("app_mono".to_owned());
+    }
+    if has_segoe {
+        mono_chain.push("segoe_ui".to_owned());
+    }
+    if has_segoe_sym {
+        mono_chain.push("segoe_sym".to_owned());
+    }
+    mono_chain.extend(mono_defaults);
+    fonts.families.insert(FontFamily::Monospace, mono_chain);
+
     ctx.set_fonts(fonts);
 
     let mut style = Style::default();
@@ -86,7 +141,7 @@ pub fn install_theme(ctx: &egui::Context) {
     visuals.window_fill = BG_CARD;
     visuals.extreme_bg_color = BG_SIDEBAR;
     visuals.faint_bg_color = BG_RAISED;
-    visuals.window_stroke = Stroke::new(1.0, HAIRLINE);
+    visuals.window_stroke = Stroke::new(1.0, HAIRLINE_STRONG);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_CARD);
 
     visuals.widgets.noninteractive.bg_fill = BG_CARD;
@@ -104,7 +159,7 @@ pub fn install_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(RADIUS_CONTROL);
 
-    visuals.widgets.active.bg_fill = Color32::from_rgb(46, 53, 70);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(49, 58, 78);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_CRIMSON_BORDER);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.active.corner_radius = CornerRadius::same(RADIUS_CONTROL);
@@ -114,16 +169,16 @@ pub fn install_theme(ctx: &egui::Context) {
 
     style.visuals = visuals;
     style.text_styles = [
-        (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
         (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
         (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
-        (TextStyle::Heading, FontId::new(19.0, semibold_family())),
+        (TextStyle::Heading, FontId::new(20.0, semibold_family())),
         (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 7.0);
-    style.spacing.interact_size.y = 30.0;
+    style.spacing.item_spacing = egui::vec2(10.0, 9.0);
+    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.interact_size.y = 32.0;
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_style_of(egui::Theme::Dark, style);
 }

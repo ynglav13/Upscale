@@ -4,7 +4,7 @@ use crate::theme::{
     RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     font_semibold,
 };
-use crate::ui::widgets::{keycap, primary_button, secondary_button, status_pill};
+use crate::ui::widgets::{keycap, primary_button, secondary_button, status_pill, toggle_switch};
 use egui::{Color32, CornerRadius, Pos2, RichText, Stroke, Ui, pos2, vec2};
 use riot_detector::{
     LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, RoundEndReason,
@@ -13,10 +13,10 @@ use riot_detector::{
 
 pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(24.0))
+        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(28.0))
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.set_max_width(1060.0);
+                ui.set_max_width(1080.0);
 
                 // Top header & overlay controls
                 ui.horizontal(|ui| {
@@ -26,12 +26,12 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                                 .font(font_semibold(22.0))
                                 .color(TEXT_PRIMARY),
                         );
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "Hold TAB for Match Round Timeline · Press Alt+T for full lobby ranks, RR, Peak & Tracker.gg profiles",
+                                "In-game Hold-TAB round timeline and Alt+T lobby ranks, RR & Peak stats.",
                             )
-                            .size(13.0)
+                            .size(13.5)
                             .color(TEXT_SECONDARY),
                         );
                     });
@@ -40,13 +40,13 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                         let tab_preview_label = if coord.tracker_tab_preview {
                             "Stop TAB Preview"
                         } else {
-                            "Preview TAB Timeline"
+                            "Preview TAB Bar"
                         };
                         if primary_button(ui, None, tab_preview_label).clicked() {
                             coord.toggle_tracker_tab_preview();
                         }
 
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         let full_preview_label = if coord.tracker_preview_mode
                             && coord.tracker_overlay_visible
                         {
@@ -58,55 +58,49 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                             coord.toggle_tracker_preview();
                         }
 
-                        ui.add_space(6.0);
                         if coord.live_tracker.is_some() {
+                            ui.add_space(8.0);
                             let overlay_btn_label = if coord.tracker_overlay_visible {
-                                "Hide Full"
+                                "Hide Overlay"
                             } else {
-                                "Show Full"
+                                "Show Overlay"
                             };
                             if secondary_button(ui, None, overlay_btn_label).clicked() {
                                 coord.toggle_tracker_overlay();
                             }
-                            ui.add_space(6.0);
                         }
-                        keycap(ui, "Hold TAB");
-                        ui.add_space(4.0);
-                        keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
                     });
                 });
 
-                ui.add_space(14.0);
+                ui.add_space(16.0);
 
-                // Quick settings bar
+                // Quick settings bar with crisp toggle switches
                 egui::Frame::NONE
                     .fill(BG_CARD)
                     .stroke(Stroke::new(1.0, HAIRLINE))
                     .corner_radius(CornerRadius::same(RADIUS_CARD))
-                    .inner_margin(egui::Margin::symmetric(16, 10))
+                    .inner_margin(egui::Margin::symmetric(18, 12))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
                             let mut changed = false;
-                            changed |= ui
-                                .checkbox(
-                                    &mut coord.settings.tracker_overlay_enabled,
-                                    "Overlay Enabled",
-                                )
-                                .changed();
-                            ui.add_space(14.0);
-                            changed |= ui
-                                .checkbox(
-                                    &mut coord.settings.tracker_hold_tab,
-                                    "Hold TAB: Round Timeline Bar under Scoreboard",
-                                )
-                                .changed();
-                            ui.add_space(14.0);
-                            changed |= ui
-                                .checkbox(
-                                    &mut coord.settings.tracker_auto_show,
-                                    "Auto-show Ranks in Agent Select",
-                                )
-                                .changed();
+                            changed |= inline_toggle(
+                                ui,
+                                &mut coord.settings.tracker_overlay_enabled,
+                                "In-Game Overlay",
+                            );
+                            ui.add_space(18.0);
+                            changed |= inline_toggle(
+                                ui,
+                                &mut coord.settings.tracker_hold_tab,
+                                "Hold TAB Timeline",
+                            );
+                            ui.add_space(18.0);
+                            changed |= inline_toggle(
+                                ui,
+                                &mut coord.settings.tracker_auto_show,
+                                "Auto-show in Agent Select",
+                            );
                             if changed {
                                 if !coord.settings.tracker_overlay_enabled {
                                     coord.tracker_overlay_visible = false;
@@ -119,19 +113,15 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.label(
-                                        RichText::new(
-                                            "Requires Borderless Windowed in Valorant",
-                                        )
-                                        .size(12.0)
-                                        .color(TEXT_MUTED),
-                                    );
+                                    keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
+                                    ui.add_space(6.0);
+                                    keycap(ui, "Hold TAB");
                                 },
                             );
                         });
                     });
 
-                ui.add_space(18.0);
+                ui.add_space(20.0);
 
                 if let Some(snap) = coord.active_tracker_snapshot() {
                     draw_snapshot_view(
@@ -146,41 +136,119 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
         });
 }
 
+fn inline_toggle(ui: &mut Ui, val: &mut bool, label: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if toggle_switch(ui, val).changed() {
+            changed = true;
+        }
+        ui.label(
+            RichText::new(label)
+                .font(font_semibold(13.0))
+                .color(if *val { TEXT_PRIMARY } else { TEXT_SECONDARY }),
+        );
+    });
+    changed
+}
+
 fn draw_idle_tracker_card(ui: &mut Ui, coord: &mut Coordinator) {
+    // Status banner
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(32.0)
+        .inner_margin(egui::Margin::symmetric(22, 18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new("Waiting for Agent Select or Live Match")
-                        .font(font_semibold(17.0))
-                        .color(TEXT_PRIMARY),
-                );
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Hold TAB in-game to reveal the compact Match Round Timeline Bar (live score, ATK/DEF side, half scores, streak & 1–24/OT round outcomes) right under Valorant's scoreboard.\nPress {} anytime (or auto-show in Agent Select) for the full 10-player Lobby Ranks, RR, Peak & Win% overlay.",
-                        coord.settings.hotkeys.toggle_tracker_key
-                    ))
-                    .size(13.0)
-                    .color(TEXT_SECONDARY),
-                );
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    if primary_button(ui, None, "Preview Hold-TAB Timeline").clicked() {
-                        coord.toggle_tracker_tab_preview();
-                    }
-                    ui.add_space(8.0);
-                    if secondary_button(ui, None, "Preview Alt+T Lobby Ranks").clicked() {
-                        coord.toggle_tracker_preview();
-                    }
+            ui.horizontal(|ui| {
+                status_pill(ui, Some(PIN_GOLD), BG_RAISED, TEXT_PRIMARY, "IDLE");
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Waiting for Agent Select or Live Match")
+                            .font(font_semibold(16.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "Automatically activates when you queue into Valorant. Use Borderless Windowed mode so overlays appear smoothly on top of the game.",
+                        )
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
+                    );
                 });
             });
         });
+
+    ui.add_space(14.0);
+
+    // Two-column feature overview with aligned actions
+    let hotkey = coord.settings.hotkeys.toggle_tracker_key.clone();
+    ui.columns(2, |cols| {
+        // Left: Hold TAB Round Timeline Bar
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::same(RADIUS_CARD))
+            .inner_margin(20.0)
+            .show(&mut cols[0], |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    keycap(ui, "Hold TAB");
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Match Round Timeline Bar")
+                            .font(font_semibold(15.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(
+                        "Docks cleanly beneath Valorant's scoreboard while holding TAB. Shows live score, Attack/Defense side, half splits, win/loss streaks, and round-by-round icons (1–24 + Overtime).",
+                    )
+                    .size(13.0)
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(16.0);
+                if primary_button(ui, None, "Preview TAB Timeline").clicked() {
+                    coord.toggle_tracker_tab_preview();
+                }
+            });
+
+        // Right: Alt+T Full Lobby Ranks
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::same(RADIUS_CARD))
+            .inner_margin(20.0)
+            .show(&mut cols[1], |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    keycap(ui, &hotkey);
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Full 10-Player Lobby Ranks")
+                            .font(font_semibold(15.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(
+                        "Toggle anytime (or auto-show during Agent Select) to inspect every player's Current Rank, RR, last match delta, Peak Rank, Act Win%, and quick Tracker.gg profile links.",
+                    )
+                    .size(13.0)
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(16.0);
+                if secondary_button(ui, None, "Preview Alt+T Ranks").clicked() {
+                    coord.toggle_tracker_preview();
+                }
+            });
+    });
 }
 
 fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool) {
@@ -716,17 +784,17 @@ fn draw_team_card(
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(16.0)
+        .inner_margin(18.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
 
             ui.horizontal(|ui| {
                 let (bar_rect, _) = ui.allocate_exact_size(vec2(4.0, 18.0), egui::Sense::hover());
                 ui.painter().rect_filled(bar_rect, 2.0, accent);
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("{} ({})", title, players.len()))
-                        .font(font_semibold(14.0))
+                        .font(font_semibold(14.5))
                         .color(accent),
                 );
                 if let Some(avg) = avg_tier {
@@ -742,156 +810,193 @@ fn draw_team_card(
                 }
             });
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
 
-            egui::Grid::new(format!("tracker_grid_{}", title))
-                .num_columns(7)
-                .spacing([14.0, 8.0])
-                .striped(true)
-                .min_col_width(68.0)
+            egui::ScrollArea::horizontal()
+                .id_salt(format!("tracker_hscroll_{}", title))
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for hdr in [
-                        "AGENT",
-                        "PLAYER",
-                        "LEVEL",
-                        "CURRENT RANK",
-                        "RR / LAST",
-                        "PEAK",
-                        "ACT WIN% / PROFILE",
-                    ] {
-                        ui.label(
-                            RichText::new(hdr)
-                                .font(font_semibold(11.0))
-                                .color(TEXT_MUTED),
-                        );
-                    }
-                    ui.end_row();
-
-                    for p in players {
-                        // Agent
-                        let agent_col = if p.agent_locked {
-                            TEXT_PRIMARY
-                        } else {
-                            TEXT_MUTED
-                        };
-                        ui.label(
-                            RichText::new(&p.agent_name)
-                                .font(font_semibold(13.0))
-                                .color(agent_col),
-                        );
-
-                        // Player Name#Tag
-                        let name_col = if p.is_self { PIN_GOLD } else { TEXT_PRIMARY };
-                        let mut label = p.riot_id();
-                        if p.is_self {
-                            label.push_str(" (You)");
-                        } else if p.incognito {
-                            label.push_str(" [Streamer]");
-                        }
-                        ui.label(RichText::new(label).font(font_semibold(13.0)).color(name_col));
-
-                        // Level
-                        let lvl = if p.account_level > 0 {
-                            format!("Lv.{}", p.account_level)
-                        } else {
-                            "—".to_string()
-                        };
-                        ui.label(RichText::new(lvl).monospace().size(12.5).color(TEXT_SECONDARY));
-
-                        // Current Rank
-                        let (rr_r, rr_g, rr_b) = rank_tier_rgb(p.current_tier);
-                        let rank_col = Color32::from_rgb(rr_r, rr_g, rr_b);
-                        let rank_txt = if !mmr_loaded && p.current_tier == 0 {
-                            "Loading...".to_string()
-                        } else if p.leaderboard_rank > 0 {
-                            format!("{} #{}", rank_tier_name(p.current_tier), p.leaderboard_rank)
-                        } else {
-                            rank_tier_name(p.current_tier).to_string()
-                        };
-                        ui.label(
-                            RichText::new(rank_txt)
-                                .font(font_semibold(13.0))
-                                .color(rank_col),
-                        );
-
-                        // RR + delta
-                        ui.horizontal(|ui| {
-                            if p.current_tier >= 3 {
+                    egui::Grid::new(format!("tracker_grid_{}", title))
+                        .num_columns(7)
+                        .spacing([18.0, 10.0])
+                        .striped(true)
+                        .min_col_width(72.0)
+                        .show(ui, |ui| {
+                            for hdr in [
+                                "AGENT",
+                                "PLAYER",
+                                "LEVEL",
+                                "CURRENT RANK",
+                                "RR / LAST",
+                                "PEAK",
+                                "ACT WIN% / PROFILE",
+                            ] {
                                 ui.label(
-                                    RichText::new(format!("{} RR", p.current_rr))
-                                        .monospace()
-                                        .size(12.5)
-                                        .color(TEXT_PRIMARY),
+                                    RichText::new(hdr)
+                                        .font(font_semibold(11.5))
+                                        .color(TEXT_MUTED),
                                 );
-                                if let Some(d) = p.last_rr_delta {
-                                    let (txt, col) = if d >= 0 {
-                                        (format!("(+{})", d), SEMANTIC_POS)
-                                    } else {
-                                        (format!("({})", d), SIGNAL_REC)
-                                    };
-                                    ui.label(RichText::new(txt).monospace().size(12.0).color(col));
-                                }
-                            } else {
-                                ui.label(RichText::new("—").color(TEXT_MUTED));
                             }
-                        });
+                            ui.end_row();
 
-                        // Peak Rank
-                        let (pr, pg, pb) = rank_tier_rgb(p.peak_tier);
-                        let peak_col = Color32::from_rgb(pr, pg, pb);
-                        let peak_txt = if p.peak_tier >= 3 {
-                            rank_tier_short(p.peak_tier).to_string()
-                        } else {
-                            "—".to_string()
-                        };
-                        ui.label(
-                            RichText::new(peak_txt)
-                                .font(font_semibold(12.5))
-                                .color(peak_col),
-                        );
-
-                        // Win% + Open Tracker.gg button
-                        ui.horizontal(|ui| {
-                            if let Some(wr) = p.win_rate_pct() {
-                                let col = if wr >= 53.0 {
-                                    SEMANTIC_POS
-                                } else if wr < 46.0 {
-                                    SIGNAL_REC
+                            for p in players {
+                                // Agent
+                                let agent_col = if p.agent_locked {
+                                    TEXT_PRIMARY
                                 } else {
-                                    TEXT_SECONDARY
+                                    TEXT_MUTED
                                 };
                                 ui.label(
-                                    RichText::new(format!("{:.0}% ({}W)", wr, p.season_wins))
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(col),
+                                    RichText::new(&p.agent_name)
+                                        .font(font_semibold(13.5))
+                                        .color(agent_col),
                                 );
-                            } else {
-                                ui.label(RichText::new("—").size(12.0).color(TEXT_MUTED));
-                            }
 
-                            if let Some(url) = p.tracker_gg_url() {
-                                ui.add_space(6.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Tracker.gg ↗")
-                                                .size(11.5)
-                                                .color(TEXT_PRIMARY),
-                                        )
-                                        .fill(BG_RAISED)
-                                        .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
-                                        .corner_radius(CornerRadius::same(RADIUS_CONTROL)),
-                                    )
-                                    .clicked()
-                                {
-                                    open_url_in_browser(&url);
+                                // Player Name#Tag
+                                let name_col = if p.is_self { PIN_GOLD } else { TEXT_PRIMARY };
+                                let mut label = p.riot_id();
+                                if p.is_self {
+                                    label.push_str(" (You)");
+                                } else if p.incognito {
+                                    label.push_str(" [Streamer]");
                                 }
+                                ui.label(
+                                    RichText::new(label)
+                                        .font(font_semibold(13.5))
+                                        .color(name_col),
+                                );
+
+                                // Level
+                                let lvl = if p.account_level > 0 {
+                                    format!("Lv.{}", p.account_level)
+                                } else {
+                                    "—".to_string()
+                                };
+                                ui.label(
+                                    RichText::new(lvl)
+                                        .monospace()
+                                        .size(13.0)
+                                        .color(TEXT_SECONDARY),
+                                );
+
+                                // Current Rank with colored tier dot
+                                let (rr_r, rr_g, rr_b) = rank_tier_rgb(p.current_tier);
+                                let rank_col = Color32::from_rgb(rr_r, rr_g, rr_b);
+                                let rank_txt = if !mmr_loaded && p.current_tier == 0 {
+                                    "Loading...".to_string()
+                                } else if p.leaderboard_rank > 0 {
+                                    format!(
+                                        "{} #{}",
+                                        rank_tier_name(p.current_tier),
+                                        p.leaderboard_rank
+                                    )
+                                } else {
+                                    rank_tier_name(p.current_tier).to_string()
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if p.current_tier >= 3 {
+                                        let (dr, _) = ui.allocate_exact_size(
+                                            vec2(8.0, 14.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(dr.center(), 3.5, rank_col);
+                                    }
+                                    ui.label(
+                                        RichText::new(rank_txt)
+                                            .font(font_semibold(13.5))
+                                            .color(rank_col),
+                                    );
+                                });
+
+                                // RR + delta
+                                ui.horizontal(|ui| {
+                                    if p.current_tier >= 3 {
+                                        ui.label(
+                                            RichText::new(format!("{} RR", p.current_rr))
+                                                .monospace()
+                                                .size(13.0)
+                                                .color(TEXT_PRIMARY),
+                                        );
+                                        if let Some(d) = p.last_rr_delta {
+                                            let (txt, col) = if d >= 0 {
+                                                (format!("(+{})", d), SEMANTIC_POS)
+                                            } else {
+                                                (format!("({})", d), SIGNAL_REC)
+                                            };
+                                            ui.label(
+                                                RichText::new(txt)
+                                                    .monospace()
+                                                    .size(12.5)
+                                                    .color(col),
+                                            );
+                                        }
+                                    } else {
+                                        ui.label(RichText::new("—").color(TEXT_MUTED));
+                                    }
+                                });
+
+                                // Peak Rank
+                                let (pr, pg, pb) = rank_tier_rgb(p.peak_tier);
+                                let peak_col = Color32::from_rgb(pr, pg, pb);
+                                let peak_txt = if p.peak_tier >= 3 {
+                                    rank_tier_short(p.peak_tier).to_string()
+                                } else {
+                                    "—".to_string()
+                                };
+                                ui.label(
+                                    RichText::new(peak_txt)
+                                        .font(font_semibold(13.0))
+                                        .color(peak_col),
+                                );
+
+                                // Win% + Open Tracker.gg button
+                                ui.horizontal(|ui| {
+                                    if let Some(wr) = p.win_rate_pct() {
+                                        let col = if wr >= 53.0 {
+                                            SEMANTIC_POS
+                                        } else if wr < 46.0 {
+                                            SIGNAL_REC
+                                        } else {
+                                            TEXT_SECONDARY
+                                        };
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{:.0}% ({}W)",
+                                                wr, p.season_wins
+                                            ))
+                                            .monospace()
+                                            .size(12.5)
+                                            .color(col),
+                                        );
+                                    } else {
+                                        ui.label(RichText::new("—").size(12.5).color(TEXT_MUTED));
+                                    }
+
+                                    if let Some(url) = p.tracker_gg_url() {
+                                        ui.add_space(8.0);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("Tracker.gg ↗")
+                                                        .font(font_semibold(12.0))
+                                                        .color(TEXT_PRIMARY),
+                                                )
+                                                .fill(BG_RAISED)
+                                                .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                                                .corner_radius(CornerRadius::same(RADIUS_CONTROL)),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            open_url_in_browser(&url);
+                                        }
+                                    }
+                                });
+
+                                ui.end_row();
                             }
                         });
-
-                        ui.end_row();
-                    }
                 });
         });
 }

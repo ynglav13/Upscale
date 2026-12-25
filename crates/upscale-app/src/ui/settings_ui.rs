@@ -48,18 +48,18 @@ pub fn draw_settings_panel(
     let mut hotkeys_changed = false;
 
     egui::Panel::left("settings_nav_rail")
-        .exact_size(220.0)
+        .exact_size(232.0)
         .resizable(false)
         .frame(
             egui::Frame::NONE
                 .fill(BG_SIDEBAR)
                 .stroke(Stroke::new(1.0, HAIRLINE))
-                .inner_margin(16.0),
+                .inner_margin(18.0),
         )
         .show(ui, |ui| {
             ui.label(
                 RichText::new("Settings")
-                    .font(font_semibold(16.0))
+                    .font(font_semibold(17.0))
                     .color(TEXT_PRIMARY),
             );
             ui.add_space(16.0);
@@ -76,12 +76,12 @@ pub fn draw_settings_panel(
         });
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(24.0))
+        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(28.0))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.set_max_width(680.0);
+                    ui.set_max_width(740.0);
                     match state.tab {
                         SettingsTab::AutoCapture => {
                             draw_auto_capture_tab(ui, coord, &mut changed);
@@ -1080,7 +1080,10 @@ fn settings_nav_item(
 ) {
     let active = *current == target;
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if resp.clicked() {
         *current = target;
     }
@@ -1122,9 +1125,9 @@ fn settings_nav_item(
         Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0));
     paint_icon(p, icon_rect, icon, icon_col);
 
-    let galley = p.layout_no_wrap(label.to_string(), font_semibold(13.5), text_col);
+    let galley = p.layout_no_wrap(label.to_string(), font_semibold(14.0), text_col);
     p.galley(
-        Pos2::new(rect.left() + 36.0, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(rect.left() + 38.0, rect.center().y - galley.size().y * 0.5),
         galley,
         text_col,
     );
@@ -1136,11 +1139,15 @@ fn mode_toggle_tile(ui: &mut Ui, label: &str, val: &mut bool) -> bool {
         .fill(BG_SIDEBAR)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::symmetric(12, 8))
+        .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(label).size(13.0).color(TEXT_PRIMARY));
+                ui.label(
+                    RichText::new(label)
+                        .font(font_semibold(13.5))
+                        .color(TEXT_PRIMARY),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if toggle_switch(ui, val).changed() {
                         changed = true;
@@ -1158,8 +1165,8 @@ fn page_heading(ui: &mut Ui, title: &str, subtitle: &str) {
             .color(TEXT_PRIMARY),
     );
     ui.add_space(4.0);
-    ui.label(RichText::new(subtitle).size(13.0).color(TEXT_SECONDARY));
-    ui.add_space(16.0);
+    ui.label(RichText::new(subtitle).size(13.5).color(TEXT_SECONDARY));
+    ui.add_space(20.0);
 }
 
 fn section_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
@@ -1167,26 +1174,26 @@ fn section_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(16.0)
+        .inner_margin(20.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
                 RichText::new(title)
-                    .font(font_semibold(14.5))
+                    .font(font_semibold(15.5))
                     .color(TEXT_PRIMARY),
             );
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             add_contents(ui);
         });
-    ui.add_space(12.0);
+    ui.add_space(16.0);
 }
 
 fn divider(ui: &mut Ui) {
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, HAIRLINE);
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::Response {
@@ -1196,33 +1203,47 @@ fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::
     } else {
         Stroke::new(1.0, HAIRLINE)
     };
-    egui::Frame::NONE
+    let resp = egui::Frame::NONE
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(12.0)
+        .inner_margin(14.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (dot_r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                let (dot_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 if active {
-                    ui.painter().circle_filled(dot_r.center(), 5.0, ACCENT_CRIMSON);
+                    ui.painter().circle_filled(dot_r.center(), 5.5, ACCENT_CRIMSON);
                 } else {
                     ui.painter()
-                        .circle_stroke(dot_r.center(), 5.0, Stroke::new(1.5, TEXT_MUTED));
+                        .circle_stroke(dot_r.center(), 5.5, Stroke::new(1.5, TEXT_MUTED));
                 }
+                ui.add_space(4.0);
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(title)
-                            .font(font_semibold(13.5))
+                            .font(font_semibold(14.0))
                             .color(TEXT_PRIMARY),
                     );
-                    ui.label(RichText::new(desc).size(12.0).color(TEXT_SECONDARY));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(desc).size(12.5).color(TEXT_SECONDARY));
                 });
             });
         })
         .response
-        .interact(Sense::click())
+        .interact(Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if !active {
+            ui.painter().rect_stroke(
+                resp.rect,
+                CornerRadius::same(RADIUS_CONTROL),
+                Stroke::new(1.0, Color32::from_white_alpha(44)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    resp
 }
 
 fn resolution_label(opt: ResolutionOption) -> &'static str {

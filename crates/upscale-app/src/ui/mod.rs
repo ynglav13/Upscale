@@ -283,7 +283,7 @@ fn render_main_layout(
     match *active_tab {
         AppTab::Library => {
             egui::Panel::left("library_sidebar")
-                .exact_size(308.0)
+                .exact_size(320.0)
                 .resizable(false)
                 .frame(
                     egui::Frame::NONE
@@ -331,7 +331,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(480.0, 0.0))
+        .fixed_size(egui::vec2(500.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -341,35 +341,36 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             ui.label(
-                egui::RichText::new("New Features")
-                    .font(font_semibold(14.5))
+                egui::RichText::new("UI / UX & Typography Overhaul")
+                    .font(font_semibold(15.0))
                     .color(SEMANTIC_POS),
             );
             ui.add_space(6.0);
             for item in [
-                "Responsive Overlays for All Resolutions & Aspects (4:3, 5:4, 16:10, 16:9, 21:9, 800x600–4K): both Hold-TAB Round Timeline and Alt+T Lobby Ranks automatically read Valorant's client window rect and scale fonts, icons, spacing, and docking position cleanly",
-                "Full Overtime (OT) Timeline Support: displays every OT round after a second ↻ OT divider (with OT score summary in header, alternating side-swap markers, sliding window for marathon 5OT+ matches in-game, and horizontal scroll in the Tracker tab)",
-                "Zero-Lag Native Win32 Overlay Pipeline: cached foreground/viewport lookup, fast corner-only SDF backdrop rasterizer, integer fixed-point blending, and DWM-friendly Z-order checks — dramatically lower CPU and zero micro-stutter",
+                "Crisp Native Typography Stack: full Segoe UI + Segoe UI Semibold + Cascadia Mono font chain with automatic symbol fallback — eliminates missing-glyph boxes (↻, ↗, ★) and makes numbers & Vietnamese text sharper",
+                "Higher-Contrast Dark Surfaces & Hairlines: clearer visual separation between sidebar, page canvas, cards, and interactive controls with consistent hover feedback and pointer cursors",
+                "Decluttered Top Bar & Responsive Layout: painted live indicator dot on Tracker tab, clean single bottom hairline, and automatic hiding of secondary metadata on narrower windows",
+                "Redesigned Live Match Tracker Tab: toggle-switch quick bar, clean 2-column Hold-TAB vs Alt+T feature cards, and horizontally scrollable rank tables with colored rank dots",
+                "Refined Library & Settings: more breathing room in match/clip cards and wider 740px Settings layout with larger, easier-to-read descriptions",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
                         .size(13.0)
                         .color(TEXT_PRIMARY),
                 );
-                ui.add_space(4.0);
+                ui.add_space(5.0);
             }
 
             ui.add_space(10.0);
             ui.label(
-                egui::RichText::new("Bug Fixes")
-                    .font(font_semibold(14.5))
+                egui::RichText::new("Recent Stability Fixes")
+                    .font(font_semibold(15.0))
                     .color(PIN_GOLD),
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed crash on match start (0xC0000005 in obs-filters.dll): eliminated obs_properties_apply_settings NULL-data callback crash when configuring RNNoise / Expander / Compressor / Limiter mic filters",
-                "Fixed GDI bitmap handle lifecycle when switching Tracker overlay between Agent Select (Full) and In-Game (Hold-TAB) and guarded against degenerate viewport sizes",
-                "Built-in Crash & Runtime Diagnostics: automatic Rust panic + native Windows VEH/SEH crash logger writing to %LOCALAPPDATA%\\Upscale\\crash.log and upscale.log",
+                "Fixed match-start crash (0xC0000005 in obs-filters.dll) when initializing mic noise suppression & dynamics filters",
+                "Responsive 4:3–4K native Win32 overlays with full Overtime (OT) round timeline support",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
