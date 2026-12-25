@@ -68,6 +68,7 @@ pub fn draw_library_panel(
                         })
                         .count();
 
+                    let mut star_clicked = false;
                     let fill = if is_selected { BG_RAISED } else { BG_CARD };
                     let stroke = if is_selected {
                         Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
@@ -75,12 +76,11 @@ pub fn draw_library_panel(
                         Stroke::new(1.0, HAIRLINE)
                     };
 
-                    let mut star_clicked = false;
                     let frame_resp = egui::Frame::NONE
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(12.0)
+                        .inner_margin(14.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -93,23 +93,32 @@ pub fn draw_library_panel(
                                 );
                                 ui.label(
                                     RichText::new(&m.map_name)
-                                        .font(font_semibold(14.0))
+                                        .font(font_semibold(14.5))
                                         .color(TEXT_PRIMARY),
                                 );
                                 ui.label(
                                     RichText::new(&m.game_mode)
-                                        .size(12.0)
+                                        .size(12.5)
                                         .color(TEXT_MUTED),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let (star_rect, s_resp) =
-                                        ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                                        ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                    if s_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
                                     let star_icon = if m.starred {
                                         Icon::StarFilled
                                     } else {
                                         Icon::StarOutline
                                     };
-                                    let star_color = if m.starred { PIN_GOLD } else { TEXT_MUTED };
+                                    let star_color = if m.starred {
+                                        PIN_GOLD
+                                    } else if s_resp.hovered() {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_MUTED
+                                    };
                                     paint_icon(
                                         ui.painter(),
                                         Rect::from_center_size(star_rect.center(), vec2(14.0, 14.0)),
@@ -173,17 +182,17 @@ pub fn draw_library_panel(
                                 ui.label(
                                     RichText::new(meta)
                                         .monospace()
-                                        .size(12.0)
+                                        .size(12.5)
                                         .color(TEXT_SECONDARY),
                                 );
                             });
 
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format_timestamp(m.started_at_ms))
                                         .monospace()
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(TEXT_MUTED),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -211,7 +220,7 @@ pub fn draw_library_panel(
                                     } else if highlight_count > 0 {
                                         ui.label(
                                             RichText::new(format!("{} Highlights", highlight_count))
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     }
@@ -219,6 +228,19 @@ pub fn draw_library_panel(
                             });
                         })
                         .response;
+
+                    let card_interact = frame_resp.interact(Sense::click());
+                    if card_interact.hovered() && !is_selected {
+                        ui.painter().rect_stroke(
+                            frame_resp.rect,
+                            CornerRadius::same(RADIUS_CARD),
+                            Stroke::new(1.0, Color32::from_white_alpha(44)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if card_interact.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
 
                     if is_selected {
                         let r = frame_resp.rect;
@@ -234,11 +256,11 @@ pub fn draw_library_panel(
                     if star_clicked {
                         let _ = coord.db.set_starred(m.id, !m.starred);
                         coord.refresh_library();
-                    } else if frame_resp.interact(Sense::click()).clicked() {
+                    } else if card_interact.clicked() {
                         *selected = Some(SelectedMedia::Match(m.id));
                         *on_select_changed = true;
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                 }
 
                 if shown == 0 {
@@ -275,28 +297,29 @@ pub fn draw_library_panel(
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(12.0)
+                        .inner_margin(14.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
                                 RichText::new(&c.title)
-                                    .font(font_semibold(13.5))
+                                    .font(font_semibold(14.0))
                                     .color(TEXT_PRIMARY),
                             );
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             let len_ms = (c.end_ms - c.start_ms).max(0);
                             let mb = (c.file_size_bytes as f64) / (1024.0 * 1024.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("{} · {:.1} MB", format_ms(len_ms), mb))
                                         .monospace()
-                                        .size(12.0)
+                                        .size(12.5)
                                         .color(TEXT_SECONDARY),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
                                         .small_button("Copy")
                                         .on_hover_text("Copy clip to clipboard (Ctrl+V in Discord)")
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
                                         if let Err(e) = crate::share::copy_file_to_clipboard(
@@ -313,13 +336,26 @@ pub fn draw_library_panel(
                                     ui.label(
                                         RichText::new(format_timestamp(c.created_at_ms))
                                             .monospace()
-                                            .size(11.5)
+                                            .size(12.0)
                                             .color(TEXT_MUTED),
                                     );
                                 });
                             });
                         })
                         .response;
+
+                    let card_interact = frame_resp.interact(Sense::click());
+                    if card_interact.hovered() && !is_selected {
+                        ui.painter().rect_stroke(
+                            frame_resp.rect,
+                            CornerRadius::same(RADIUS_CARD),
+                            Stroke::new(1.0, Color32::from_white_alpha(44)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if card_interact.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
 
                     if is_selected {
                         let r = frame_resp.rect;
@@ -332,11 +368,11 @@ pub fn draw_library_panel(
                         );
                     }
 
-                    if frame_resp.interact(Sense::click()).clicked() {
+                    if card_interact.clicked() {
                         *selected = Some(SelectedMedia::Clip(c.id));
                         *on_select_changed = true;
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                 }
 
                 if shown == 0 {
@@ -365,7 +401,10 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (val, label) in items {
                     let active = *filter == val;
-                    let (rect, resp) = ui.allocate_exact_size(vec2(item_w, 28.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(item_w, 30.0), Sense::click());
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
                     if resp.clicked() {
                         *filter = val;
                     }
@@ -390,7 +429,7 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
                     let fg = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
                     let galley = ui
                         .painter()
-                        .layout_no_wrap(label.to_string(), font_semibold(12.5), fg);
+                        .layout_no_wrap(label.to_string(), font_semibold(13.0), fg);
                     ui.painter().galley(
                         Pos2::new(
                             rect.center().x - galley.size().x * 0.5,
@@ -409,16 +448,16 @@ fn draw_search_box(ui: &mut Ui, search: &mut String) {
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::symmetric(10, 6))
+        .inner_margin(egui::Margin::symmetric(12, 7))
         .show(ui, |ui| {
-            ui.set_min_height(24.0);
+            ui.set_min_height(26.0);
             ui.horizontal(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 paint_icon(ui.painter(), icon_rect, Icon::Search, TEXT_MUTED);
                 ui.add(
                     egui::TextEdit::singleline(search)
                         .frame(egui::Frame::NONE)
-                        .hint_text("Search map, agent, mode")
+                        .hint_text("Search map, agent, mode…")
                         .desired_width(f32::INFINITY),
                 );
             });

@@ -15,18 +15,18 @@ use egui::{CornerRadius, Pos2, RichText, Sense, Stroke, Ui, vec2};
 use riot_detector::SessionLoopState;
 
 pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTab) {
-    egui::Frame::NONE
+    let avail_w = ui.available_width();
+    let frame_resp = egui::Frame::NONE
         .fill(BG_SIDEBAR)
-        .stroke(Stroke::new(1.0, HAIRLINE))
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .inner_margin(egui::Margin::symmetric(20, 12))
         .show(ui, |ui| {
-            ui.set_min_height(32.0);
+            ui.set_min_height(34.0);
             ui.horizontal(|ui| {
                 draw_brand_mark(ui);
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.label(
                     RichText::new("Upscale")
-                        .font(font_semibold(17.0))
+                        .font(font_semibold(17.5))
                         .color(TEXT_PRIMARY),
                 );
                 ui.add_space(4.0);
@@ -36,16 +36,19 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         .size(11.5)
                         .color(TEXT_MUTED),
                 );
-                ui.add_space(16.0);
+                ui.add_space(18.0);
 
-                draw_nav_tab(ui, active_tab, AppTab::Library, "Library");
-                let tracker_lbl = if coord.live_tracker.is_some() {
-                    "Tracker ●"
-                } else {
-                    "Tracker"
-                };
-                draw_nav_tab(ui, active_tab, AppTab::Tracker, tracker_lbl);
-                draw_nav_tab(ui, active_tab, AppTab::Settings, "Settings");
+                draw_nav_tab(ui, active_tab, AppTab::Library, "Library", false);
+                ui.add_space(2.0);
+                draw_nav_tab(
+                    ui,
+                    active_tab,
+                    AppTab::Tracker,
+                    "Tracker",
+                    coord.live_tracker.is_some(),
+                );
+                ui.add_space(2.0);
+                draw_nav_tab(ui, active_tab, AppTab::Settings, "Settings", false);
 
                 ui.add_space(12.0);
                 let (sep_rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
@@ -79,8 +82,9 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         coord.banner_message = Some(format!("Record error: {}", err));
                     }
 
+                    ui.add_space(6.0);
                     keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
 
                     if let Some(session) = coord.active_session() {
                         let elapsed =
@@ -96,42 +100,56 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             .color(SIGNAL_REC),
                         );
                     } else {
-                        let used_gb =
-                            (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "{:.1} / {:.0} GB",
-                                used_gb, coord.settings.storage.max_storage_gb
-                            ))
-                            .monospace()
-                            .size(12.0)
-                            .color(TEXT_MUTED),
-                        );
-                        ui.add_space(4.0);
-                        let codec_label = coord.settings.video.codec.label().replace("NVIDIA ", "");
-                        status_pill(ui, Some(SEMANTIC_POS), BG_CARD, TEXT_SECONDARY, &codec_label);
+                        if avail_w >= 980.0 {
+                            let used_gb =
+                                (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{:.1} / {:.0} GB",
+                                    used_gb, coord.settings.storage.max_storage_gb
+                                ))
+                                .monospace()
+                                .size(12.0)
+                                .color(TEXT_MUTED),
+                            );
+                        }
+                        if avail_w >= 1080.0 {
+                            ui.add_space(8.0);
+                            let codec_label =
+                                coord.settings.video.codec.label().replace("NVIDIA ", "");
+                            status_pill(
+                                ui,
+                                Some(SEMANTIC_POS),
+                                BG_CARD,
+                                TEXT_SECONDARY,
+                                &codec_label,
+                            );
+                        }
                     }
                 });
             });
 
             if let Some(msg) = coord.banner_message.clone() {
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 egui::Frame::NONE
                     .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0, HAIRLINE))
+                    .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
                     .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&msg).size(12.5).color(TEXT_SECONDARY));
+                            ui.label(RichText::new(&msg).size(13.0).color(TEXT_PRIMARY));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("Dismiss").size(12.0).color(TEXT_MUTED),
+                                            RichText::new("Dismiss")
+                                                .font(font_semibold(12.5))
+                                                .color(TEXT_SECONDARY),
                                         )
                                         .frame(false),
                                     )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
                                 {
                                     coord.banner_message = None;
@@ -141,6 +159,15 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     });
             }
         });
+
+    let rect = frame_resp.response.rect;
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left(), rect.bottom()),
+            Pos2::new(rect.right(), rect.bottom()),
+        ],
+        Stroke::new(1.0, HAIRLINE),
+    );
 }
 
 fn draw_brand_mark(ui: &mut Ui) {
@@ -160,13 +187,24 @@ fn draw_brand_mark(ui: &mut Ui) {
     p.circle_filled(c, 2.2, ACCENT_CRIMSON);
 }
 
-fn draw_nav_tab(ui: &mut Ui, current: &mut AppTab, target: AppTab, label: &str) {
+fn draw_nav_tab(
+    ui: &mut Ui,
+    current: &mut AppTab,
+    target: AppTab,
+    label: &str,
+    live_dot: bool,
+) {
     let active = *current == target;
     let fg = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font_semibold(13.5), fg);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 32.0), Sense::click());
+        .layout_no_wrap(label.to_string(), font_semibold(14.0), fg);
+    let dot_extra = if live_dot { 12.0 } else { 0.0 };
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(galley.size().x + 26.0 + dot_extra, 34.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     if resp.clicked() {
         *current = target;
     }
@@ -191,18 +229,24 @@ fn draw_nav_tab(ui: &mut Ui, current: &mut AppTab, target: AppTab, label: &str) 
         );
         p.line_segment(
             [
-                Pos2::new(rect.left() + 8.0, rect.bottom() - 1.5),
-                Pos2::new(rect.right() - 8.0, rect.bottom() - 1.5),
+                Pos2::new(rect.left() + 10.0, rect.bottom() - 1.5),
+                Pos2::new(rect.right() - 10.0, rect.bottom() - 1.5),
             ],
             Stroke::new(2.0, ACCENT_CRIMSON),
         );
     }
+    let content_w = galley.size().x + dot_extra;
+    let start_x = rect.center().x - content_w * 0.5;
     p.galley(
-        Pos2::new(
-            rect.center().x - galley.size().x * 0.5,
-            rect.center().y - galley.size().y * 0.5,
-        ),
+        Pos2::new(start_x, rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );
+    if live_dot {
+        p.circle_filled(
+            Pos2::new(start_x + content_w - 3.5, rect.center().y),
+            3.5,
+            SIGNAL_REC,
+        );
+    }
 }

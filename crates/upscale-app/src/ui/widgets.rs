@@ -1,18 +1,19 @@
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_HOVER, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE,
-    HAIRLINE_STRONG, RADIUS_CONTROL, RADIUS_TAG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    font_semibold,
+    HAIRLINE_STRONG, RADIUS_CONTROL, RADIUS_TAG, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::icons::{Icon, paint_icon};
-use egui::{Color32, CornerRadius, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, vec2,
+};
 
 pub fn keycap(ui: &mut Ui, label: &str) {
-    let font = egui::FontId::monospace(11.0);
+    let font = egui::FontId::monospace(11.5);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font, TEXT_SECONDARY);
-    let width = (galley.size().x + 12.0).max(22.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    let width = (galley.size().x + 14.0).max(26.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(RADIUS_TAG), BG_SIDEBAR);
@@ -41,17 +42,24 @@ pub fn status_pill(
     text_color: Color32,
     text: &str,
 ) {
-    let font = egui::FontId::monospace(11.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, text_color);
-    let dot_w = if dot_color.is_some() { 12.0 } else { 0.0 };
-    let width = galley.size().x + dot_w + 14.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font_semibold(11.5), text_color);
+    let dot_w = if dot_color.is_some() { 13.0 } else { 0.0 };
+    let width = galley.size().x + dot_w + 18.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(RADIUS_TAG), bg);
-    let mut x = rect.left() + 7.0;
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS_TAG),
+        Stroke::new(1.0, HAIRLINE),
+        egui::StrokeKind::Inside,
+    );
+    let mut x = rect.left() + 9.0;
     if let Some(c) = dot_color {
-        p.circle_filled(Pos2::new(x + 3.0, rect.center().y), 3.0, c);
-        x += 12.0;
+        p.circle_filled(Pos2::new(x + 3.0, rect.center().y), 3.2, c);
+        x += 13.0;
     }
     p.galley(
         Pos2::new(x, rect.center().y - galley.size().y * 0.5),
@@ -61,7 +69,8 @@ pub fn status_pill(
 }
 
 pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(38.0, 20.0), Sense::click());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -80,17 +89,17 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     };
     let border = if *on { ACCENT_CRIMSON } else { HAIRLINE_STRONG };
     let p = ui.painter();
-    p.rect_filled(rect, 10.0, bg);
-    p.rect_stroke(rect, 10.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    p.rect_filled(rect, 11.0, bg);
+    p.rect_stroke(rect, 11.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
 
-    let knob_x = egui::lerp((rect.left() + 10.0)..=(rect.right() - 10.0), t);
-    let knob_color = if *on { Color32::WHITE } else { TEXT_MUTED };
-    p.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, knob_color);
+    let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
+    let knob_color = if *on { Color32::WHITE } else { TEXT_SECONDARY };
+    p.circle_filled(Pos2::new(knob_x, rect.center().y), 7.0, knob_color);
     resp
 }
 
 pub fn primary_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
-    let resp = action_button(
+    action_button(
         ui,
         icon,
         label,
@@ -99,8 +108,7 @@ pub fn primary_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response 
         Color32::WHITE,
         Stroke::NONE,
         true,
-    );
-    resp
+    )
 }
 
 pub fn secondary_button(ui: &mut Ui, icon: Option<Icon>, label: &str) -> Response {
@@ -142,10 +150,11 @@ fn action_button(
 ) -> Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font_semibold(13.0), fg);
+        .layout_no_wrap(label.to_string(), font_semibold(13.5), fg);
     let icon_w = if icon.is_some() { 22.0 } else { 0.0 };
-    let width = galley.size().x + icon_w + 24.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let width = galley.size().x + icon_w + 28.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     let bg = if resp.hovered() { bg_hover } else { bg_idle };
     let p = ui.painter();
@@ -153,10 +162,10 @@ fn action_button(
     if top_highlight {
         p.line_segment(
             [
-                Pos2::new(rect.left() + 6.0, rect.top() + 1.0),
-                Pos2::new(rect.right() - 6.0, rect.top() + 1.0),
+                Pos2::new(rect.left() + 8.0, rect.top() + 1.0),
+                Pos2::new(rect.right() - 8.0, rect.top() + 1.0),
             ],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 42)),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
         );
     }
     if stroke.width > 0.0 {
@@ -168,7 +177,7 @@ fn action_button(
         );
     }
 
-    let mut x = rect.left() + 12.0;
+    let mut x = rect.left() + 14.0;
     if let Some(ic) = icon {
         let icon_rect = Rect::from_center_size(Pos2::new(x + 8.0, rect.center().y), vec2(15.0, 15.0));
         paint_icon(p, icon_rect, ic, fg);
@@ -183,7 +192,8 @@ fn action_button(
 }
 
 pub fn icon_square_button(ui: &mut Ui, icon: Icon, tint: Color32, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let bg = if resp.hovered() { BG_HOVER } else { BG_RAISED };
     let stroke = if resp.hovered() {
         HAIRLINE_STRONG
@@ -207,10 +217,15 @@ pub fn setting_toggle_row(ui: &mut Ui, title: &str, subtitle: &str, value: &mut 
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 56.0).max(160.0));
-            ui.label(RichText::new(title).size(14.0).color(TEXT_PRIMARY));
+            ui.set_max_width((ui.available_width() - 60.0).max(160.0));
+            ui.label(
+                RichText::new(title)
+                    .font(font_semibold(14.0))
+                    .color(TEXT_PRIMARY),
+            );
             if !subtitle.is_empty() {
-                ui.label(RichText::new(subtitle).size(12.0).color(TEXT_SECONDARY));
+                ui.add_space(2.0);
+                ui.label(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY));
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -225,10 +240,15 @@ pub fn setting_toggle_row(ui: &mut Ui, title: &str, subtitle: &str, value: &mut 
 pub fn setting_row(ui: &mut Ui, title: &str, subtitle: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 260.0).max(160.0));
-            ui.label(RichText::new(title).size(14.0).color(TEXT_PRIMARY));
+            ui.set_max_width((ui.available_width() - 280.0).max(180.0));
+            ui.label(
+                RichText::new(title)
+                    .font(font_semibold(14.0))
+                    .color(TEXT_PRIMARY),
+            );
             if !subtitle.is_empty() {
-                ui.label(RichText::new(subtitle).size(12.0).color(TEXT_SECONDARY));
+                ui.add_space(2.0);
+                ui.label(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY));
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
