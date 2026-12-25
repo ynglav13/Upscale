@@ -214,44 +214,106 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
     let mut last_attempt: Option<Instant> = None;
     let mut nonce: u64 = 0;
 
-    loop {
-        match rx.try_recv() {
-            Ok(RpcCommand::Update {
+    let apply_cmd = |cmd: RpcCommand,
+                         pipe: &mut Option<File>,
+                         connected_client_id: &mut String,
+                         pending: &mut Option<(String, RpcActivity)>,
+                         last_attempt: &mut Option<Instant>,
+                         nonce: &mut u64|
+     -> bool {
+        match cmd {
+            RpcCommand::Update {
                 enabled,
                 client_id,
                 activity,
-            }) => {
+            } => {
                 if !enabled || client_id.is_empty() {
-                    pending = None;
-                    close_pipe(&mut pipe, pid, &mut nonce);
+                    *pending = None;
+                    close_pipe(pipe, pid, nonce);
                     connected_client_id.clear();
                 } else {
-                    if connected_client_id != client_id {
-                        close_pipe(&mut pipe, pid, &mut nonce);
+                    if *connected_client_id != client_id {
+                        close_pipe(pipe, pid, nonce);
                         connected_client_id.clear();
-                        last_attempt = None;
+                        *last_attempt = None;
                     }
-                    pending = Some((client_id, activity));
+                    *pending = Some((client_id, activity));
+                }
+                true
+            }
+            RpcCommand::Shutdown => {
+                close_pipe(pipe, pid, nonce);
+                false
+            }
+        }
+    };
+
+    loop {
+        // Sleep completely when nothing is pending; otherwise wait until next 10s reconnect window
+        let recv_res = if pending.is_none() {
+            rx.recv()
+                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            let wait = last_attempt
+                .map(|t| Duration::from_secs(10).saturating_sub(t.elapsed()))
+                .unwrap_or(Duration::ZERO);
+            if wait.is_zero() {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            } else {
+                rx.recv_timeout(wait)
+            }
+        };
+
+        match recv_res {
+            Ok(cmd) => {
+                if !apply_cmd(
+                    cmd,
+                    &mut pipe,
+                    &mut connected_client_id,
+                    &mut pending,
+                    &mut last_attempt,
+                    &mut nonce,
+                ) {
+                    break;
+                }
+                // Coalesce any newer queued updates before talking to Discord
+                loop {
+                    match rx.try_recv() {
+                        Ok(newer) => {
+                            if !apply_cmd(
+                                newer,
+                                &mut pipe,
+                                &mut connected_client_id,
+                                &mut pending,
+                                &mut last_attempt,
+                                &mut nonce,
+                            ) {
+                                return;
+                            }
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            close_pipe(&mut pipe, pid, &mut nonce);
+                            return;
+                        }
+                    }
                 }
             }
-            Ok(RpcCommand::Shutdown) | Err(TryRecvError::Disconnected) => {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 close_pipe(&mut pipe, pid, &mut nonce);
                 break;
             }
-            Err(TryRecvError::Empty) => {}
         }
 
         if let Some((client_id, activity)) = &pending {
-            let needs_connect = pipe.is_none();
-            if needs_connect {
-                let can_try =
-                    last_attempt.is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
-                if can_try {
-                    last_attempt = Some(Instant::now());
-                    if let Some(p) = connect_and_handshake(client_id) {
-                        connected_client_id = client_id.clone();
-                        pipe = Some(p);
-                    }
+            if pipe.is_none()
+                && last_attempt.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+            {
+                last_attempt = Some(Instant::now());
+                if let Some(p) = connect_and_handshake(client_id) {
+                    connected_client_id = client_id.clone();
+                    pipe = Some(p);
                 }
             }
 
@@ -267,8 +329,6 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
                 }
             }
         }
-
-        thread::sleep(Duration::from_millis(250));
     }
 }
 

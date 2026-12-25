@@ -396,81 +396,109 @@ pub fn draw_player_and_timeline(
 
     let has_rounds = highlights.iter().any(|h| h.kind == HighlightKind::RoundStart);
     let avail = ui.available_size();
-    let mut reserve_h = if highlights.is_empty() { 220.0 } else { 286.0 };
+    let mut reserve_h = if highlights.is_empty() { 184.0 } else { 248.0 };
     if has_rounds {
-        reserve_h += 34.0;
+        reserve_h += 32.0;
     }
     if tl.export_options_open {
         reserve_h += 76.0;
     }
-    let video_h = (avail.y - reserve_h).clamp(190.0, 560.0);
+    let video_h = (avail.y - reserve_h).clamp(220.0, 620.0);
     let video_w = avail.x.max(320.0);
     let ppp = ui.ctx().pixels_per_point();
     player.set_target_display_size((video_w * ppp) as u32, (video_h * ppp) as u32);
 
-    let (video_rect, video_resp) =
-        ui.allocate_exact_size(vec2(video_w, video_h), Sense::click());
-    let p = ui.painter();
-    p.rect_filled(video_rect, CornerRadius::same(RADIUS_CARD), BG_SIDEBAR);
+    let (video_rect, _) = ui.allocate_exact_size(vec2(video_w, video_h), Sense::hover());
+    {
+        let p = ui.painter();
+        p.rect_filled(video_rect, CornerRadius::same(RADIUS_CARD), BG_SIDEBAR);
 
-    if let Some(tex) = player.update_frame(ui.ctx()) {
-        let tex_size = tex.resolution_vec2();
-        let aspect = (tex_size.x / tex_size.y.max(1.0)).max(0.1);
-        let box_aspect = video_rect.width() / video_rect.height().max(1.0);
-        let draw_size = if box_aspect > aspect {
-            vec2(video_rect.height() * aspect, video_rect.height())
-        } else {
-            vec2(video_rect.width(), video_rect.width() / aspect)
-        };
-        let draw_rect = Rect::from_center_size(video_rect.center(), draw_size);
-        p.image(
-            tex.id(),
-            draw_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        if let Some(tex) = player.update_frame(ui.ctx()) {
+            let tex_size = tex.resolution_vec2();
+            let aspect = (tex_size.x / tex_size.y.max(1.0)).max(0.1);
+            let box_aspect = video_rect.width() / video_rect.height().max(1.0);
+            let draw_size = if box_aspect > aspect {
+                vec2(video_rect.height() * aspect, video_rect.height())
+            } else {
+                vec2(video_rect.width(), video_rect.width() / aspect)
+            };
+            let draw_rect = Rect::from_center_size(video_rect.center(), draw_size);
+            p.image(
+                tex.id(),
+                draw_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+
+        if player.is_preparing_preview() {
+            p.text(
+                video_rect.center() + vec2(0.0, 34.0),
+                egui::Align2::CENTER_CENTER,
+                "Preparing preview…",
+                egui::FontId::proportional(13.0),
+                TEXT_SECONDARY,
+            );
+        } else if !player.is_playing() {
+            let play_center = video_rect.center() - vec2(0.0, 14.0);
+            let badge_bg = Color32::from_rgba_unmultiplied(8, 9, 12, 210);
+            p.circle_filled(play_center, 26.0, badge_bg);
+            p.circle_stroke(play_center, 26.0, Stroke::new(1.0, HAIRLINE_STRONG));
+            paint_icon(
+                p,
+                Rect::from_center_size(play_center, vec2(20.0, 20.0)),
+                Icon::Play,
+                TEXT_PRIMARY,
+            );
+        }
+
+        if let Some(err) = player.last_error() {
+            p.text(
+                Pos2::new(video_rect.left() + 14.0, video_rect.bottom() - 64.0),
+                egui::Align2::LEFT_BOTTOM,
+                err,
+                egui::FontId::proportional(12.0),
+                SIGNAL_REC,
+            );
+        }
     }
 
-    if player.is_preparing_preview() {
-        p.text(
-            video_rect.center() + vec2(0.0, 42.0),
-            egui::Align2::CENTER_CENTER,
-            "Preparing preview…",
-            egui::FontId::proportional(13.0),
-            TEXT_SECONDARY,
-        );
-    } else if !player.is_playing() {
-        let badge_bg = Color32::from_rgba_unmultiplied(8, 9, 12, 220);
-        p.circle_filled(video_rect.center(), 26.0, badge_bg);
-        p.circle_stroke(video_rect.center(), 26.0, Stroke::new(1.0, HAIRLINE_STRONG));
-        paint_icon(
-            p,
-            Rect::from_center_size(video_rect.center(), vec2(20.0, 20.0)),
-            Icon::Play,
-            TEXT_PRIMARY,
-        );
+    // Upper video region toggles Play/Pause on click
+    let overlay_h = 58.0;
+    let play_hit_rect = Rect::from_min_max(
+        video_rect.min,
+        Pos2::new(video_rect.right(), (video_rect.bottom() - overlay_h).max(video_rect.top())),
+    );
+    let play_resp = ui.interact(
+        play_hit_rect,
+        ui.make_persistent_id("video_play_surface"),
+        Sense::click(),
+    );
+    if play_resp.clicked() {
+        tl.previewing_trim = false;
+        player.toggle_play_pause();
     }
 
-    if let Some(err) = player.last_error() {
-        p.text(
-            Pos2::new(video_rect.left() + 14.0, video_rect.bottom() - 14.0),
-            egui::Align2::LEFT_BOTTOM,
-            err,
-            egui::FontId::proportional(12.0),
-            SIGNAL_REC,
-        );
-    }
+    // Timeline 1: YouTube-style overlay bar docked inside the bottom of the video frame
+    draw_youtube_video_overlay(
+        ui,
+        coord,
+        player,
+        tl,
+        &highlights,
+        match_db_id,
+        video_rect,
+        overlay_h,
+        pos_ms,
+        duration_ms,
+    );
 
-    p.rect_stroke(
+    ui.painter().rect_stroke(
         video_rect,
         CornerRadius::same(RADIUS_CARD),
         Stroke::new(1.0, HAIRLINE),
         egui::StrokeKind::Inside,
     );
-    if video_resp.clicked() {
-        tl.previewing_trim = false;
-        player.toggle_play_pause();
-    }
 
     if let Some(err_text) = player.last_error().map(str::to_string) {
         ui.add_space(6.0);
@@ -760,6 +788,246 @@ fn draw_media_header(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_youtube_video_overlay(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    player: &mut VideoPlayerView,
+    tl: &mut TimelineState,
+    highlights: &[HighlightEventRecord],
+    match_db_id: Option<i64>,
+    video_rect: Rect,
+    overlay_h: f32,
+    pos_ms: i64,
+    duration_ms: i64,
+) {
+    let has_dead_time = highlights.iter().any(|h| h.kind == HighlightKind::Death)
+        && highlights.iter().any(|h| h.kind == HighlightKind::RoundStart);
+
+    // Smooth dark bottom gradient scrim (YouTube-style)
+    let scrim_h = overlay_h + 22.0;
+    let scrim_top = (video_rect.bottom() - scrim_h).max(video_rect.top());
+    let bands = 6usize;
+    let band_h = (video_rect.bottom() - scrim_top) / bands as f32;
+    for i in 0..bands {
+        let t = (i + 1) as f32 / bands as f32;
+        let alpha = (t * t * 218.0) as u8;
+        let y0 = scrim_top + i as f32 * band_h;
+        let y1 = if i + 1 == bands {
+            video_rect.bottom()
+        } else {
+            y0 + band_h + 0.5
+        };
+        let rounding = if i + 1 == bands {
+            CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: RADIUS_CARD,
+                se: RADIUS_CARD,
+            }
+        } else {
+            CornerRadius::ZERO
+        };
+        ui.painter().rect_filled(
+            Rect::from_min_max(Pos2::new(video_rect.left(), y0), Pos2::new(video_rect.right(), y1)),
+            rounding,
+            Color32::from_rgba_unmultiplied(8, 10, 14, alpha),
+        );
+    }
+
+    let overlay_rect = Rect::from_min_max(
+        Pos2::new(video_rect.left() + 14.0, (video_rect.bottom() - overlay_h).max(video_rect.top())),
+        Pos2::new(video_rect.right() - 14.0, video_rect.bottom() - 6.0),
+    );
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(overlay_rect), |ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+
+            // YouTube-style thin progress bar (expands on hover)
+            let bar_w = ui.available_width().max(100.0);
+            let (bar_rect, bar_resp) =
+                ui.allocate_exact_size(vec2(bar_w, 14.0), Sense::click_and_drag());
+            let active = bar_resp.hovered() || bar_resp.dragged();
+            if active {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let track_h = if active { 5.5 } else { 3.5 };
+            let cy = bar_rect.center().y;
+            let track_r = Rect::from_min_max(
+                Pos2::new(bar_rect.left(), cy - track_h * 0.5),
+                Pos2::new(bar_rect.right(), cy + track_h * 0.5),
+            );
+            let p = ui.painter();
+            p.rect_filled(track_r, track_h * 0.5, Color32::from_white_alpha(60));
+
+            let ratio = (pos_ms as f32 / duration_ms.max(1) as f32).clamp(0.0, 1.0);
+            let cur_x = bar_rect.left() + ratio * bar_rect.width();
+            p.rect_filled(
+                Rect::from_min_max(track_r.min, Pos2::new(cur_x, track_r.bottom())),
+                track_h * 0.5,
+                ACCENT_CRIMSON,
+            );
+            if active {
+                p.circle_filled(Pos2::new(cur_x, cy), 6.0, ACCENT_CRIMSON);
+                p.circle_filled(Pos2::new(cur_x, cy), 2.5, Color32::WHITE);
+            }
+
+            if (bar_resp.clicked() || bar_resp.dragged())
+                && let Some(ptr) = bar_resp.interact_pointer_pos()
+            {
+                let r = ((ptr.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
+                tl.previewing_trim = false;
+                player.seek_ms((r * duration_ms as f32) as i64);
+            }
+            if let Some(hp) = bar_resp.hover_pos() {
+                let r = ((hp.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
+                let hover_ms = (r * duration_ms as f32) as i64;
+                bar_resp.on_hover_text(format_ms(hover_ms));
+            }
+
+            // Control row inside the video frame
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let play_icon = if player.is_playing() {
+                    Icon::Pause
+                } else {
+                    Icon::Play
+                };
+                if overlay_icon_btn(ui, play_icon, Color32::WHITE, "Play / Pause (Space)").clicked()
+                {
+                    tl.previewing_trim = false;
+                    player.toggle_play_pause();
+                }
+
+                let muted = player.is_muted();
+                let vol_icon = if muted || player.volume() == 0.0 {
+                    Icon::VolumeOff
+                } else {
+                    Icon::VolumeOn
+                };
+                let mute_tip = player.last_warning().unwrap_or("Mute");
+                if overlay_icon_btn(ui, vol_icon, Color32::WHITE, mute_tip).clicked() {
+                    player.set_muted(!muted);
+                }
+
+                let mut vol = player.volume();
+                ui.scope(|ui| {
+                    ui.spacing_mut().slider_width = 68.0;
+                    if ui
+                        .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
+                        .changed()
+                    {
+                        player.set_volume(vol);
+                    }
+                });
+
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("{} / {}", format_ms(pos_ms), format_ms(duration_ms)))
+                        .monospace()
+                        .size(12.5)
+                        .color(Color32::from_rgb(240, 242, 246)),
+                );
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(m_id) = match_db_id
+                        && overlay_icon_btn(
+                            ui,
+                            Icon::BookmarkPin,
+                            Color32::WHITE,
+                            "Bookmark (M)",
+                        )
+                        .clicked()
+                    {
+                        coord.add_bookmark_at_ms(m_id, pos_ms);
+                    }
+
+                    if has_dead_time
+                        && icon_toggle_button(
+                            ui,
+                            Icon::MultiBolt,
+                            "Skip Dead",
+                            tl.skip_dead_time,
+                            PIN_GOLD,
+                        )
+                        .on_hover_text("Auto-skip dead time & jump to next round")
+                        .clicked()
+                    {
+                        tl.skip_dead_time = !tl.skip_dead_time;
+                    }
+                });
+            });
+        });
+    });
+}
+
+fn overlay_icon_btn(ui: &mut Ui, icon: Icon, tint: Color32, tip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(6),
+            Color32::from_white_alpha(28),
+        );
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), vec2(15.0, 15.0)),
+        icon,
+        tint,
+    );
+    resp.on_hover_text(tip)
+}
+
+/// Computes smoothed Actions-Per-Minute intensity across `bins` buckets covering `[view_start, view_end]`.
+fn compute_apm_curve(
+    highlights: &[HighlightEventRecord],
+    view_start_ms: i64,
+    view_end_ms: i64,
+    bins: usize,
+) -> (Vec<f32>, f32) {
+    let mut vals = vec![0.0f32; bins];
+    let span = (view_end_ms - view_start_ms).max(1_000) as f32;
+    let sigma_ms = (span * 0.032).clamp(6_000.0, 24_000.0);
+    let inv_2sigma2 = 1.0 / (2.0 * sigma_ms * sigma_ms);
+    // Scale Gaussian peak into approximate actions-per-minute units
+    let apm_scale = 60_000.0 / (sigma_ms * 2.5066);
+
+    for ev in highlights {
+        let weight = match ev.kind {
+            HighlightKind::Ace => 5.0,
+            HighlightKind::MultiKill4 => 4.0,
+            HighlightKind::MultiKill3 => 3.0,
+            HighlightKind::MultiKill2 => 2.0,
+            HighlightKind::Clutch => 3.2,
+            HighlightKind::Kill => 1.2,
+            HighlightKind::Bookmark => 1.0,
+            HighlightKind::Death => 0.65,
+            HighlightKind::RoundStart => 0.0,
+        };
+        if weight <= 0.0 {
+            continue;
+        }
+        let ev_ms = ev.video_offset_ms as f32;
+        if ev_ms < (view_start_ms as f32 - sigma_ms * 3.0)
+            || ev_ms > (view_end_ms as f32 + sigma_ms * 3.0)
+        {
+            continue;
+        }
+        for (i, slot) in vals.iter_mut().enumerate() {
+            let t = (i as f32 + 0.5) / (bins as f32);
+            let sample_ms = view_start_ms as f32 + t * span;
+            let d = sample_ms - ev_ms;
+            *slot += weight * (-d * d * inv_2sigma2).exp() * apm_scale;
+        }
+    }
+
+    let peak = vals.iter().copied().fold(0.0f32, f32::max);
+    (vals, peak)
+}
+
 fn draw_custom_scrubber(
     ui: &mut Ui,
     player: &VideoPlayerView,
@@ -769,7 +1037,7 @@ fn draw_custom_scrubber(
     duration_ms: i64,
 ) {
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 82.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 96.0), Sense::click_and_drag());
     let p = ui.painter();
 
     let pad_x = 14.0;
@@ -818,16 +1086,68 @@ fn draw_custom_scrubber(
     );
 
     let track_rect = Rect::from_min_max(
-        Pos2::new(track_left, rect.bottom() - 16.0),
-        Pos2::new(track_right, rect.bottom() - 10.0),
+        Pos2::new(track_left, rect.bottom() - 14.0),
+        Pos2::new(track_right, rect.bottom() - 9.0),
     );
-    p.rect_filled(track_rect, 3.0, BG_RAISED);
+    p.rect_filled(track_rect, 2.5, BG_RAISED);
+
+    // APM (Action Per Minute) smooth area chart behind markers
+    let bins = 72usize;
+    let (apm_vals, apm_peak) = compute_apm_curve(highlights, view_start_ms, view_end_ms, bins);
+    let chart_bottom = track_rect.top() - 2.0;
+    let chart_top = rect.top() + 24.0;
+    let chart_h = (chart_bottom - chart_top).max(16.0);
+    if apm_peak > 0.01 {
+        let step_w = track_w / (bins as f32);
+        let mut curve_pts: Vec<Pos2> = Vec::with_capacity(bins + 2);
+        for (i, &val) in apm_vals.iter().enumerate() {
+            let norm = (val / apm_peak).clamp(0.0, 1.0);
+            let h_bar = norm * chart_h;
+            let x0 = track_left + i as f32 * step_w;
+            let x_mid = x0 + step_w * 0.5;
+            let y_top = chart_bottom - h_bar;
+            curve_pts.push(Pos2::new(x_mid, y_top));
+            if h_bar > 1.0 {
+                let fill_col = if norm > 0.72 {
+                    Color32::from_rgba_unmultiplied(245, 187, 68, 42)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 70, 85, 34)
+                };
+                p.rect_filled(
+                    Rect::from_min_max(Pos2::new(x0, y_top), Pos2::new(x0 + step_w + 0.5, chart_bottom)),
+                    0.0,
+                    fill_col,
+                );
+            }
+        }
+        if curve_pts.len() >= 2 {
+            p.add(egui::Shape::line(
+                curve_pts,
+                Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 92, 106, 175)),
+            ));
+        }
+        p.text(
+            Pos2::new(track_left, rect.top() + 5.0),
+            egui::Align2::LEFT_TOP,
+            format!("APM · Peak {:.1}/m", apm_peak),
+            egui::FontId::monospace(9.5),
+            TEXT_MUTED,
+        );
+    } else {
+        p.text(
+            Pos2::new(track_left, rect.top() + 5.0),
+            egui::Align2::LEFT_TOP,
+            "APM TIMELINE",
+            egui::FontId::monospace(9.5),
+            TEXT_MUTED,
+        );
+    }
 
     let in_x = ms_to_x(tl.trim_in_ms);
     let out_x = ms_to_x(tl.trim_out_ms).max(in_x + 4.0);
     let vis_in_x = in_x.clamp(track_left, track_right);
     let vis_out_x = out_x.clamp(track_left, track_right);
-    let dim_fill = Color32::from_rgba_premultiplied(0, 0, 0, 72);
+    let dim_fill = Color32::from_rgba_premultiplied(0, 0, 0, 68);
     if vis_in_x > track_left + 1.0 {
         p.rect_filled(
             Rect::from_min_max(
@@ -872,7 +1192,7 @@ fn draw_custom_scrubber(
             track_rect.min,
             Pos2::new(vis_cur_x, track_rect.bottom()),
         );
-        p.rect_filled(played_rect, 3.0, ACCENT_CRIMSON);
+        p.rect_filled(played_rect, 2.5, ACCENT_CRIMSON);
     }
 
     let hover_pos = resp.hover_pos();
@@ -894,7 +1214,7 @@ fn draw_custom_scrubber(
             .min_by_key(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() as i32);
     }
 
-    let mut last_round_label_x = -100.0f32;
+    let mut last_round_label_x = track_left + 108.0;
     for ev in highlights {
         if ev.kind != HighlightKind::RoundStart
             || ev.video_offset_ms < view_start_ms
@@ -905,7 +1225,7 @@ fn draw_custom_scrubber(
         let rx = ms_to_x(ev.video_offset_ms);
         p.line_segment(
             [
-                Pos2::new(rx, rect.top() + 5.0),
+                Pos2::new(rx, rect.top() + 18.0),
                 Pos2::new(rx, rect.bottom() - 5.0),
             ],
             Stroke::new(1.0, HAIRLINE),
@@ -1254,112 +1574,13 @@ fn draw_transport_and_export_bar(
     pos_ms: i64,
     duration_ms: i64,
 ) {
-    let has_dead_time = highlights.iter().any(|h| h.kind == HighlightKind::Death)
-        && highlights.iter().any(|h| h.kind == HighlightKind::RoundStart);
-
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            // Row 1: Playback, Volume, Bookmark, Skip Dead | Right: Icon Event Filters
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let play_icon = if player.is_playing() {
-                    Icon::Pause
-                } else {
-                    Icon::Play
-                };
-                let play_tip = if player.is_playing() {
-                    "Pause (Space / K)"
-                } else {
-                    "Play (Space / K)"
-                };
-                if icon_square_button(ui, play_icon, TEXT_PRIMARY, play_tip).clicked() {
-                    tl.previewing_trim = false;
-                    player.toggle_play_pause();
-                }
-                ui.label(
-                    RichText::new(format!("{} / {}", format_ms(pos_ms), format_ms(duration_ms)))
-                        .monospace()
-                        .size(13.0)
-                        .color(TEXT_PRIMARY),
-                );
-
-                ui.add_space(4.0);
-                let muted = player.is_muted();
-                let vol_icon = if muted || player.volume() == 0.0 {
-                    Icon::VolumeOff
-                } else {
-                    Icon::VolumeOn
-                };
-                let mute_tip = player.last_warning().unwrap_or("Mute");
-                if icon_square_button(ui, vol_icon, TEXT_SECONDARY, mute_tip).clicked() {
-                    player.set_muted(!muted);
-                }
-                let mut vol = player.volume();
-                ui.scope(|ui| {
-                    ui.spacing_mut().slider_width = 76.0;
-                    if ui
-                        .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
-                        .changed()
-                    {
-                        player.set_volume(vol);
-                    }
-                });
-
-                if let Some(m_id) = match_db_id
-                    && icon_square_button(ui, Icon::BookmarkPin, TEXT_SECONDARY, "Bookmark (M)")
-                        .clicked()
-                {
-                    coord.add_bookmark_at_ms(m_id, pos_ms);
-                }
-
-                if has_dead_time
-                    && icon_toggle_button(
-                        ui,
-                        Icon::MultiBolt,
-                        "Skip Dead",
-                        tl.skip_dead_time,
-                        PIN_GOLD,
-                    )
-                    .on_hover_text("Auto-skip dead time & jump to next round")
-                    .clicked()
-                {
-                    tl.skip_dead_time = !tl.skip_dead_time;
-                }
-
-                if !highlights.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        filter_pill(
-                            ui,
-                            &mut tl.show_deaths,
-                            Icon::DeathX,
-                            "Deaths",
-                            Color32::from_rgb(138, 146, 166),
-                        );
-                        filter_pill(
-                            ui,
-                            &mut tl.show_bookmarks,
-                            Icon::BookmarkPin,
-                            "Marks",
-                            TEXT_PRIMARY,
-                        );
-                        filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
-                        filter_pill(ui, &mut tl.show_clutch, Icon::Shield, "Clutch", PIN_CYAN);
-                        filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
-                    });
-                }
-            });
-
-            ui.add_space(10.0);
-            let div_w = ui.available_width();
-            let (div_r, _) = ui.allocate_exact_size(vec2(div_w, 1.0), Sense::hover());
-            ui.painter().rect_filled(div_r, 0.0, HAIRLINE);
-            ui.add_space(10.0);
-
-            // Row 2: Trim In/Out, Clip Title, Options drawer toggle, Preview & Cut Clip
+            // Clip trim, title, Options drawer, Preview & Cut Clip
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if small_chip_button(ui, &format!("In {}", format_ms_tenths(tl.trim_in_ms)), true)
@@ -1392,7 +1613,7 @@ fn draw_transport_and_export_bar(
                 ui.add_space(4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut tl.clip_title)
-                        .desired_width(170.0)
+                        .desired_width(156.0)
                         .hint_text("Clip title"),
                 );
 
@@ -1470,6 +1691,30 @@ fn draw_transport_and_export_bar(
                     }
                 });
             });
+
+            if !highlights.is_empty() {
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
+                    filter_pill(ui, &mut tl.show_clutch, Icon::Shield, "Clutch", PIN_CYAN);
+                    filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
+                    filter_pill(
+                        ui,
+                        &mut tl.show_bookmarks,
+                        Icon::BookmarkPin,
+                        "Marks",
+                        TEXT_PRIMARY,
+                    );
+                    filter_pill(
+                        ui,
+                        &mut tl.show_deaths,
+                        Icon::DeathX,
+                        "Deaths",
+                        Color32::from_rgb(138, 146, 166),
+                    );
+                });
+            }
 
             // Collapsible Export Options drawer
             if tl.export_options_open {
