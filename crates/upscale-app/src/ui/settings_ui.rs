@@ -997,76 +997,60 @@ fn draw_storage_and_keys_tab(
 }
 
 fn draw_about_tab(ui: &mut Ui, coord: &Coordinator) {
-    page_heading(
-        ui,
-        "About Upscale",
-        "Valorant highlight recorder built in Rust with OBS and NVIDIA NVENC",
-    );
+    page_heading(ui, "About", "Upscale desktop recorder & tracker");
 
     section_card(ui, "Application", |ui| {
-        setting_row(
-            ui,
-            "Upscale",
-            "Automatic match detection, multi-track capture, highlight reels & instant replay",
-            |ui| {
-                ui.label(
-                    RichText::new(format!("v{}", APP_VERSION))
-                        .monospace()
-                        .size(13.0)
-                        .color(SEMANTIC_POS),
-                );
-            },
-        );
-        divider(ui);
-        setting_row(
-            ui,
-            "Hardware & Tools",
-            "Detected capture encoders and media tools",
-            |ui| {
-                let nvenc_count = coord
-                    .capabilities
-                    .video_encoders
-                    .iter()
-                    .filter(|e| e.hardware)
-                    .count();
-                let ffmpeg_state = if coord.ffmpeg_path.is_some() {
-                    "FFmpeg Ready"
-                } else {
-                    "FFmpeg Missing"
-                };
-                ui.label(
-                    RichText::new(format!("{} HW encoders · {}", nvenc_count, ffmpeg_state))
-                        .monospace()
-                        .size(12.0)
-                        .color(TEXT_SECONDARY),
-                );
-            },
-        );
-        divider(ui);
-        setting_row(
-            ui,
-            "GitHub Repository",
-            "Source code, releases, and automatic updates",
-            |ui| {
-                ui.hyperlink_to(
-                    RichText::new("ynglav13/Upscale")
-                        .size(13.0)
-                        .color(ACCENT_CRIMSON),
-                    "https://github.com/ynglav13/Upscale",
-                );
-            },
-        );
-        divider(ui);
-        setting_row(
-            ui,
-            "App Data Folder",
-            "Database, settings.toml, and cached tools",
-            |ui| {
-                if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
-                    open_in_explorer(&app_config::app_data_dir());
+        setting_row(ui, "Version", "Auto-updates via GitHub Releases", |ui| {
+            let status_txt = match &coord.update_state {
+                crate::updater::UpdateState::Error(err) => {
+                    format!("v{} · Update error: {}", APP_VERSION, err)
                 }
-            },
-        );
+                crate::updater::UpdateState::UpToDate => format!("v{} · Up to date", APP_VERSION),
+                _ => format!("v{}", APP_VERSION),
+            };
+            let status_col = if matches!(coord.update_state, crate::updater::UpdateState::Error(_))
+            {
+                SIGNAL_REC
+            } else {
+                SEMANTIC_POS
+            };
+            ui.label(RichText::new(status_txt).monospace().size(13.0).color(status_col));
+        });
+        divider(ui);
+        setting_row(ui, "Encoders & Tools", "Detected hardware & media tools", |ui| {
+            let nvenc_count = coord
+                .capabilities
+                .video_encoders
+                .iter()
+                .filter(|e| e.hardware)
+                .count();
+            let ffmpeg_state = if coord.ffmpeg_path.is_some() {
+                "FFmpeg Ready"
+            } else {
+                "FFmpeg Missing"
+            };
+            ui.label(
+                RichText::new(format!("{} HW encoders · {}", nvenc_count, ffmpeg_state))
+                    .monospace()
+                    .size(12.0)
+                    .color(TEXT_SECONDARY),
+            );
+        });
+        divider(ui);
+        setting_row(ui, "Repository", "Source code & releases", |ui| {
+            ui.hyperlink_to(
+                RichText::new("ynglav13/Upscale")
+                    .size(13.0)
+                    .color(ACCENT_CRIMSON),
+                "https://github.com/ynglav13/Upscale",
+            );
+        });
+        divider(ui);
+        setting_row(ui, "App Data", "Database, settings.toml, logs", |ui| {
+            if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
+                open_in_explorer(&app_config::app_data_dir());
+            }
+        });
     });
 }
 
@@ -1163,28 +1147,30 @@ fn page_heading(ui: &mut Ui, title: &str, subtitle: &str) {
             .font(font_semibold(22.0))
             .color(TEXT_PRIMARY),
     );
-    ui.add_space(4.0);
-    ui.label(RichText::new(subtitle).size(13.5).color(TEXT_SECONDARY));
-    ui.add_space(20.0);
+    if !subtitle.is_empty() {
+        ui.add_space(4.0);
+        ui.label(RichText::new(subtitle).size(13.0).color(TEXT_MUTED));
+    }
+    ui.add_space(22.0);
 }
 
 fn section_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
+    ui.label(
+        RichText::new(title.to_ascii_uppercase())
+            .font(font_semibold(11.5))
+            .color(TEXT_MUTED),
+    );
+    ui.add_space(8.0);
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(20.0)
+        .inner_margin(egui::Margin::symmetric(20, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(title)
-                    .font(font_semibold(15.5))
-                    .color(TEXT_PRIMARY),
-            );
-            ui.add_space(14.0);
             add_contents(ui);
         });
-    ui.add_space(16.0);
+    ui.add_space(20.0);
 }
 
 fn divider(ui: &mut Ui) {
@@ -1196,17 +1182,17 @@ fn divider(ui: &mut Ui) {
 }
 
 fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::Response {
-    let fill = if active { BG_RAISED } else { BG_SIDEBAR };
+    let fill = if active { BG_RAISED } else { Color32::TRANSPARENT };
     let stroke = if active {
         Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
     } else {
-        Stroke::new(1.0, HAIRLINE)
+        Stroke::NONE
     };
     let resp = egui::Frame::NONE
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(14.0)
+        .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -1217,14 +1203,14 @@ fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::
                     ui.painter()
                         .circle_stroke(dot_r.center(), 5.5, Stroke::new(1.5, TEXT_MUTED));
                 }
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(title)
-                            .font(font_semibold(14.0))
+                            .font(font_semibold(13.5))
                             .color(TEXT_PRIMARY),
                     );
-                    ui.add_space(2.0);
+                    ui.add_space(1.0);
                     ui.label(RichText::new(desc).size(12.5).color(TEXT_SECONDARY));
                 });
             });
@@ -1234,11 +1220,10 @@ fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if !active {
-            ui.painter().rect_stroke(
+            ui.painter().rect_filled(
                 resp.rect,
                 CornerRadius::same(RADIUS_CONTROL),
-                Stroke::new(1.0, Color32::from_white_alpha(44)),
-                egui::StrokeKind::Inside,
+                Color32::from_white_alpha(8),
             );
         }
     }
