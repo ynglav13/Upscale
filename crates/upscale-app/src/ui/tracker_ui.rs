@@ -4,8 +4,9 @@ use crate::theme::{
     RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
     font_semibold,
 };
-use crate::ui::widgets::{keycap, primary_button, secondary_button, status_pill, toggle_switch};
-use egui::{Color32, CornerRadius, Pos2, RichText, Stroke, Ui, pos2, vec2};
+use crate::ui::icons::{Icon, paint_icon};
+use crate::ui::widgets::{keycap, secondary_button, status_pill, toggle_switch};
+use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use riot_detector::{
     LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, RoundEndReason,
     rank_tier_name, rank_tier_rgb, rank_tier_short,
@@ -18,117 +19,62 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.set_max_width(1080.0);
 
-                // Top header & overlay controls
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("Live Match Tracker")
-                                .font(font_semibold(22.0))
-                                .color(TEXT_PRIMARY),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(
-                                "In-game Hold-TAB round timeline and Alt+T lobby ranks, RR & Peak stats.",
-                            )
-                            .size(13.5)
-                            .color(TEXT_SECONDARY),
-                        );
-                    });
+                    ui.label(
+                        RichText::new("Live Tracker")
+                            .font(font_semibold(22.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(16.0);
+
+                    let mut changed = false;
+                    changed |= inline_toggle(
+                        ui,
+                        &mut coord.settings.tracker_overlay_enabled,
+                        "Overlay",
+                    );
+                    ui.add_space(14.0);
+                    changed |= inline_toggle(
+                        ui,
+                        &mut coord.settings.tracker_hold_tab,
+                        "Hold TAB",
+                    );
+                    ui.add_space(14.0);
+                    changed |= inline_toggle(
+                        ui,
+                        &mut coord.settings.tracker_auto_show,
+                        "Auto-show",
+                    );
+                    if changed {
+                        if !coord.settings.tracker_overlay_enabled {
+                            coord.tracker_overlay_visible = false;
+                        }
+                        let _ = coord.settings.save();
+                        coord.sync_tracker_overlay_now();
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tab_preview_label = if coord.tracker_tab_preview {
-                            "Stop TAB Preview"
-                        } else {
-                            "Preview TAB Bar"
-                        };
-                        if primary_button(ui, None, tab_preview_label).clicked() {
-                            coord.toggle_tracker_tab_preview();
-                        }
-
-                        ui.add_space(8.0);
-                        let full_preview_label = if coord.tracker_preview_mode
-                            && coord.tracker_overlay_visible
-                        {
-                            "Hide Alt+T Preview"
-                        } else {
-                            "Preview Alt+T Ranks"
-                        };
-                        if secondary_button(ui, None, full_preview_label).clicked() {
-                            coord.toggle_tracker_preview();
-                        }
-
                         if coord.live_tracker.is_some() {
-                            ui.add_space(8.0);
-                            let overlay_btn_label = if coord.tracker_overlay_visible {
+                            let label = if coord.tracker_overlay_visible {
                                 "Hide Overlay"
                             } else {
                                 "Show Overlay"
                             };
-                            if secondary_button(ui, None, overlay_btn_label).clicked() {
+                            if secondary_button(ui, None, label).clicked() {
                                 coord.toggle_tracker_overlay();
                             }
+                            ui.add_space(8.0);
                         }
+                        keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
+                        ui.add_space(4.0);
+                        keycap(ui, "TAB");
                     });
                 });
-
-                ui.add_space(16.0);
-
-                // Quick settings bar with crisp toggle switches
-                egui::Frame::NONE
-                    .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0, HAIRLINE))
-                    .corner_radius(CornerRadius::same(RADIUS_CARD))
-                    .inner_margin(egui::Margin::symmetric(18, 12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            let mut changed = false;
-                            changed |= inline_toggle(
-                                ui,
-                                &mut coord.settings.tracker_overlay_enabled,
-                                "In-Game Overlay",
-                            );
-                            ui.add_space(18.0);
-                            changed |= inline_toggle(
-                                ui,
-                                &mut coord.settings.tracker_hold_tab,
-                                "Hold TAB Timeline",
-                            );
-                            ui.add_space(18.0);
-                            changed |= inline_toggle(
-                                ui,
-                                &mut coord.settings.tracker_auto_show,
-                                "Auto-show in Agent Select",
-                            );
-                            if changed {
-                                if !coord.settings.tracker_overlay_enabled {
-                                    coord.tracker_overlay_visible = false;
-                                    coord.tracker_tab_preview = false;
-                                }
-                                let _ = coord.settings.save();
-                                coord.sync_tracker_overlay_now();
-                            }
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
-                                    ui.add_space(6.0);
-                                    keycap(ui, "Hold TAB");
-                                },
-                            );
-                        });
-                    });
 
                 ui.add_space(20.0);
 
                 if let Some(snap) = coord.active_tracker_snapshot() {
-                    draw_snapshot_view(
-                        ui,
-                        &snap,
-                        coord.tracker_preview_mode || coord.tracker_tab_preview,
-                    );
+                    draw_snapshot_view(ui, &snap);
                 } else {
                     draw_idle_tracker_card(ui, coord);
                 }
@@ -139,7 +85,7 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
 fn inline_toggle(ui: &mut Ui, val: &mut bool, label: &str) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = 7.0;
         if toggle_switch(ui, val).changed() {
             changed = true;
         }
@@ -152,107 +98,43 @@ fn inline_toggle(ui: &mut Ui, val: &mut bool, label: &str) -> bool {
     changed
 }
 
-fn draw_idle_tracker_card(ui: &mut Ui, coord: &mut Coordinator) {
-    // Status banner
+fn draw_idle_tracker_card(ui: &mut Ui, coord: &Coordinator) {
+    let hotkey = coord.settings.hotkeys.toggle_tracker_key.clone();
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(egui::Margin::symmetric(22, 18))
+        .inner_margin(egui::Margin::symmetric(28, 44))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                status_pill(ui, Some(PIN_GOLD), BG_RAISED, TEXT_PRIMARY, "IDLE");
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Waiting for Agent Select or Live Match")
-                            .font(font_semibold(16.0))
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new(
-                            "Automatically activates when you queue into Valorant. Use Borderless Windowed mode so overlays appear smoothly on top of the game.",
-                        )
-                        .size(13.0)
-                        .color(TEXT_SECONDARY),
-                    );
-                });
+            ui.vertical_centered(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(icon_rect.center(), vec2(26.0, 26.0)),
+                    Icon::Radar,
+                    TEXT_MUTED,
+                );
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new("No active match")
+                        .font(font_semibold(16.0))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Hold TAB for round timeline  ·  {} for lobby ranks",
+                        hotkey
+                    ))
+                    .size(13.0)
+                    .color(TEXT_MUTED),
+                );
             });
         });
-
-    ui.add_space(14.0);
-
-    // Two-column feature overview with aligned actions
-    let hotkey = coord.settings.hotkeys.toggle_tracker_key.clone();
-    ui.columns(2, |cols| {
-        // Left: Hold TAB Round Timeline Bar
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0, HAIRLINE))
-            .corner_radius(CornerRadius::same(RADIUS_CARD))
-            .inner_margin(20.0)
-            .show(&mut cols[0], |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    keycap(ui, "Hold TAB");
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Match Round Timeline Bar")
-                            .font(font_semibold(15.0))
-                            .color(TEXT_PRIMARY),
-                    );
-                });
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(
-                        "Docks cleanly beneath Valorant's scoreboard while holding TAB. Shows live score, Attack/Defense side, half splits, win/loss streaks, and round-by-round icons (1–24 + Overtime).",
-                    )
-                    .size(13.0)
-                    .color(TEXT_SECONDARY),
-                );
-                ui.add_space(16.0);
-                if primary_button(ui, None, "Preview TAB Timeline").clicked() {
-                    coord.toggle_tracker_tab_preview();
-                }
-            });
-
-        // Right: Alt+T Full Lobby Ranks
-        egui::Frame::NONE
-            .fill(BG_CARD)
-            .stroke(Stroke::new(1.0, HAIRLINE))
-            .corner_radius(CornerRadius::same(RADIUS_CARD))
-            .inner_margin(20.0)
-            .show(&mut cols[1], |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    keycap(ui, &hotkey);
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Full 10-Player Lobby Ranks")
-                            .font(font_semibold(15.0))
-                            .color(TEXT_PRIMARY),
-                    );
-                });
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(
-                        "Toggle anytime (or auto-show during Agent Select) to inspect every player's Current Rank, RR, last match delta, Peak Rank, Act Win%, and quick Tracker.gg profile links.",
-                    )
-                    .size(13.0)
-                    .color(TEXT_SECONDARY),
-                );
-                ui.add_space(16.0);
-                if secondary_button(ui, None, "Preview Alt+T Ranks").clicked() {
-                    coord.toggle_tracker_preview();
-                }
-            });
-    });
 }
 
-fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool) {
-    // Match header summary
+fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot) {
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
@@ -295,24 +177,20 @@ fn draw_snapshot_view(ui: &mut Ui, snap: &LiveTrackerSnapshot, is_preview: bool)
                             .color(SIGNAL_REC),
                     );
                 }
-                if is_preview {
-                    ui.add_space(8.0);
-                    status_pill(ui, Some(PIN_GOLD), BG_RAISED, PIN_GOLD, "DEMO PREVIEW");
-                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !snap.mmr_loaded {
                         ui.add(egui::Spinner::new().size(15.0).color(ACCENT_CRIMSON));
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new("Fetching player ranks...")
+                            RichText::new("Syncing ranks…")
                                 .size(12.5)
                                 .color(PIN_GOLD),
                         );
                     } else {
                         let total = snap.allies.len() + snap.enemies.len();
                         ui.label(
-                            RichText::new(format!("{} Players Synced", total))
+                            RichText::new(format!("{} players", total))
                                 .size(12.5)
                                 .color(SEMANTIC_POS),
                         );

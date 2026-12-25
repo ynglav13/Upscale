@@ -70,7 +70,6 @@ pub struct TrackerOverlayState {
     pub snapshot: Option<LiveTrackerSnapshot>,
     pub enabled: bool,
     pub pinned_full: bool,
-    pub pinned_tab_bar: bool,
     pub hold_tab_enabled: bool,
     pub hotkey_label: String,
 }
@@ -81,7 +80,6 @@ impl Default for TrackerOverlayState {
             snapshot: None,
             enabled: true,
             pinned_full: false,
-            pinned_tab_bar: false,
             hold_tab_enabled: true,
             hotkey_label: "Alt+T".to_string(),
         }
@@ -539,9 +537,7 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
         }
 
         let (is_val_fg, vp) = if state.enabled && state.snapshot.is_some() {
-            if state.hold_tab_enabled && is_tab_key_down_without_alt() {
-                fg_cache.refresh()
-            } else if state.pinned_tab_bar || state.pinned_full {
+            if (state.hold_tab_enabled && is_tab_key_down_without_alt()) || state.pinned_full {
                 fg_cache.refresh()
             } else {
                 (false, fg_cache.viewport)
@@ -556,11 +552,9 @@ fn overlay_thread(rx: std::sync::mpsc::Receiver<OverlayCommand>) {
             && is_tab_key_down_without_alt()
             && is_val_fg;
 
-        // Always prioritize Hold-TAB / TAB preview over pinned Alt+T so holding TAB in-game
-        // reliably reveals the compact Round Timeline Bar right underneath the scoreboard.
         let desired_mode = if !state.enabled || state.snapshot.is_none() {
             None
-        } else if state.pinned_tab_bar || tab_held {
+        } else if tab_held {
             Some(RenderMode::TabDocked)
         } else if state.pinned_full {
             Some(RenderMode::Full)

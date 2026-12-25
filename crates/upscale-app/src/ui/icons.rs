@@ -27,6 +27,12 @@ pub enum Icon {
     Shield,
     DeathX,
     BookmarkPin,
+    Crown,
+    Library,
+    Radar,
+    Sliders,
+    Copy,
+    Share,
 }
 
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -140,11 +146,12 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([pos(c, -s * 0.24, s * 0.24), pos(c, s * 0.72, -s * 0.42)], stroke);
         }
         Icon::Crosshair => {
-            painter.circle_stroke(c, s * 0.56, stroke);
-            painter.line_segment([pos(c, 0.0, -s * 0.85), pos(c, 0.0, -s * 0.32)], stroke);
-            painter.line_segment([pos(c, 0.0, s * 0.32), pos(c, 0.0, s * 0.85)], stroke);
-            painter.line_segment([pos(c, -s * 0.85, 0.0), pos(c, -s * 0.32, 0.0)], stroke);
-            painter.line_segment([pos(c, s * 0.32, 0.0), pos(c, s * 0.85, 0.0)], stroke);
+            painter.circle_stroke(c, s * 0.52, stroke);
+            painter.circle_filled(c, (s * 0.16).max(1.2), color);
+            painter.line_segment([pos(c, 0.0, -s * 0.88), pos(c, 0.0, -s * 0.36)], stroke);
+            painter.line_segment([pos(c, 0.0, s * 0.36), pos(c, 0.0, s * 0.88)], stroke);
+            painter.line_segment([pos(c, -s * 0.88, 0.0), pos(c, -s * 0.36, 0.0)], stroke);
+            painter.line_segment([pos(c, s * 0.36, 0.0), pos(c, s * 0.88, 0.0)], stroke);
         }
         Icon::Monitor => {
             painter.rect_stroke(
@@ -217,41 +224,108 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([pos(c, -s * 0.18, s * 0.54), pos(c, s * 0.18, s * 0.54)], stroke);
         }
         Icon::MultiBolt => {
-            let pts = vec![
-                pos(c, s * 0.12, -s * 0.75),
-                pos(c, -s * 0.42, s * 0.06),
-                pos(c, s * 0.02, s * 0.06),
-                pos(c, -s * 0.14, s * 0.75),
-                pos(c, s * 0.44, -s * 0.1),
-                pos(c, 0.0, -s * 0.1),
+            // Split into two convex triangles so egui tessellates cleanly without concave artifacts
+            let top_tri = vec![
+                pos(c, s * 0.16, -s * 0.82),
+                pos(c, -s * 0.48, s * 0.08),
+                pos(c, s * 0.12, s * 0.08),
             ];
-            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            let bot_tri = vec![
+                pos(c, -s * 0.12, -s * 0.08),
+                pos(c, s * 0.48, -s * 0.08),
+                pos(c, -s * 0.16, s * 0.82),
+            ];
+            painter.add(egui::Shape::convex_polygon(top_tri, color, Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(bot_tri, color, Stroke::NONE));
         }
         Icon::Shield => {
             let pts = vec![
-                pos(c, 0.0, -s * 0.72),
-                pos(c, s * 0.58, -s * 0.42),
-                pos(c, s * 0.46, s * 0.25),
-                pos(c, 0.0, s * 0.74),
-                pos(c, -s * 0.46, s * 0.25),
-                pos(c, -s * 0.58, -s * 0.42),
+                pos(c, 0.0, -s * 0.76),
+                pos(c, s * 0.62, -s * 0.46),
+                pos(c, s * 0.5, s * 0.24),
+                pos(c, 0.0, s * 0.78),
+                pos(c, -s * 0.5, s * 0.24),
+                pos(c, -s * 0.62, -s * 0.46),
             ];
+            painter.add(egui::Shape::convex_polygon(
+                pts.clone(),
+                color.linear_multiply(0.22),
+                Stroke::NONE,
+            ));
             painter.add(egui::Shape::closed_line(pts, stroke));
+            painter.line_segment([pos(c, 0.0, -s * 0.45), pos(c, 0.0, s * 0.45)], Stroke::new(1.2, color));
         }
         Icon::DeathX => {
-            painter.circle_stroke(c, s * 0.66, stroke);
-            painter.line_segment([pos(c, -s * 0.28, -s * 0.28), pos(c, s * 0.28, s * 0.28)], stroke);
-            painter.line_segment([pos(c, s * 0.28, -s * 0.28), pos(c, -s * 0.28, s * 0.28)], stroke);
+            let x_stroke = Stroke::new(1.8, color);
+            painter.line_segment([pos(c, -s * 0.52, -s * 0.52), pos(c, s * 0.52, s * 0.52)], x_stroke);
+            painter.line_segment([pos(c, s * 0.52, -s * 0.52), pos(c, -s * 0.52, s * 0.52)], x_stroke);
         }
         Icon::BookmarkPin => {
             let pts = vec![
-                pos(c, -s * 0.42, -s * 0.68),
-                pos(c, s * 0.42, -s * 0.68),
-                pos(c, s * 0.42, s * 0.68),
-                pos(c, 0.0, s * 0.32),
-                pos(c, -s * 0.42, s * 0.68),
+                pos(c, -s * 0.44, -s * 0.72),
+                pos(c, s * 0.44, -s * 0.72),
+                pos(c, s * 0.44, s * 0.72),
+                pos(c, 0.0, s * 0.34),
+                pos(c, -s * 0.44, s * 0.72),
             ];
             painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        Icon::Crown => {
+            let pts = vec![
+                pos(c, -s * 0.72, s * 0.52),
+                pos(c, -s * 0.72, -s * 0.34),
+                pos(c, -s * 0.32, s * 0.06),
+                pos(c, 0.0, -s * 0.62),
+                pos(c, s * 0.32, s * 0.06),
+                pos(c, s * 0.72, -s * 0.34),
+                pos(c, s * 0.72, s * 0.52),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+            painter.line_segment(
+                [pos(c, -s * 0.68, s * 0.72), pos(c, s * 0.68, s * 0.72)],
+                Stroke::new(1.6, color),
+            );
+        }
+        Icon::Library => {
+            let r = Rect::from_min_max(pos(c, -s * 0.76, -s * 0.62), pos(c, s * 0.76, s * 0.62));
+            painter.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside);
+            let play_pts = vec![
+                pos(c, -s * 0.18, -s * 0.28),
+                pos(c, s * 0.32, 0.0),
+                pos(c, -s * 0.18, s * 0.28),
+            ];
+            painter.add(egui::Shape::convex_polygon(play_pts, color, Stroke::NONE));
+        }
+        Icon::Radar => {
+            painter.circle_stroke(c, s * 0.74, stroke);
+            painter.circle_stroke(c, s * 0.36, Stroke::new(1.2, color));
+            painter.line_segment([c, pos(c, s * 0.52, -s * 0.52)], stroke);
+            painter.circle_filled(c, 1.5, color);
+        }
+        Icon::Sliders => {
+            for (y_off, knob_x) in [(-s * 0.46, -s * 0.22), (0.0, s * 0.26), (s * 0.46, -s * 0.12)] {
+                painter.line_segment(
+                    [pos(c, -s * 0.72, y_off), pos(c, s * 0.72, y_off)],
+                    stroke,
+                );
+                painter.circle_filled(pos(c, knob_x, y_off), (s * 0.22).max(2.0), color);
+            }
+        }
+        Icon::Copy => {
+            let front = Rect::from_min_max(pos(c, -s * 0.58, -s * 0.22), pos(c, s * 0.28, s * 0.72));
+            painter.rect_stroke(front, 1.5, stroke, egui::StrokeKind::Inside);
+            painter.line_segment([pos(c, -s * 0.22, -s * 0.22), pos(c, -s * 0.22, -s * 0.68)], stroke);
+            painter.line_segment([pos(c, -s * 0.22, -s * 0.68), pos(c, s * 0.64, -s * 0.68)], stroke);
+            painter.line_segment([pos(c, s * 0.64, -s * 0.68), pos(c, s * 0.64, s * 0.28)], stroke);
+            painter.line_segment([pos(c, s * 0.64, s * 0.28), pos(c, s * 0.28, s * 0.28)], stroke);
+        }
+        Icon::Share => {
+            painter.line_segment([pos(c, 0.0, s * 0.24), pos(c, 0.0, -s * 0.7)], stroke);
+            painter.line_segment([pos(c, -s * 0.34, -s * 0.36), pos(c, 0.0, -s * 0.7)], stroke);
+            painter.line_segment([pos(c, s * 0.34, -s * 0.36), pos(c, 0.0, -s * 0.7)], stroke);
+            painter.line_segment([pos(c, -s * 0.66, s * 0.08), pos(c, -s * 0.66, s * 0.68)], stroke);
+            painter.line_segment([pos(c, -s * 0.66, s * 0.68), pos(c, s * 0.66, s * 0.68)], stroke);
+            painter.line_segment([pos(c, s * 0.66, s * 0.68), pos(c, s * 0.66, s * 0.08)], stroke);
         }
     }
 }
