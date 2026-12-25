@@ -1054,6 +1054,11 @@ impl Coordinator {
                         if let Some(rec) = &mut self.recorder {
                             match rec.start_recording(&self.settings, &out_path, true, None) {
                                 Ok(session) => {
+                                    log::info!(
+                                        "MatchStarted: start_recording OK (encoder={} source={})",
+                                        session.encoder_id,
+                                        session.capture_source
+                                    );
                                     let rec = MatchRecord {
                                         id: 0,
                                         match_id: ctx.match_id.clone(),
@@ -1090,8 +1095,10 @@ impl Coordinator {
                                     }
                                     self.refresh_library();
                                     self.sync_recording_hud_now();
+                                    log::info!("MatchStarted: post-record UI sync complete (stealth={})", self.settings.stealth_in_game);
                                 }
                                 Err(err) => {
+                                    log::error!("MatchStarted: start_recording FAILED: {}", err);
                                     self.banner_message =
                                         Some(format!("Auto-record failed: {}", err));
                                     self.show_toast(
