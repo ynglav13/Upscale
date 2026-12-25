@@ -15,7 +15,7 @@ use libobs_wrapper::data::output::{
     ObsOutputPipeline, ObsOutputStatisticsExt, ObsOutputTrait, ObsReplayBufferOutputRef,
 };
 use libobs_wrapper::data::video::ObsVideoInfoBuilder;
-use libobs_wrapper::data::{ObsData, ObsDataSetters};
+use libobs_wrapper::data::ObsDataSetters;
 use libobs_wrapper::encoders::audio::ObsAudioEncoder;
 use libobs_wrapper::encoders::video::ObsVideoEncoder;
 use libobs_wrapper::enums::ObsBoundsType;
@@ -801,27 +801,6 @@ fn find_filter<'a>(filters: &'a [SourceTypeInfo], id: &str) -> Option<&'a Source
     filters.iter().find(|f| f.id() == id)
 }
 
-fn set_schema_num(schema: &SettingsSchema, settings: &mut ObsData, key: &str, value: f64) {
-    let Some(prop) = schema.property(key) else {
-        return;
-    };
-    match prop.kind {
-        PropertyKind::Float { .. } => {
-            let _ = settings.set_double(key, value);
-        }
-        PropertyKind::Integer { .. } => {
-            let _ = settings.set_int(key, value.round() as i64);
-        }
-        _ => {}
-    }
-}
-
-fn set_schema_str(schema: &SettingsSchema, settings: &mut ObsData, key: &str, value: &str) {
-    if schema.property(key).is_some() {
-        let _ = settings.set_string(key, value);
-    }
-}
-
 fn list_has_string_value(schema: &SettingsSchema, key: &str, needle: &str) -> Option<String> {
     let prop = schema.property(key)?;
     if let PropertyKind::List { items, .. } = &prop.kind {
@@ -872,15 +851,15 @@ fn attach_expander(
     let Ok(mut f_settings) = ft.default_settings_mut() else {
         return false;
     };
-    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
-        set_schema_str(&schema, &mut f_settings, "presets", "expander");
-        set_schema_num(&schema, &mut f_settings, "ratio", 4.0);
-        set_schema_num(&schema, &mut f_settings, "threshold", threshold_db);
-        set_schema_num(&schema, &mut f_settings, "attack_time", 8.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 100.0);
-        set_schema_num(&schema, &mut f_settings, "output_gain", 0.0);
-        set_schema_str(&schema, &mut f_settings, "detector", "RMS");
-    }
+    // Set standard OBS expander_filter keys directly — never call settings_schema_for() on
+    // obs-filters.dll types because obs_properties_apply_settings invokes plugin callbacks with NULL data.
+    let _ = f_settings.set_string("presets", "expander");
+    let _ = f_settings.set_double("ratio", 4.0);
+    let _ = f_settings.set_double("threshold", threshold_db);
+    let _ = f_settings.set_int("attack_time", 8);
+    let _ = f_settings.set_int("release_time", 100);
+    let _ = f_settings.set_double("output_gain", 0.0);
+    let _ = f_settings.set_string("detector", "RMS");
     match context.create_filter(
         ft,
         format!("upscale_mic_expander_{}", session_tag),
@@ -906,13 +885,11 @@ fn attach_noise_gate(
     };
     let close_db = (open_threshold_db - 4.0).clamp(-90.0, -6.0);
     let open_db = open_threshold_db.clamp(-84.0, -2.0);
-    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
-        set_schema_num(&schema, &mut f_settings, "close_threshold", close_db);
-        set_schema_num(&schema, &mut f_settings, "open_threshold", open_db);
-        set_schema_num(&schema, &mut f_settings, "attack_time", 12.0);
-        set_schema_num(&schema, &mut f_settings, "hold_time", 180.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 150.0);
-    }
+    let _ = f_settings.set_double("close_threshold", close_db);
+    let _ = f_settings.set_double("open_threshold", open_db);
+    let _ = f_settings.set_int("attack_time", 12);
+    let _ = f_settings.set_int("hold_time", 180);
+    let _ = f_settings.set_int("release_time", 150);
     match context.create_filter(
         ft,
         format!("upscale_mic_gate_{}", session_tag),
@@ -935,14 +912,12 @@ fn attach_compressor(
     let Ok(mut f_settings) = ft.default_settings_mut() else {
         return false;
     };
-    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
-        set_schema_num(&schema, &mut f_settings, "ratio", 2.5);
-        set_schema_num(&schema, &mut f_settings, "threshold", -16.0);
-        set_schema_num(&schema, &mut f_settings, "attack_time", 6.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 80.0);
-        // Keep output_gain at 0 dB so background noise is never boosted back up.
-        set_schema_num(&schema, &mut f_settings, "output_gain", 0.0);
-    }
+    let _ = f_settings.set_double("ratio", 2.5);
+    let _ = f_settings.set_double("threshold", -16.0);
+    let _ = f_settings.set_int("attack_time", 6);
+    let _ = f_settings.set_int("release_time", 80);
+    // Keep output_gain at 0 dB so background noise is never boosted back up.
+    let _ = f_settings.set_double("output_gain", 0.0);
     match context.create_filter(
         ft,
         format!("upscale_mic_comp_{}", session_tag),
@@ -965,10 +940,8 @@ fn attach_limiter(
     let Ok(mut f_settings) = ft.default_settings_mut() else {
         return false;
     };
-    if let Ok(schema) = ft.settings_schema_for(&f_settings) {
-        set_schema_num(&schema, &mut f_settings, "threshold", -2.0);
-        set_schema_num(&schema, &mut f_settings, "release_time", 60.0);
-    }
+    let _ = f_settings.set_double("threshold", -2.0);
+    let _ = f_settings.set_int("release_time", 60);
     match context.create_filter(
         ft,
         format!("upscale_mic_limiter_{}", session_tag),
@@ -989,13 +962,13 @@ fn attach_rnnoise(
     let Some(ft) = find_filter(filters, "noise_suppress_filter_v2") else {
         return false;
     };
-    let Ok(mut f_settings) = ft.default_settings_mut() else {
-        return false;
-    };
-    let Ok(schema) = ft.settings_schema_for(&f_settings) else {
+    let Ok(schema) = ft.settings_schema() else {
         return false;
     };
     let Some(rnnoise_val) = list_has_string_value(&schema, "method", "rnnoise") else {
+        return false;
+    };
+    let Ok(mut f_settings) = ft.default_settings_mut() else {
         return false;
     };
     let _ = f_settings.set_string("method", rnnoise_val.as_str());
@@ -1025,17 +998,17 @@ fn attach_nvidia_broadcast(
         let Some(ft) = find_filter(filters, candidate_id) else {
             continue;
         };
-        let Ok(mut f_settings) = ft.default_settings_mut() else {
-            continue;
-        };
-        let Ok(schema) = ft.settings_schema_for(&f_settings) else {
+        let Ok(schema) = ft.settings_schema() else {
             continue;
         };
         let Some(method_val) = list_find_string_containing(&schema, "method", &["nvafx", "denoising"]) else {
             continue;
         };
+        let Ok(mut f_settings) = ft.default_settings_mut() else {
+            continue;
+        };
         let _ = f_settings.set_string("method", method_val.as_str());
-        set_schema_num(&schema, &mut f_settings, "intensity", 0.90);
+        let _ = f_settings.set_double("intensity", 0.90);
         if let Ok(filter) = context.create_filter(
             ft,
             format!("upscale_mic_nvafx_{}", session_tag),

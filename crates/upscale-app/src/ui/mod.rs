@@ -367,9 +367,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed crash when entering a match: CleanVoice default mic filter now uses OBS's built-in RNNoise AI directly instead of auto-loading external NVIDIA Broadcast SDK DLLs (prevents NVAudioEffects.dll ABI crashes on RTX systems)",
+                "Fixed crash on match start (0xC0000005 in obs-filters.dll): eliminated obs_properties_apply_settings NULL-data callback crash when configuring RNNoise / Expander / Compressor / Limiter mic filters",
                 "Fixed GDI bitmap handle lifecycle when switching Tracker overlay between Agent Select (Full) and In-Game (Hold-TAB) and guarded against degenerate viewport sizes",
-                "Built-in Crash & Runtime Diagnostics: automatic panic + native Windows exception logger writing to %LOCALAPPDATA%\\Upscale\\crash.log and upscale.log",
+                "Built-in Crash & Runtime Diagnostics: automatic Rust panic + native Windows VEH/SEH crash logger writing to %LOCALAPPDATA%\\Upscale\\crash.log and upscale.log",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
