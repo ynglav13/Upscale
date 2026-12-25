@@ -347,10 +347,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Hold TAB Match Round Timeline Bar: redesigned to match Tracker.gg's horizontal 1–12 [↻] 13–24 [OT] round bar docked below Valorant's scoreboard — showing live score, current round, ATK/DEF side, 1st/2nd half scores, win/loss streak, and per-round outcome icons",
-                "Clear Hold TAB vs Alt+T Split: hold TAB for the compact Match Round Timeline Bar, or press Alt+T anytime (and auto-show in Agent Select) for the full 10-player Lobby Ranks, RR, Peak & Win% overlay",
-                "In-App Match Round Timeline: added interactive round-by-round timeline card with hover tooltips directly inside the Live Match Tracker tab",
-                "AI Clean Voice Mic Pipeline & Pure-Rust Video Preview Audio Engine: RTX AI / RNNoise first-stage suppression with live Filter Engine Status, plus zero-latency audio playback",
+                "Responsive Overlays for All Resolutions & Aspects (4:3, 5:4, 16:10, 16:9, 21:9, 800x600–4K): both Hold-TAB Round Timeline and Alt+T Lobby Ranks automatically read Valorant's client window rect and scale fonts, icons, spacing, and docking position cleanly",
+                "Full Overtime (OT) Timeline Support: displays every OT round after a second ↻ OT divider (with OT score summary in header, alternating side-swap markers, sliding window for marathon 5OT+ matches in-game, and horizontal scroll in the Tracker tab)",
+                "Zero-Lag Native Win32 Overlay Pipeline: cached foreground/viewport lookup, fast corner-only SDF backdrop rasterizer, integer fixed-point blending, and DWM-friendly Z-order checks — dramatically lower CPU and zero micro-stutter",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -368,9 +367,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             );
             ui.add_space(6.0);
             for item in [
-                "Fixed Hold TAB showing the same player rank table as Alt+T — Hold TAB now always takes priority and renders the compact Round Timeline Bar",
-                "Fixed silent Highlight Reels when exporting with only 'Include Game Audio' selected via automatic track activity probing and AllDesktop routing",
-                "Fixed silent in-app video preview on Matroska AAC streams and auto-updater skipping missing OBS audio filter plugins",
+                "Hardened strict click-through & zero focus/mouse capture across all overlays (WM_NCHITTEST = HTTRANSPARENT, WM_MOUSEACTIVATE = MA_NOACTIVATE, WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)",
+                "Eliminated UI lag caused by repeated OpenProcess syscalls while holding TAB, 4x4 supersampled toast SDF loops, and redundant SetWindowPos(SWP_SHOWWINDOW) calls",
+                "Fixed Hold-TAB bar clipping on 4:3 / narrow resolutions and fixed Overtime rounds past R25 only showing a single slot",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

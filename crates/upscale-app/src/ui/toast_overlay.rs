@@ -125,13 +125,24 @@ impl Drop for ToastOverlay {
     }
 }
 
+const WM_ERASEBKGND: u32 = 0x0014;
+const WM_MOUSEACTIVATE: u32 = 0x0021;
+const WM_NCHITTEST: u32 = 0x0084;
+const HTTRANSPARENT: isize = -1;
+const MA_NOACTIVATE: isize = 3;
+
 unsafe extern "system" fn toast_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE),
+        WM_ERASEBKGND => LRESULT(1),
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -192,25 +203,14 @@ fn kind_color(kind: ToastKind) -> (u8, u8, u8) {
     }
 }
 
+#[inline]
 fn rounded_rect_coverage(px: f32, py: f32, w: f32, h: f32, r: f32) -> f32 {
-    let mut hits = 0u32;
     let cx = w * 0.5;
     let cy = h * 0.5;
-    let hx = cx - r;
-    let hy = cy - r;
-    for sy in 0..4 {
-        for sx in 0..4 {
-            let x = px + (sx as f32 + 0.5) * 0.25;
-            let y = py + (sy as f32 + 0.5) * 0.25;
-            let dx = (x - cx).abs() - hx;
-            let dy = (y - cy).abs() - hy;
-            let dist = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
-            if dist <= 0.0 {
-                hits += 1;
-            }
-        }
-    }
-    (hits as f32) / 16.0
+    let dx = (px + 0.5 - cx).abs() - (cx - r);
+    let dy = (py + 0.5 - cy).abs() - (cy - r);
+    let dist = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+    (0.5 - dist).clamp(0.0, 1.0)
 }
 
 fn paint_toast_bitmap(
@@ -422,7 +422,7 @@ fn build_toast_wav(kind: ToastKind) -> Vec<u8> {
     wav
 }
 
-fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8) {
+fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8, first_frame: bool) {
     let pt_dst = POINT { x, y };
     let sz = SIZE {
         cx: TOAST_W,
@@ -436,15 +436,17 @@ fn push_layered(hwnd: HWND, mem_dc: HDC, x: i32, y: i32, alpha: u8) {
         AlphaFormat: AC_SRC_ALPHA as u8,
     };
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            x,
-            y,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
-        );
+        if first_frame {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
         let _ = UpdateLayeredWindow(
             hwnd,
             None,
@@ -553,10 +555,12 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 &current.2,
             );
 
-            let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-            let base_x = (screen_w - TOAST_W - 24).max(16);
-            let y = 24;
+            let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+            let base_x = (screen_w - TOAST_W - 24).max(12);
+            let y = 20;
             let started = Instant::now();
+            let mut first_frame = true;
+            let mut last_pushed: Option<(i32, u8)> = None;
 
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -595,11 +599,15 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                     (base_x, ((1.0 - t) * 255.0) as u8)
                 };
 
-                push_layered(hwnd, mem_dc, x, y, alpha);
+                if last_pushed != Some((x, alpha)) {
+                    push_layered(hwnd, mem_dc, x, y, alpha, first_frame);
+                    last_pushed = Some((x, alpha));
+                    first_frame = false;
+                }
                 std::thread::sleep(Duration::from_millis(if ms < 140.0 || ms >= 3100.0 {
                     16
                 } else {
-                    40
+                    50
                 }));
             }
 

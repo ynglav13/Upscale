@@ -869,6 +869,30 @@ impl LiveTrackerSnapshot {
         (a, e)
     }
 
+    /// Returns `(ally_ot, enemy_ot)` for Overtime Rounds >= 25.
+    pub fn overtime_score(&self) -> (u32, u32) {
+        let mut a = 0u32;
+        let mut e = 0u32;
+        for r in self.round_history.iter().filter(|r| r.round_num >= 25) {
+            if r.ally_won {
+                a += 1;
+            } else {
+                e += 1;
+            }
+        }
+        (a, e)
+    }
+
+    /// Highest 1-based round number to display in round timelines (accounts for current round & OT).
+    pub fn max_display_round(&self) -> u32 {
+        self.round_history
+            .iter()
+            .map(|r| r.round_num)
+            .max()
+            .unwrap_or(0)
+            .max(self.current_round())
+    }
+
     pub fn team_avg_tier(&self, allies: bool) -> Option<u32> {
         let list = if allies { &self.allies } else { &self.enemies };
         let ranked: Vec<u32> = list

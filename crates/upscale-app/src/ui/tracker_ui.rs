@@ -294,16 +294,18 @@ fn draw_round_timeline_card(ui: &mut Ui, snap: &LiveTrackerSnapshot) {
             ui.set_width(ui.available_width());
 
             let cur_round = snap.current_round();
+            let max_round = snap.max_display_round();
             let (h1_a, h1_e) = snap.first_half_score();
             let (h2_a, h2_e) = snap.second_half_score();
+            let (ot_a, ot_e) = snap.overtime_score();
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("MATCH ROUND TIMELINE")
                         .font(font_semibold(12.5))
                         .color(TEXT_PRIMARY),
                 );
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 let rd_txt = if cur_round > 24 {
                     format!("OT Round {}", cur_round)
                 } else {
@@ -321,8 +323,13 @@ fn draw_round_timeline_card(ui: &mut Ui, snap: &LiveTrackerSnapshot) {
                     status_pill(ui, Some(side_col), BG_RAISED, side_col, side_txt);
                 }
 
-                ui.add_space(10.0);
-                let half_summary = if cur_round > 12 {
+                ui.add_space(8.0);
+                let half_summary = if cur_round > 24 || ot_a > 0 || ot_e > 0 {
+                    format!(
+                        "1H {}-{}  ·  2H {}-{}  ·  OT {}-{}",
+                        h1_a, h1_e, h2_a, h2_e, ot_a, ot_e
+                    )
+                } else if cur_round > 12 {
                     format!("1st Half {}-{}  ·  2nd Half {}-{}", h1_a, h1_e, h2_a, h2_e)
                 } else {
                     format!("1st Half {}-{}", h1_a, h1_e)
@@ -345,193 +352,288 @@ fn draw_round_timeline_card(ui: &mut Ui, snap: &LiveTrackerSnapshot) {
                     };
                     status_pill(ui, Some(st_col), BG_RAISED, st_col, &st_txt);
                 }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("Hold TAB in-game to dock under scoreboard")
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                    );
-                });
             });
 
             ui.add_space(10.0);
 
-            // Interactive 26-slot horizontal round timeline (R1..12 | HALF ↻ | R13..24 | OT)
-            let avail_w = ui.available_width().max(760.0);
-            let total_h = 84.0;
-            let (rect, response) = ui.allocate_exact_size(vec2(avail_w, total_h), egui::Sense::hover());
-            let painter = ui.painter();
+            #[derive(Clone, Copy)]
+            enum UiSlot {
+                Round(u32),
+                HalfDivider,
+                OtDivider,
+                OtPlaceholder,
+            }
+
+            let mut slots: Vec<UiSlot> = Vec::with_capacity(32);
+            for r in 1..=12 {
+                slots.push(UiSlot::Round(r));
+            }
+            slots.push(UiSlot::HalfDivider);
+            for r in 13..=24 {
+                slots.push(UiSlot::Round(r));
+            }
+            if max_round >= 25 {
+                slots.push(UiSlot::OtDivider);
+                for r in 25..=max_round {
+                    slots.push(UiSlot::Round(r));
+                }
+            } else {
+                slots.push(UiSlot::OtPlaceholder);
+            }
 
             let label_w = 42.0;
-            let x0 = rect.left() + label_w;
-            let slot_w = (rect.width() - label_w) / 26.0;
-            let center_y = rect.top() + 33.0;
+            let min_slot_w = 28.0;
+            let needed_w = label_w + (slots.len() as f32) * min_slot_w;
+            let avail_w = ui.available_width();
+            let draw_w = avail_w.max(needed_w);
+            let total_h = 84.0;
 
-            // Left lane indicators
-            painter.text(
-                pos2(rect.left() + 4.0, rect.top() + 16.0),
-                egui::Align2::LEFT_CENTER,
-                "WIN",
-                font_semibold(10.5),
-                SEMANTIC_POS,
-            );
-            painter.text(
-                pos2(rect.left() + 4.0, rect.top() + 50.0),
-                egui::Align2::LEFT_CENTER,
-                "LOSS",
-                font_semibold(10.5),
-                SIGNAL_REC,
-            );
-            painter.text(
-                pos2(rect.left() + 4.0, rect.bottom() - 10.0),
-                egui::Align2::LEFT_CENTER,
-                "RD",
-                font_semibold(10.0),
-                TEXT_MUTED,
-            );
+            egui::ScrollArea::horizontal()
+                .id_salt("round_timeline_hscroll")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(draw_w, total_h), egui::Sense::hover());
+                    let painter = ui.painter();
 
-            // Center horizontal split line
-            painter.line_segment(
-                [pos2(x0, center_y), pos2(rect.right(), center_y)],
-                Stroke::new(1.0, Color32::from_white_alpha(38)),
-            );
+                    let x0 = rect.left() + label_w;
+                    let slot_w = (rect.width() - label_w) / (slots.len() as f32);
+                    let center_y = rect.top() + 33.0;
 
-            let hover_pos = response.hover_pos();
-            let mut hovered_tooltip: Option<String> = None;
-
-            for slot_idx in 0..26usize {
-                let sx = x0 + (slot_idx as f32) * slot_w;
-                let cx = sx + slot_w * 0.5;
-                let slot_rect = egui::Rect::from_min_size(pos2(sx, rect.top()), vec2(slot_w, total_h));
-
-                if slot_idx == 12 {
-                    painter.line_segment(
-                        [pos2(cx, rect.top() + 4.0), pos2(cx, center_y - 10.0)],
-                        Stroke::new(1.0, Color32::from_white_alpha(28)),
-                    );
-                    painter.line_segment(
-                        [pos2(cx, center_y + 10.0), pos2(cx, rect.bottom() - 20.0)],
-                        Stroke::new(1.0, Color32::from_white_alpha(28)),
+                    painter.text(
+                        pos2(rect.left() + 4.0, rect.top() + 16.0),
+                        egui::Align2::LEFT_CENTER,
+                        "WIN",
+                        font_semibold(10.5),
+                        SEMANTIC_POS,
                     );
                     painter.text(
-                        pos2(cx, center_y),
-                        egui::Align2::CENTER_CENTER,
-                        "↻",
-                        font_semibold(14.0),
-                        TEXT_SECONDARY,
+                        pos2(rect.left() + 4.0, rect.top() + 50.0),
+                        egui::Align2::LEFT_CENTER,
+                        "LOSS",
+                        font_semibold(10.5),
+                        SIGNAL_REC,
                     );
                     painter.text(
-                        pos2(cx, rect.bottom() - 10.0),
-                        egui::Align2::CENTER_CENTER,
-                        "HALF",
-                        font_semibold(9.5),
+                        pos2(rect.left() + 4.0, rect.bottom() - 10.0),
+                        egui::Align2::LEFT_CENTER,
+                        "RD",
+                        font_semibold(10.0),
                         TEXT_MUTED,
                     );
-                    continue;
-                }
 
-                let is_ot_slot = slot_idx == 25;
-                let round_num: u32 = if slot_idx < 12 {
-                    (slot_idx + 1) as u32
-                } else if slot_idx < 25 {
-                    slot_idx as u32
-                } else {
-                    25
-                };
+                    painter.line_segment(
+                        [pos2(x0, center_y), pos2(rect.right(), center_y)],
+                        Stroke::new(1.0, Color32::from_white_alpha(38)),
+                    );
 
-                let outcome: Option<&LiveRoundOutcome> = if is_ot_slot {
-                    snap.round_history.iter().rev().find(|r| r.round_num >= 25)
-                } else {
-                    snap.round_history.iter().find(|r| r.round_num == round_num)
-                };
+                    let hover_pos = response.hover_pos();
+                    let mut hovered_tooltip: Option<String> = None;
 
-                let is_current = if is_ot_slot {
-                    cur_round >= 25
-                } else {
-                    round_num == cur_round
-                };
+                    for (slot_idx, kind) in slots.iter().copied().enumerate() {
+                        let sx = x0 + (slot_idx as f32) * slot_w;
+                        let cx = sx + slot_w * 0.5;
+                        let slot_rect =
+                            egui::Rect::from_min_size(pos2(sx, rect.top()), vec2(slot_w, total_h));
 
-                if let Some(o) = outcome {
-                    if o.ally_won {
-                        let box_r = egui::Rect::from_min_max(
-                            pos2(sx + 2.5, rect.top() + 4.0),
-                            pos2(sx + slot_w - 2.5, center_y - 2.0),
-                        );
-                        painter.rect_filled(box_r, 3.0, Color32::from_rgba_unmultiplied(52, 224, 150, 28));
-                        painter.line_segment(
-                            [pos2(sx + 2.5, center_y - 1.5), pos2(sx + slot_w - 2.5, center_y - 1.5)],
-                            Stroke::new(2.0, SEMANTIC_POS),
-                        );
-                        draw_egui_round_icon(painter, pos2(cx, rect.top() + 17.5), o, SEMANTIC_POS);
-                    } else {
-                        let box_r = egui::Rect::from_min_max(
-                            pos2(sx + 2.5, center_y + 2.0),
-                            pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
-                        );
-                        painter.rect_filled(box_r, 3.0, Color32::from_rgba_unmultiplied(255, 76, 92, 28));
-                        painter.line_segment(
-                            [pos2(sx + 2.5, center_y + 1.5), pos2(sx + slot_w - 2.5, center_y + 1.5)],
-                            Stroke::new(2.0, SIGNAL_REC),
-                        );
-                        draw_egui_round_icon(painter, pos2(cx, center_y + 16.5), o, SIGNAL_REC);
+                        match kind {
+                            UiSlot::HalfDivider => {
+                                painter.line_segment(
+                                    [pos2(cx, rect.top() + 4.0), pos2(cx, center_y - 10.0)],
+                                    Stroke::new(1.0, Color32::from_white_alpha(28)),
+                                );
+                                painter.line_segment(
+                                    [pos2(cx, center_y + 10.0), pos2(cx, rect.bottom() - 20.0)],
+                                    Stroke::new(1.0, Color32::from_white_alpha(28)),
+                                );
+                                painter.text(
+                                    pos2(cx, center_y),
+                                    egui::Align2::CENTER_CENTER,
+                                    "↻",
+                                    font_semibold(14.0),
+                                    TEXT_SECONDARY,
+                                );
+                                painter.text(
+                                    pos2(cx, rect.bottom() - 10.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "HALF",
+                                    font_semibold(9.5),
+                                    TEXT_MUTED,
+                                );
+                            }
+                            UiSlot::OtDivider => {
+                                painter.line_segment(
+                                    [pos2(cx, rect.top() + 4.0), pos2(cx, center_y - 10.0)],
+                                    Stroke::new(1.0, PIN_GOLD),
+                                );
+                                painter.line_segment(
+                                    [pos2(cx, center_y + 10.0), pos2(cx, rect.bottom() - 20.0)],
+                                    Stroke::new(1.0, PIN_GOLD),
+                                );
+                                painter.text(
+                                    pos2(cx, center_y),
+                                    egui::Align2::CENTER_CENTER,
+                                    "↻",
+                                    font_semibold(14.0),
+                                    PIN_GOLD,
+                                );
+                                painter.text(
+                                    pos2(cx, rect.bottom() - 10.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "OT",
+                                    font_semibold(9.5),
+                                    PIN_GOLD,
+                                );
+                            }
+                            UiSlot::OtPlaceholder => {
+                                painter.circle_filled(
+                                    pos2(cx, center_y),
+                                    1.5,
+                                    Color32::from_white_alpha(44),
+                                );
+                                painter.text(
+                                    pos2(cx, rect.bottom() - 10.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    "OT",
+                                    font_semibold(10.5),
+                                    TEXT_MUTED,
+                                );
+                            }
+                            UiSlot::Round(round_num) => {
+                                if round_num >= 27 && (round_num - 25) % 2 == 0 {
+                                    painter.line_segment(
+                                        [pos2(sx, rect.top() + 6.0), pos2(sx, rect.bottom() - 22.0)],
+                                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(245, 192, 74, 48)),
+                                    );
+                                }
+
+                                let outcome =
+                                    snap.round_history.iter().find(|r| r.round_num == round_num);
+                                let is_current = round_num == cur_round;
+
+                                if let Some(o) = outcome {
+                                    if o.ally_won {
+                                        let box_r = egui::Rect::from_min_max(
+                                            pos2(sx + 2.5, rect.top() + 4.0),
+                                            pos2(sx + slot_w - 2.5, center_y - 2.0),
+                                        );
+                                        painter.rect_filled(
+                                            box_r,
+                                            3.0,
+                                            Color32::from_rgba_unmultiplied(52, 224, 150, 28),
+                                        );
+                                        painter.line_segment(
+                                            [
+                                                pos2(sx + 2.5, center_y - 1.5),
+                                                pos2(sx + slot_w - 2.5, center_y - 1.5),
+                                            ],
+                                            Stroke::new(2.0, SEMANTIC_POS),
+                                        );
+                                        draw_egui_round_icon(
+                                            painter,
+                                            pos2(cx, rect.top() + 17.5),
+                                            o,
+                                            SEMANTIC_POS,
+                                        );
+                                    } else {
+                                        let box_r = egui::Rect::from_min_max(
+                                            pos2(sx + 2.5, center_y + 2.0),
+                                            pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
+                                        );
+                                        painter.rect_filled(
+                                            box_r,
+                                            3.0,
+                                            Color32::from_rgba_unmultiplied(255, 76, 92, 28),
+                                        );
+                                        painter.line_segment(
+                                            [
+                                                pos2(sx + 2.5, center_y + 1.5),
+                                                pos2(sx + slot_w - 2.5, center_y + 1.5),
+                                            ],
+                                            Stroke::new(2.0, SIGNAL_REC),
+                                        );
+                                        draw_egui_round_icon(
+                                            painter,
+                                            pos2(cx, center_y + 16.5),
+                                            o,
+                                            SIGNAL_REC,
+                                        );
+                                    }
+
+                                    if let Some(hp) = hover_pos
+                                        && slot_rect.contains(hp)
+                                    {
+                                        let res = if o.ally_won { "WIN" } else { "LOSS" };
+                                        let side = if o.ally_attacking { "Attack" } else { "Defense" };
+                                        let ot_tag = if o.round_num >= 25 { " (OT)" } else { "" };
+                                        let detail = if o.reason == RoundEndReason::Unknown {
+                                            format!("Side: {}{} (live score update)", side, ot_tag)
+                                        } else {
+                                            format!("{} · Side: {}{}", o.reason.label(), side, ot_tag)
+                                        };
+                                        hovered_tooltip =
+                                            Some(format!("Round {} — {}\n{}", o.round_num, res, detail));
+                                    }
+                                } else if is_current {
+                                    let cur_r = egui::Rect::from_min_max(
+                                        pos2(sx + 2.5, rect.top() + 4.0),
+                                        pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
+                                    );
+                                    painter.rect_filled(
+                                        cur_r,
+                                        3.0,
+                                        Color32::from_rgba_unmultiplied(245, 192, 74, 22),
+                                    );
+                                    painter.circle_filled(pos2(cx, center_y), 3.0, PIN_GOLD);
+                                } else {
+                                    painter.circle_filled(
+                                        pos2(cx, center_y),
+                                        1.5,
+                                        Color32::from_white_alpha(44),
+                                    );
+                                }
+
+                                let lbl = round_num.to_string();
+                                if is_current {
+                                    let pill_r = egui::Rect::from_center_size(
+                                        pos2(cx, rect.bottom() - 10.0),
+                                        vec2((slot_w - 6.0).max(18.0), 16.0),
+                                    );
+                                    painter.rect_filled(
+                                        pill_r,
+                                        3.0,
+                                        Color32::from_rgba_unmultiplied(245, 192, 74, 48),
+                                    );
+                                    painter.text(
+                                        pos2(cx, rect.bottom() - 10.0),
+                                        egui::Align2::CENTER_CENTER,
+                                        lbl,
+                                        font_semibold(10.5),
+                                        PIN_GOLD,
+                                    );
+                                } else {
+                                    painter.text(
+                                        pos2(cx, rect.bottom() - 10.0),
+                                        egui::Align2::CENTER_CENTER,
+                                        lbl,
+                                        font_semibold(10.5),
+                                        if round_num >= 25 && outcome.is_some() {
+                                            PIN_GOLD
+                                        } else if outcome.is_some() {
+                                            TEXT_SECONDARY
+                                        } else {
+                                            TEXT_MUTED
+                                        },
+                                    );
+                                }
+                            }
+                        }
                     }
 
-                    if let Some(hp) = hover_pos
-                        && slot_rect.contains(hp)
-                    {
-                        let res = if o.ally_won { "WIN" } else { "LOSS" };
-                        let side = if o.ally_attacking { "Attack" } else { "Defense" };
-                        let detail = if o.reason == RoundEndReason::Unknown {
-                            format!("Side: {} (live score update)", side)
-                        } else {
-                            format!("{} · Side: {}", o.reason.label(), side)
-                        };
-                        hovered_tooltip = Some(format!("Round {} — {}\n{}", o.round_num, res, detail));
+                    if let Some(tip) = hovered_tooltip {
+                        response.on_hover_text(tip);
                     }
-                } else if is_current {
-                    let cur_r = egui::Rect::from_min_max(
-                        pos2(sx + 2.5, rect.top() + 4.0),
-                        pos2(sx + slot_w - 2.5, rect.bottom() - 21.0),
-                    );
-                    painter.rect_filled(cur_r, 3.0, Color32::from_rgba_unmultiplied(245, 192, 74, 22));
-                    painter.circle_filled(pos2(cx, center_y), 3.0, PIN_GOLD);
-                } else {
-                    painter.circle_filled(pos2(cx, center_y), 1.5, Color32::from_white_alpha(44));
-                }
-
-                let lbl = if is_ot_slot {
-                    "OT".to_string()
-                } else {
-                    round_num.to_string()
-                };
-                if is_current {
-                    let pill_r = egui::Rect::from_center_size(
-                        pos2(cx, rect.bottom() - 10.0),
-                        vec2((slot_w - 6.0).max(18.0), 16.0),
-                    );
-                    painter.rect_filled(pill_r, 3.0, Color32::from_rgba_unmultiplied(245, 192, 74, 48));
-                    painter.text(
-                        pos2(cx, rect.bottom() - 10.0),
-                        egui::Align2::CENTER_CENTER,
-                        lbl,
-                        font_semibold(10.5),
-                        PIN_GOLD,
-                    );
-                } else {
-                    painter.text(
-                        pos2(cx, rect.bottom() - 10.0),
-                        egui::Align2::CENTER_CENTER,
-                        lbl,
-                        font_semibold(10.5),
-                        if outcome.is_some() { TEXT_SECONDARY } else { TEXT_MUTED },
-                    );
-                }
-            }
-
-            if let Some(tip) = hovered_tooltip {
-                response.on_hover_text(tip);
-            }
+                });
         });
 }
 
