@@ -9,7 +9,7 @@ use crate::theme::{
 use crate::ui::hero_art::load_blended_hero_texture;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
-    icon_square_button, keycap, primary_button, secondary_button, status_pill,
+    icon_square_button, keycap, primary_button, secondary_button, status_pill, toggle_switch,
 };
 use crate::ui::{AppTab, LibraryFilter, SelectedMedia};
 use app_config::{CaptureMode, HighlightEventRecord, HighlightKind};
@@ -568,20 +568,19 @@ fn draw_media_header(
             }
 
             if matches!(sel, SelectedMedia::Clip(_)) {
-                if secondary_button(ui, None, "Discord")
-                    .on_hover_text("Upload clip to Discord Webhook")
+                if secondary_button(ui, Some(Icon::Share), "Discord")
+                    .on_hover_text("Upload to Discord Webhook")
                     .clicked()
                 {
                     coord.share_clip_to_discord_async(path.to_path_buf(), title.to_string());
                 }
-                if secondary_button(ui, None, "Copy")
-                    .on_hover_text("Copy clip file to clipboard (Ctrl+V in Discord)")
+                if secondary_button(ui, Some(Icon::Copy), "Copy")
+                    .on_hover_text("Copy file (Ctrl+V in Discord)")
                     .clicked()
                 {
                     match crate::share::copy_file_to_clipboard(path) {
                         Ok(()) => {
-                            coord.banner_message =
-                                Some("Clip copied to clipboard — Ctrl+V in Discord!".to_string());
+                            coord.banner_message = Some("Copied to clipboard".to_string());
                         }
                         Err(e) => {
                             coord.banner_message = Some(format!("Copy failed: {}", e));
@@ -652,7 +651,7 @@ fn draw_custom_scrubber(
     duration_ms: i64,
 ) {
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 68.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 82.0), Sense::click_and_drag());
     let p = ui.painter();
 
     p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), BG_CARD);
@@ -663,7 +662,7 @@ fn draw_custom_scrubber(
         egui::StrokeKind::Inside,
     );
 
-    let pad_x = 12.0;
+    let pad_x = 14.0;
     let track_left = rect.left() + pad_x;
     let track_right = rect.right() - pad_x;
     let track_w = (track_right - track_left).max(1.0);
@@ -685,7 +684,7 @@ fn draw_custom_scrubber(
 
     let in_x = ms_to_x(tl.trim_in_ms);
     let out_x = ms_to_x(tl.trim_out_ms).max(in_x + 4.0);
-    let dim_fill = Color32::from_rgba_premultiplied(0, 0, 0, 75);
+    let dim_fill = Color32::from_rgba_premultiplied(0, 0, 0, 72);
     if in_x > track_left + 1.0 {
         p.rect_filled(
             Rect::from_min_max(
@@ -731,78 +730,108 @@ fn draw_custom_scrubber(
     let hover_pos = resp.hover_pos();
     let mut hovered_marker: Option<&HighlightEventRecord> = None;
     if let Some(hp) = hover_pos
-        && hp.y < track_rect.top() - 4.0
+        && hp.y < track_rect.top()
         && (hp.x - in_x).abs() > 14.0
         && (hp.x - out_x).abs() > 14.0
     {
         hovered_marker = highlights
             .iter()
             .filter(|e| e.kind != HighlightKind::RoundStart && should_show_event(e.kind, tl))
-            .filter(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() <= 12.0)
+            .filter(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() <= 13.0)
             .min_by_key(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() as i32);
     }
 
+    // Round gridlines
     let mut last_round_label_x = -100.0f32;
     for ev in highlights {
-        if ev.kind == HighlightKind::RoundStart {
-            let rx = ms_to_x(ev.video_offset_ms);
-            p.line_segment(
-                [
-                    Pos2::new(rx, rect.top() + 6.0),
-                    Pos2::new(rx, rect.bottom() - 6.0),
-                ],
-                Stroke::new(1.0, HAIRLINE),
-            );
-            if rx - last_round_label_x > 28.0 {
-                p.text(
-                    Pos2::new(rx + 3.0, rect.top() + 6.0),
-                    egui::Align2::LEFT_TOP,
-                    format!("R{}", ev.round_num),
-                    egui::FontId::monospace(10.0),
-                    TEXT_MUTED,
-                );
-                last_round_label_x = rx;
-            }
+        if ev.kind != HighlightKind::RoundStart {
             continue;
         }
-        if !should_show_event(ev.kind, tl) {
-            continue;
-        }
-        let px = ms_to_x(ev.video_offset_ms);
-        let color = event_color(ev.kind);
-        let is_hovered = hovered_marker.is_some_and(|h| h.video_offset_ms == ev.video_offset_ms && h.kind == ev.kind);
-        if ev.kind == HighlightKind::Death {
-            let h = if is_hovered { 10.0 } else { 6.0 };
-            p.line_segment(
-                [
-                    Pos2::new(px, track_rect.top() - h),
-                    Pos2::new(px, track_rect.top()),
-                ],
-                Stroke::new(if is_hovered { 2.5 } else { 1.5 }, color),
+        let rx = ms_to_x(ev.video_offset_ms);
+        p.line_segment(
+            [
+                Pos2::new(rx, rect.top() + 5.0),
+                Pos2::new(rx, rect.bottom() - 5.0),
+            ],
+            Stroke::new(1.0, HAIRLINE),
+        );
+        if rx - last_round_label_x > 30.0 {
+            p.text(
+                Pos2::new(rx + 3.0, rect.top() + 5.0),
+                egui::Align2::LEFT_TOP,
+                format!("R{}", ev.round_num),
+                egui::FontId::monospace(9.5),
+                TEXT_MUTED,
             );
-        } else {
-            let stem_top = rect.top() + 20.0;
-            p.line_segment(
-                [Pos2::new(px, stem_top + 4.0), Pos2::new(px, track_rect.top())],
-                Stroke::new(if is_hovered { 2.0 } else { 1.2 }, color),
-            );
-            if matches!(ev.kind, HighlightKind::Ace | HighlightKind::Clutch) {
-                let d = if is_hovered { 6.5 } else { 4.8 };
-                let pts = vec![
-                    Pos2::new(px, stem_top - d),
-                    Pos2::new(px + d, stem_top),
-                    Pos2::new(px, stem_top + d),
-                    Pos2::new(px - d, stem_top),
-                ];
-                p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-            } else {
-                p.circle_filled(Pos2::new(px, stem_top), if is_hovered { 6.0 } else { 4.2 }, color);
-            }
+            last_round_label_x = rx;
         }
     }
 
-    draw_trim_handle(p, in_x, rect.top() + 4.0, rect.bottom() - 4.0, true);
-    draw_trim_handle(p, out_x, rect.top() + 4.0, rect.bottom() - 4.0, false);
+    // Event icon pins (draw deaths first so high-value plays layer on top)
+    let ordered_events = highlights
+        .iter()
+        .filter(|e| e.kind != HighlightKind::RoundStart && should_show_event(e.kind, tl));
+    for pass in 0..2 {
+        for ev in ordered_events.clone() {
+            let is_priority = matches!(
+                ev.kind,
+                HighlightKind::Ace
+                    | HighlightKind::Clutch
+                    | HighlightKind::MultiKill4
+                    | HighlightKind::MultiKill3
+                    | HighlightKind::MultiKill2
+            );
+            if (pass == 0 && is_priority) || (pass == 1 && !is_priority) {
+                continue;
+            }
+            let px = ms_to_x(ev.video_offset_ms);
+            let color = event_color(ev.kind);
+            let icon = event_icon(ev.kind);
+            let is_hovered = hovered_marker
+                .is_some_and(|h| h.video_offset_ms == ev.video_offset_ms && h.kind == ev.kind);
+
+            let (pin_y, base_r) = match ev.kind {
+                HighlightKind::Ace => (rect.top() + 29.0, 10.5),
+                HighlightKind::MultiKill2
+                | HighlightKind::MultiKill3
+                | HighlightKind::MultiKill4
+                | HighlightKind::Clutch => (rect.top() + 30.0, 9.5),
+                HighlightKind::Death => (track_rect.top() - 10.5, 7.5),
+                HighlightKind::Kill | HighlightKind::Bookmark | HighlightKind::RoundStart => {
+                    (rect.top() + 34.0, 8.5)
+                }
+            };
+            let r = if is_hovered { base_r + 2.0 } else { base_r };
+            let center = Pos2::new(px, pin_y);
+
+            // Stem connecting badge down to the timeline track
+            if pin_y + r < track_rect.top() {
+                p.line_segment(
+                    [Pos2::new(px, pin_y + r), Pos2::new(px, track_rect.top())],
+                    Stroke::new(if is_hovered { 1.8 } else { 1.1 }, color.linear_multiply(0.75)),
+                );
+            }
+
+            // Badge circle + crisp icon
+            let fill = if is_hovered { BG_HOVER } else { BG_SIDEBAR };
+            p.circle_filled(center, r, fill);
+            p.circle_stroke(
+                center,
+                r,
+                Stroke::new(if is_hovered { 1.8 } else { 1.2 }, color),
+            );
+            let icon_size = (r * 1.18).max(8.0);
+            paint_icon(
+                p,
+                Rect::from_center_size(center, vec2(icon_size, icon_size)),
+                icon,
+                color,
+            );
+        }
+    }
+
+    draw_trim_handle(p, in_x, rect.top() + 4.0, rect.bottom() - 4.0);
+    draw_trim_handle(p, out_x, rect.top() + 4.0, rect.bottom() - 4.0);
 
     p.line_segment(
         [Pos2::new(cur_x, rect.top() + 2.0), Pos2::new(cur_x, rect.bottom() - 2.0)],
@@ -887,45 +916,26 @@ fn draw_custom_scrubber(
     }
 
     if let Some(hover) = resp.hover_pos() {
-        let hover_ms = x_to_ms(hover.x);
         if (hover.x - in_x).abs() <= 14.0 {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            resp.on_hover_text(format!(
-                "Drag to adjust Clip Start ({})",
-                format_ms_tenths(tl.trim_in_ms)
-            ));
+            resp.on_hover_text(format!("In · {}", format_ms_tenths(tl.trim_in_ms)));
         } else if (hover.x - out_x).abs() <= 14.0 {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            resp.on_hover_text(format!(
-                "Drag to adjust Clip End ({})",
-                format_ms_tenths(tl.trim_out_ms)
-            ));
-        } else {
-            let nearest = highlights
-                .iter()
-                .filter(|e| e.kind != HighlightKind::RoundStart && should_show_event(e.kind, tl))
-                .min_by_key(|e| (e.video_offset_ms - hover_ms).abs());
-            if let Some(ev) = nearest
-                && (ms_to_x(ev.video_offset_ms) - hover.x).abs() < 10.0
-            {
-                resp.on_hover_text(format!(
-                    "{} · {}\n{}",
-                    ev.title,
-                    format_ms(ev.video_offset_ms),
-                    ev.detail
-                ));
-            }
+            resp.on_hover_text(format!("Out · {}", format_ms_tenths(tl.trim_out_ms)));
+        } else if let Some(ev) = hovered_marker {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let tip = if ev.detail.is_empty() {
+                format!("{} · {}", ev.title, format_ms(ev.video_offset_ms))
+            } else {
+                format!("{} · {}\n{}", ev.title, format_ms(ev.video_offset_ms), ev.detail)
+            };
+            resp.on_hover_text(tip);
         }
     }
 }
 
-fn draw_trim_handle(p: &egui::Painter, x: f32, top: f32, bottom: f32, is_in: bool) {
-    let tab_w = 7.0;
-    let rect = if is_in {
-        Rect::from_min_max(Pos2::new(x - tab_w * 0.5, top), Pos2::new(x + tab_w * 0.5, bottom))
-    } else {
-        Rect::from_min_max(Pos2::new(x - tab_w * 0.5, top), Pos2::new(x + tab_w * 0.5, bottom))
-    };
+fn draw_trim_handle(p: &egui::Painter, x: f32, top: f32, bottom: f32) {
+    let rect = Rect::from_min_max(Pos2::new(x - 3.5, top), Pos2::new(x + 3.5, bottom));
     p.rect_filled(rect, 2.0, ACCENT_CRIMSON);
     p.line_segment(
         [Pos2::new(x, top + 6.0), Pos2::new(x, bottom - 6.0)],
@@ -1008,11 +1018,11 @@ fn draw_transport_and_export_bar(
 
                 if !highlights.is_empty() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        filter_pill(ui, &mut tl.show_deaths, "Deaths", ACCENT_CRIMSON);
-                        filter_pill(ui, &mut tl.show_bookmarks, "Bookmarks", TEXT_PRIMARY);
-                        filter_pill(ui, &mut tl.show_kills, "1K", SEMANTIC_POS);
-                        filter_pill(ui, &mut tl.show_clutch, "Clutch", PIN_CYAN);
-                        filter_pill(ui, &mut tl.show_multi, "Multi-kill", PIN_GOLD);
+                        filter_pill(ui, &mut tl.show_deaths, Icon::DeathX, "Deaths", Color32::from_rgb(138, 146, 166));
+                        filter_pill(ui, &mut tl.show_bookmarks, Icon::BookmarkPin, "Marks", TEXT_PRIMARY);
+                        filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
+                        filter_pill(ui, &mut tl.show_clutch, Icon::Shield, "Clutch", PIN_CYAN);
+                        filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
                     });
                 }
             });
@@ -1414,11 +1424,11 @@ fn draw_highlight_jump_strip(
         });
 }
 
-fn filter_pill(ui: &mut Ui, enabled: &mut bool, label: &str, dot_color: Color32) {
+fn filter_pill(ui: &mut Ui, enabled: &mut bool, icon: Icon, label: &str, accent: Color32) {
     let fg = if *enabled { TEXT_PRIMARY } else { TEXT_MUTED };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), fg);
+        .layout_no_wrap(label.to_string(), font_semibold(12.0), fg);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 34.0, 28.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1433,34 +1443,24 @@ fn filter_pill(ui: &mut Ui, enabled: &mut bool, label: &str, dot_color: Color32)
     } else {
         BG_CARD
     };
+    let stroke = if *enabled {
+        accent.linear_multiply(0.55)
+    } else {
+        HAIRLINE
+    };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(RADIUS_TAG), bg);
     p.rect_stroke(
         rect,
         CornerRadius::same(RADIUS_TAG),
-        Stroke::new(1.0, if *enabled { HAIRLINE_STRONG } else { HAIRLINE }),
+        Stroke::new(1.0, stroke),
         egui::StrokeKind::Inside,
     );
-    let box_rect = Rect::from_center_size(Pos2::new(rect.left() + 13.0, rect.center().y), vec2(12.0, 12.0));
-    if *enabled {
-        p.rect_filled(box_rect, CornerRadius::same(3), dot_color);
-        let c = box_rect.center();
-        p.line_segment(
-            [Pos2::new(c.x - 3.0, c.y + 0.2), Pos2::new(c.x - 0.8, c.y + 2.6)],
-            Stroke::new(1.6, BG_SIDEBAR),
-        );
-        p.line_segment(
-            [Pos2::new(c.x - 0.8, c.y + 2.6), Pos2::new(c.x + 3.4, c.y - 2.4)],
-            Stroke::new(1.6, BG_SIDEBAR),
-        );
-    } else {
-        p.rect_stroke(
-            box_rect,
-            CornerRadius::same(3),
-            Stroke::new(1.0, TEXT_MUTED),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(rect.left() + 13.0, rect.center().y),
+        vec2(12.0, 12.0),
+    );
+    paint_icon(p, icon_rect, icon, if *enabled { accent } else { TEXT_MUTED });
     p.galley(
         Pos2::new(rect.left() + 24.0, rect.center().y - galley.size().y * 0.5),
         galley,
@@ -1494,76 +1494,57 @@ fn draw_readiness_slate(
     .filter(|v| *v)
     .count();
 
-    let (w, h_res) = coord.settings.video.resolution.dimensions(1920, 1080);
+    let (_, h_res) = coord.settings.video.resolution.dimensions(1920, 1080);
     let video_summary = format!(
         "{}p {}fps · {}",
         h_res,
         coord.settings.video.fps,
         coord.settings.video.codec.label().replace("NVIDIA ", "")
     );
-    let active_queues_summary = match coord.settings.capture_mode {
-        CaptureMode::Manual => "Manual only".to_string(),
-        _ => format!("{} queues active", enabled_modes),
+    let queues_summary = match coord.settings.capture_mode {
+        CaptureMode::Manual => "Manual".to_string(),
+        _ => format!("{} queues", enabled_modes),
     };
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.add_space(16.0);
+                ui.add_space(24.0);
                 egui::Frame::NONE
                     .fill(BG_CARD)
                     .stroke(Stroke::new(1.0, HAIRLINE))
                     .corner_radius(CornerRadius::same(RADIUS_CARD))
-                    .inner_margin(20.0)
+                    .inner_margin(24.0)
                     .show(ui, |ui| {
-                        ui.set_max_width(780.0);
+                        ui.set_max_width(720.0);
 
                         let bg_idx = ui.painter().add(egui::Shape::Noop);
                         let hero_resp = egui::Frame::NONE
-                            .inner_margin(egui::Margin::symmetric(12, 14))
+                            .inner_margin(egui::Margin::symmetric(8, 16))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.set_min_height(180.0);
+                                ui.set_min_height(156.0);
                                 ui.vertical(|ui| {
-                                    ui.set_max_width(440.0);
-                                    ui.horizontal(|ui| {
-                                        let (dot_r, _) =
-                                            ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
-                                        ui.painter().circle_filled(
-                                            dot_r.center(),
-                                            4.0,
-                                            SEMANTIC_POS,
-                                        );
-                                        ui.label(
-                                            RichText::new(
-                                                "NVIDIA NVENC READY · ZERO FPS IMPACT",
-                                            )
-                                            .monospace()
-                                            .size(11.0)
-                                            .color(SEMANTIC_POS),
-                                        );
-                                    });
-                                    ui.add_space(8.0);
+                                    status_pill(
+                                        ui,
+                                        Some(SEMANTIC_POS),
+                                        BG_SIDEBAR,
+                                        TEXT_PRIMARY,
+                                        &coord.riot_status_text,
+                                    );
+                                    ui.add_space(12.0);
                                     ui.label(
-                                        RichText::new("Automatic Valorant highlights")
+                                        RichText::new("Ready to capture")
                                             .font(font_semibold(24.0))
                                             .color(TEXT_PRIMARY),
                                     );
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        RichText::new(
-                                            "Captures matches in the background via WGC and pins every multi-kill, clutch, and ace directly onto your timeline.",
-                                        )
-                                        .size(13.5)
-                                        .color(TEXT_SECONDARY),
-                                    );
-                                    ui.add_space(18.0);
+                                    ui.add_space(16.0);
                                     ui.horizontal(|ui| {
                                         let rec_label = if coord.is_recording() {
-                                            "Stop Recording"
+                                            "Stop"
                                         } else {
-                                            "Record Test Clip"
+                                            "Record"
                                         };
                                         if primary_button(ui, Some(Icon::RecordDot), rec_label)
                                             .clicked()
@@ -1572,13 +1553,9 @@ fn draw_readiness_slate(
                                             coord.banner_message =
                                                 Some(format!("Record error: {}", err));
                                         }
-                                        ui.add_space(4.0);
-                                        if secondary_button(
-                                            ui,
-                                            Some(Icon::Monitor),
-                                            "Video Settings",
-                                        )
-                                        .clicked()
+                                        ui.add_space(6.0);
+                                        if secondary_button(ui, Some(Icon::Sliders), "Settings")
+                                            .clicked()
                                         {
                                             *active_tab = AppTab::Settings;
                                         }
@@ -1596,220 +1573,54 @@ fn draw_readiness_slate(
                             ui.painter().set(bg_idx, egui::Shape::mesh(mesh));
                         }
 
-                        ui.add_space(14.0);
-                        draw_timeline_preview_widget(ui, w, h_res, coord.settings.video.fps);
-
-                        ui.add_space(14.0);
+                        ui.add_space(16.0);
                         ui.columns(3, |cols| {
+                            readiness_stat(&mut cols[0], Icon::Monitor, "Video", &video_summary);
                             readiness_stat(
-                                &mut cols[0],
-                                "Valorant Status",
-                                &coord.riot_status_text,
+                                &mut cols[1],
+                                Icon::Crosshair,
+                                "Auto-Capture",
+                                &queues_summary,
                             );
-                            readiness_stat(&mut cols[1], "Output Pipeline", &video_summary);
                             readiness_stat(
                                 &mut cols[2],
-                                "Auto-Capture Queues",
-                                &active_queues_summary,
+                                Icon::HardDrive,
+                                "Storage Limit",
+                                &format!("{:.0} GB", coord.settings.storage.max_storage_gb),
                             );
                         });
 
-                        ui.add_space(12.0);
+                        ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(
-                                    "Vanguard-safe Windows Graphics Capture · Hardware NVENC",
-                                )
-                                .monospace()
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new("Record").size(12.0).color(TEXT_MUTED),
-                                    );
-                                    keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        RichText::new("Bookmark").size(12.0).color(TEXT_MUTED),
-                                    );
-                                    keycap(ui, &coord.settings.hotkeys.bookmark_key);
-                                },
-                            );
+                            keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
+                            ui.label(RichText::new("Record").size(12.0).color(TEXT_MUTED));
+                            ui.add_space(14.0);
+                            keycap(ui, &coord.settings.hotkeys.bookmark_key);
+                            ui.label(RichText::new("Bookmark").size(12.0).color(TEXT_MUTED));
+                            ui.add_space(14.0);
+                            keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
+                            ui.label(RichText::new("Tracker").size(12.0).color(TEXT_MUTED));
                         });
                     });
             });
         });
 }
 
-fn draw_timeline_preview_widget(ui: &mut Ui, width: u32, height: u32, fps: u32) {
-    let w = ui.available_width().max(240.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 96.0), Sense::hover());
-    let p = ui.painter();
-
-    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), BG_SIDEBAR);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(RADIUS_CONTROL),
-        Stroke::new(1.0, HAIRLINE),
-        egui::StrokeKind::Inside,
-    );
-
-    p.text(
-        Pos2::new(rect.left() + 14.0, rect.top() + 10.0),
-        egui::Align2::LEFT_TOP,
-        format!("TIMELINE PREVIEW  ·  {}×{} {}FPS", width, height, fps),
-        egui::FontId::monospace(10.5),
-        TEXT_MUTED,
-    );
-    p.text(
-        Pos2::new(rect.right() - 14.0, rect.top() + 10.0),
-        egui::Align2::RIGHT_TOP,
-        "ASCENT · COMPETITIVE · 13-9 · JETT 24/11/6",
-        egui::FontId::monospace(11.0),
-        SEMANTIC_POS,
-    );
-
-    let track_left = rect.left() + 14.0;
-    let track_right = rect.right() - 14.0;
-    let track_w = (track_right - track_left).max(1.0);
-    let track_rect = Rect::from_min_max(
-        Pos2::new(track_left, rect.bottom() - 20.0),
-        Pos2::new(track_right, rect.bottom() - 14.0),
-    );
-
-    let wave_base_y = track_rect.top() - 4.0;
-    let bar_count = 60usize;
-    let bar_step = track_w / (bar_count as f32);
-    for i in 0..bar_count {
-        let ratio = (i as f32) / (bar_count as f32);
-        let wave = ((i as f32 * 0.63).sin().abs() * 0.55
-            + (i as f32 * 1.41).cos().abs() * 0.35
-            + 0.1)
-            .clamp(0.15, 1.0);
-        let h = wave * 16.0;
-        let x = track_left + (i as f32 + 0.5) * bar_step;
-        let col = if (0.38..=0.56).contains(&ratio) {
-            ACCENT_CRIMSON_BORDER
-        } else {
-            BG_HOVER
-        };
-        p.line_segment(
-            [Pos2::new(x, wave_base_y - h), Pos2::new(x, wave_base_y)],
-            Stroke::new(2.0, col),
-        );
-    }
-
-    let in_x = track_left + track_w * 0.38;
-    let out_x = track_left + track_w * 0.56;
-    let trim_band = Rect::from_min_max(
-        Pos2::new(in_x, rect.top() + 30.0),
-        Pos2::new(out_x, rect.bottom() - 8.0),
-    );
-    p.rect_filled(trim_band, 2.0, ACCENT_CRIMSON_SOFT);
-    p.line_segment(
-        [Pos2::new(in_x, trim_band.top()), Pos2::new(out_x, trim_band.top())],
-        Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
-    );
-    p.line_segment(
-        [
-            Pos2::new(in_x, trim_band.bottom()),
-            Pos2::new(out_x, trim_band.bottom()),
-        ],
-        Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
-    );
-
-    p.rect_filled(track_rect, 3.0, BG_RAISED);
-    let cur_x = track_left + track_w * 0.48;
-    p.rect_filled(
-        Rect::from_min_max(track_rect.min, Pos2::new(cur_x, track_rect.bottom())),
-        3.0,
-        ACCENT_CRIMSON,
-    );
-
-    for (pos_r, label) in [
-        (0.06f32, "R1"),
-        (0.28, "R5"),
-        (0.49, "R9"),
-        (0.71, "R15"),
-        (0.89, "R20"),
-    ] {
-        let rx = track_left + track_w * pos_r;
-        p.line_segment(
-            [
-                Pos2::new(rx, rect.top() + 30.0),
-                Pos2::new(rx, rect.bottom() - 8.0),
-            ],
-            Stroke::new(1.0, HAIRLINE),
-        );
-        p.text(
-            Pos2::new(rx + 3.0, rect.top() + 30.0),
-            egui::Align2::LEFT_TOP,
-            label,
-            egui::FontId::monospace(9.5),
-            TEXT_MUTED,
-        );
-    }
-
-    let sample_pins = [
-        (0.20f32, "2K", ACCENT_CRIMSON, false),
-        (0.46, "ACE", PIN_GOLD, true),
-        (0.73, "1v3 CLUTCH", PIN_CYAN, true),
-        (0.90, "1K", SEMANTIC_POS, false),
-    ];
-    for (pos_r, label, color, diamond) in sample_pins {
-        let px = track_left + track_w * pos_r;
-        let stem_top = rect.top() + 45.0;
-        p.line_segment(
-            [Pos2::new(px, stem_top + 4.0), Pos2::new(px, track_rect.top())],
-            Stroke::new(1.0, color),
-        );
-        if diamond {
-            let d = 4.5;
-            let pts = vec![
-                Pos2::new(px, stem_top - d),
-                Pos2::new(px + d, stem_top),
-                Pos2::new(px, stem_top + d),
-                Pos2::new(px - d, stem_top),
-            ];
-            p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
-        } else {
-            p.circle_filled(Pos2::new(px, stem_top), 3.5, color);
-        }
-        p.text(
-            Pos2::new(px + 6.0, stem_top),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::monospace(10.0),
-            color,
-        );
-    }
-
-    draw_trim_handle(p, in_x, trim_band.top(), trim_band.bottom(), true);
-    draw_trim_handle(p, out_x, trim_band.top(), trim_band.bottom(), false);
-
-    p.line_segment(
-        [
-            Pos2::new(cur_x, trim_band.top()),
-            Pos2::new(cur_x, rect.bottom() - 6.0),
-        ],
-        Stroke::new(1.5, TEXT_PRIMARY),
-    );
-    p.circle_filled(Pos2::new(cur_x, track_rect.center().y), 4.5, TEXT_PRIMARY);
-}
-
-fn readiness_stat(ui: &mut Ui, label: &str, value: &str) {
+fn readiness_stat(ui: &mut Ui, icon: Icon, label: &str, value: &str) {
     egui::Frame::NONE
         .fill(BG_SIDEBAR)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(12.0)
+        .inner_margin(14.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(label).size(12.0).color(TEXT_MUTED));
-            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let (ir, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                paint_icon(ui.painter(), ir, icon, TEXT_MUTED);
+                ui.add_space(4.0);
+                ui.label(RichText::new(label).size(12.0).color(TEXT_MUTED));
+            });
+            ui.add_space(6.0);
             ui.label(
                 RichText::new(value)
                     .font(font_semibold(13.5))
@@ -1845,12 +1656,12 @@ fn draw_highlight_confirm_modal(
     let mut cancel = false;
 
     egui::Window::new("Create Highlight Reel")
-        .id(egui::Id::new("create_highlight_modal"))
+        .id(egui::Id::unique("create_highlight_modal"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .fixed_size(vec2(380.0, 0.0))
+        .fixed_size(vec2(360.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -1859,51 +1670,41 @@ fn draw_highlight_confirm_modal(
                 .inner_margin(20.0),
         )
         .show(ui.ctx(), |ui| {
-            ui.label(
-                RichText::new("Select audio tracks and format before compiling")
-                    .size(13.0)
-                    .color(TEXT_SECONDARY),
-            );
-            ui.add_space(12.0);
-            ui.checkbox(&mut tl.export_game_audio, "Include Game Audio");
-            ui.add_space(4.0);
-            ui.checkbox(&mut tl.export_discord_audio, "Include Discord Audio");
-            ui.add_space(4.0);
-            ui.checkbox(&mut tl.export_desktop_audio, "Include Desktop Audio");
-            ui.add_space(4.0);
-            ui.checkbox(&mut tl.export_mic_audio, "Include Microphone");
-            ui.add_space(4.0);
-            ui.checkbox(&mut tl.export_vertical_9_16, "Vertical 9:16 (TikTok / Shorts)");
+            modal_toggle_row(ui, "Game Audio", &mut tl.export_game_audio);
+            modal_toggle_row(ui, "Discord Audio", &mut tl.export_discord_audio);
+            modal_toggle_row(ui, "Desktop Audio", &mut tl.export_desktop_audio);
+            modal_toggle_row(ui, "Microphone", &mut tl.export_mic_audio);
+            ui.add_space(6.0);
+            modal_toggle_row(ui, "Vertical 9:16", &mut tl.export_vertical_9_16);
             if tl.export_vertical_9_16 {
-                ui.indent("vertical_mode_indent", |ui| {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
                     ui.radio_value(
                         &mut tl.export_vertical_mode,
                         media_manager::VerticalMode::BlurBackground,
-                        "Blur Background (16:9 centered)",
+                        "Blur",
                     );
+                    ui.add_space(12.0);
                     ui.radio_value(
                         &mut tl.export_vertical_mode,
                         media_manager::VerticalMode::ZoomCrop,
-                        "Zoom to Fill 9:16 (Center Crop)",
+                        "Zoom Crop",
                     );
                 });
             }
             ui.add_space(4.0);
-            if ui
-                .checkbox(
-                    &mut coord.settings.storage.reel_crossfade,
-                    "Smooth Fade Transitions",
-                )
-                .changed()
+            if modal_toggle_row(ui, "Fade Transitions", &mut coord.settings.storage.reel_crossfade)
             {
                 let _ = coord.settings.save();
             }
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, Some(Icon::Scissors), "Create Highlight").clicked() {
+                    if primary_button(ui, Some(Icon::Scissors), "Create Reel").clicked() {
                         confirm = true;
                     }
+                    ui.add_space(6.0);
                     if secondary_button(ui, None, "Cancel").clicked() {
                         cancel = true;
                     }
@@ -1927,6 +1728,24 @@ fn draw_highlight_confirm_modal(
     } else if cancel || !open {
         tl.highlight_modal_match_id = None;
     }
+}
+
+fn modal_toggle_row(ui: &mut Ui, label: &str, val: &mut bool) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(font_semibold(13.0))
+                .color(TEXT_PRIMARY),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if toggle_switch(ui, val).changed() {
+                changed = true;
+            }
+        });
+    });
+    ui.add_space(6.0);
+    changed
 }
 
 fn icon_toggle_button(
@@ -1979,12 +1798,12 @@ fn icon_toggle_button(
 
 fn event_icon(kind: HighlightKind) -> Icon {
     match kind {
-        HighlightKind::Kill => Icon::Crosshair,
-        HighlightKind::MultiKill2
-        | HighlightKind::MultiKill3
-        | HighlightKind::MultiKill4
-        | HighlightKind::Ace => Icon::MultiBolt,
+        HighlightKind::Ace => Icon::Crown,
+        HighlightKind::MultiKill2 | HighlightKind::MultiKill3 | HighlightKind::MultiKill4 => {
+            Icon::MultiBolt
+        }
         HighlightKind::Clutch => Icon::Shield,
+        HighlightKind::Kill => Icon::Crosshair,
         HighlightKind::Death => Icon::DeathX,
         HighlightKind::Bookmark => Icon::BookmarkPin,
         HighlightKind::RoundStart => Icon::Play,
@@ -1999,7 +1818,7 @@ fn event_color(kind: HighlightKind) -> Color32 {
         }
         HighlightKind::Clutch => PIN_CYAN,
         HighlightKind::Kill => SEMANTIC_POS,
-        HighlightKind::Death => Color32::from_rgb(100, 108, 124),
+        HighlightKind::Death => Color32::from_rgb(138, 146, 166),
         HighlightKind::Bookmark => TEXT_PRIMARY,
         HighlightKind::RoundStart => TEXT_MUTED,
     }

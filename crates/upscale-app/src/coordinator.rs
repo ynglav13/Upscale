@@ -71,8 +71,6 @@ pub struct Coordinator {
     pub active_match_db_id: Option<i64>,
     pub live_tracker: Option<LiveTrackerSnapshot>,
     pub tracker_overlay_visible: bool,
-    pub tracker_preview_mode: bool,
-    pub tracker_tab_preview: bool,
     pub matches: Vec<MatchRecord>,
     pub clips: Vec<ClipRecord>,
     pub highlights_cache: HashMap<i64, Vec<HighlightEventRecord>>,
@@ -153,8 +151,6 @@ impl Coordinator {
             active_match_db_id: None,
             live_tracker: None,
             tracker_overlay_visible: false,
-            tracker_preview_mode: false,
-            tracker_tab_preview: false,
             matches,
             clips,
             highlights_cache,
@@ -453,13 +449,7 @@ impl Coordinator {
     }
 
     pub fn active_tracker_snapshot(&self) -> Option<LiveTrackerSnapshot> {
-        if let Some(live) = &self.live_tracker {
-            Some(live.clone())
-        } else if self.tracker_preview_mode || self.tracker_tab_preview {
-            Some(LiveTrackerSnapshot::demo_sample())
-        } else {
-            None
-        }
+        self.live_tracker.clone()
     }
 
     pub fn sync_tracker_overlay_now(&self) {
@@ -470,7 +460,6 @@ impl Coordinator {
             snapshot: self.active_tracker_snapshot(),
             enabled: self.settings.tracker_overlay_enabled,
             pinned_full: self.tracker_overlay_visible,
-            pinned_tab_bar: self.tracker_tab_preview,
             hold_tab_enabled: self.settings.tracker_hold_tab,
             hotkey_label: self.settings.hotkeys.toggle_tracker_key.clone(),
         });
@@ -481,48 +470,15 @@ impl Coordinator {
             self.settings.tracker_overlay_enabled = true;
             let _ = self.settings.save();
         }
-        if self.live_tracker.is_none() && !self.tracker_preview_mode && !self.tracker_tab_preview {
-            self.banner_message = Some(
-                "No live Valorant match yet — open Tracker tab to preview Hold-TAB bar".to_string(),
-            );
+        if self.live_tracker.is_none() {
             self.show_toast(
                 ToastKind::Bookmark,
-                "Tracker Waiting for Match",
-                "Hold TAB in-game or preview in the Tracker tab",
+                "No Active Match",
+                "Queue into Valorant to use Live Tracker",
             );
             return;
         }
-        self.tracker_tab_preview = false;
         self.tracker_overlay_visible = !self.tracker_overlay_visible;
-        self.sync_tracker_overlay_now();
-    }
-
-    pub fn toggle_tracker_preview(&mut self) {
-        let turning_on = !(self.tracker_preview_mode && self.tracker_overlay_visible);
-        self.tracker_tab_preview = false;
-        self.tracker_preview_mode = turning_on;
-        if turning_on {
-            if !self.settings.tracker_overlay_enabled {
-                self.settings.tracker_overlay_enabled = true;
-                let _ = self.settings.save();
-            }
-            self.tracker_overlay_visible = true;
-        } else {
-            self.tracker_overlay_visible = false;
-        }
-        self.sync_tracker_overlay_now();
-    }
-
-    pub fn toggle_tracker_tab_preview(&mut self) {
-        self.tracker_tab_preview = !self.tracker_tab_preview;
-        if self.tracker_tab_preview {
-            if !self.settings.tracker_overlay_enabled {
-                self.settings.tracker_overlay_enabled = true;
-                let _ = self.settings.save();
-            }
-            self.tracker_preview_mode = false;
-            self.tracker_overlay_visible = false;
-        }
         self.sync_tracker_overlay_now();
     }
 
@@ -1172,8 +1128,6 @@ impl Coordinator {
                         });
                         let phase = snap.phase;
                         self.live_tracker = Some(snap);
-                        self.tracker_preview_mode = false;
-                        self.tracker_tab_preview = false;
                         if is_new_match_or_phase && self.settings.tracker_overlay_enabled {
                             match phase {
                                 LiveMatchPhase::Pregame => {
@@ -1182,8 +1136,6 @@ impl Coordinator {
                                     }
                                 }
                                 LiveMatchPhase::InGame => {
-                                    // When Hold-TAB is enabled, keep the viewport clear during live gameplay
-                                    // and reveal the docked bar instantaneously whenever TAB is held.
                                     if self.settings.tracker_hold_tab {
                                         self.tracker_overlay_visible = false;
                                     } else if self.settings.tracker_auto_show {
@@ -1196,9 +1148,7 @@ impl Coordinator {
                     }
                     None => {
                         self.live_tracker = None;
-                        if !self.tracker_preview_mode && !self.tracker_tab_preview {
-                            self.tracker_overlay_visible = false;
-                        }
+                        self.tracker_overlay_visible = false;
                         self.sync_tracker_overlay_now();
                     }
                 },
@@ -1957,8 +1907,6 @@ impl Coordinator {
             active_match_db_id: None,
             live_tracker: None,
             tracker_overlay_visible: false,
-            tracker_preview_mode: false,
-            tracker_tab_preview: false,
             matches: Vec::new(),
             clips: Vec::new(),
             highlights_cache: HashMap::new(),

@@ -13,8 +13,8 @@ use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
 use crate::single_instance::SingleInstanceGuard;
 use crate::theme::{
-    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD, RADIUS_CARD,
-    SEMANTIC_POS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
+    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, RADIUS_CARD,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
 };
 use crate::ui::library::draw_library_panel;
 use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
@@ -326,12 +326,12 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
     let mut open = true;
     let mut close_clicked = false;
     egui::Window::new(format!("What's New in v{}", APP_VERSION))
-        .id(egui::Id::new("whats_new_modal"))
+        .id(egui::Id::unique("whats_new_modal"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(500.0, 0.0))
+        .fixed_size(egui::vec2(440.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -340,44 +340,18 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
                 .inner_margin(24.0),
         )
         .show(ui.ctx(), |ui| {
-            ui.label(
-                egui::RichText::new("UI / UX & Typography Overhaul")
-                    .font(font_semibold(15.0))
-                    .color(SEMANTIC_POS),
-            );
-            ui.add_space(6.0);
             for item in [
-                "Crisp Native Typography Stack: full Segoe UI + Segoe UI Semibold + Cascadia Mono font chain with automatic symbol fallback — eliminates missing-glyph boxes (↻, ↗, ★) and makes numbers & Vietnamese text sharper",
-                "Higher-Contrast Dark Surfaces & Hairlines: clearer visual separation between sidebar, page canvas, cards, and interactive controls with consistent hover feedback and pointer cursors",
-                "Decluttered Top Bar & Responsive Layout: painted live indicator dot on Tracker tab, clean single bottom hairline, and automatic hiding of secondary metadata on narrower windows",
-                "Redesigned Live Match Tracker Tab: toggle-switch quick bar, clean 2-column Hold-TAB vs Alt+T feature cards, and horizontally scrollable rank tables with colored rank dots",
-                "Refined Library & Settings: more breathing room in match/clip cards and wider 740px Settings layout with larger, easier-to-read descriptions",
+                "Timeline Icon Pins: Ace, Multi-kill, Clutch, Kill, Death, and Bookmark markers now show distinct vector icons directly on the scrubber",
+                "Icon-First Navigation & Filters: icons added to Top Bar tabs and timeline event filters",
+                "Cleaner Interface: removed demo/preview clutter, fake home preview widget, and redundant text across Tracker, Library, and Settings",
+                "Crisp Typography: native Segoe UI / Cascadia Mono stack with symbol fallback",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
                         .size(13.0)
                         .color(TEXT_PRIMARY),
                 );
-                ui.add_space(5.0);
-            }
-
-            ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("Recent Stability Fixes")
-                    .font(font_semibold(15.0))
-                    .color(PIN_GOLD),
-            );
-            ui.add_space(6.0);
-            for item in [
-                "Fixed match-start crash (0xC0000005 in obs-filters.dll) when initializing mic noise suppression & dynamics filters",
-                "Responsive 4:3–4K native Win32 overlays with full Overtime (OT) round timeline support",
-            ] {
-                ui.label(
-                    egui::RichText::new(format!("•  {}", item))
-                        .size(13.0)
-                        .color(TEXT_SECONDARY),
-                );
-                ui.add_space(4.0);
+                ui.add_space(6.0);
             }
 
             ui.add_space(16.0);

@@ -920,14 +920,13 @@ fn draw_storage_and_keys_tab(
         divider(ui);
         if setting_toggle_row(
             ui,
-            "Live Match Tracker Overlay",
-            "Display transparent in-game lobby ranks, RR, peak rank, and win rates",
+            "Live Match Tracker",
+            "In-game ranks, RR, and round timeline overlay",
             &mut coord.settings.tracker_overlay_enabled,
         ) {
             *changed = true;
             if !coord.settings.tracker_overlay_enabled {
                 coord.tracker_overlay_visible = false;
-                coord.tracker_tab_preview = false;
             }
             coord.sync_tracker_overlay_now();
         }
@@ -935,8 +934,8 @@ fn draw_storage_and_keys_tab(
             divider(ui);
             if setting_toggle_row(
                 ui,
-                "Show Overlay While Holding TAB",
-                "Docked 2-column rank bar appears cleanly under Valorant's scoreboard while holding TAB",
+                "Hold TAB Timeline",
+                "Show round timeline bar under scoreboard while holding TAB",
                 &mut coord.settings.tracker_hold_tab,
             ) {
                 *changed = true;
@@ -945,8 +944,8 @@ fn draw_storage_and_keys_tab(
             divider(ui);
             *changed |= setting_toggle_row(
                 ui,
-                "Auto-Show Tracker in Agent Select",
-                "Automatically reveal the full team overlay during Agent Select",
+                "Auto-Show in Agent Select",
+                "Reveal lobby ranks during Agent Select",
                 &mut coord.settings.tracker_auto_show,
             );
         }

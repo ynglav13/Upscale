@@ -159,9 +159,9 @@ pub fn draw_library_panel(
                                     format!("{} · {}", m.agent_name, format_ms(m.duration_ms))
                                 } else if m.score_display.is_empty() && m.duration_ms > 0 {
                                     let status = if coord.riot_state == riot_detector::SessionLoopState::Offline {
-                                        "Open Riot Client to sync K/D/A"
+                                        "Offline"
                                     } else {
-                                        "Waiting for Riot stats"
+                                        "Syncing"
                                     };
                                     format!(
                                         "{} · {} · {}",
@@ -219,7 +219,7 @@ pub fn draw_library_panel(
                                         );
                                     } else if highlight_count > 0 {
                                         ui.label(
-                                            RichText::new(format!("{} Highlights", highlight_count))
+                                            RichText::new(format!("{} plays", highlight_count))
                                                 .size(12.0)
                                                 .color(TEXT_SECONDARY),
                                         );
@@ -267,9 +267,9 @@ pub fn draw_library_panel(
                     draw_sidebar_empty(
                         ui,
                         if *filter == LibraryFilter::Starred {
-                            "No favorite matches saved"
+                            "No favorites"
                         } else {
-                            "No matches recorded yet"
+                            "No matches yet"
                         },
                     );
                 }
@@ -318,7 +318,7 @@ pub fn draw_library_panel(
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui
                                         .small_button("Copy")
-                                        .on_hover_text("Copy clip to clipboard (Ctrl+V in Discord)")
+                                        .on_hover_text("Copy clip (Ctrl+V in Discord)")
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
@@ -327,10 +327,8 @@ pub fn draw_library_panel(
                                         ) {
                                             coord.banner_message = Some(format!("Copy failed: {}", e));
                                         } else {
-                                            coord.banner_message = Some(
-                                                "Clip copied to clipboard — Ctrl+V in Discord!"
-                                                    .to_string(),
-                                            );
+                                            coord.banner_message =
+                                                Some("Copied to clipboard".to_string());
                                         }
                                     }
                                     ui.label(
@@ -376,7 +374,7 @@ pub fn draw_library_panel(
                 }
 
                 if shown == 0 {
-                    draw_sidebar_empty(ui, "No exported MP4 clips yet");
+                    draw_sidebar_empty(ui, "No clips yet");
                 }
             }
         });

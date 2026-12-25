@@ -5,13 +5,13 @@ use crate::theme::{
     font_semibold, friendly_encoder_name,
 };
 use crate::ui::AppTab;
-use crate::ui::icons::Icon;
+use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
     danger_stop_button, keycap, primary_button, status_pill,
 };
 use crate::updater::APP_VERSION;
 use chrono::Utc;
-use egui::{CornerRadius, Pos2, RichText, Sense, Stroke, Ui, vec2};
+use egui::{CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 use riot_detector::SessionLoopState;
 
 pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTab) {
@@ -38,17 +38,25 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 );
                 ui.add_space(18.0);
 
-                draw_nav_tab(ui, active_tab, AppTab::Library, "Library", false);
+                draw_nav_tab(ui, active_tab, AppTab::Library, Icon::Library, "Library", false);
                 ui.add_space(2.0);
                 draw_nav_tab(
                     ui,
                     active_tab,
                     AppTab::Tracker,
+                    Icon::Radar,
                     "Tracker",
                     coord.live_tracker.is_some(),
                 );
                 ui.add_space(2.0);
-                draw_nav_tab(ui, active_tab, AppTab::Settings, "Settings", false);
+                draw_nav_tab(
+                    ui,
+                    active_tab,
+                    AppTab::Settings,
+                    Icon::Sliders,
+                    "Settings",
+                    false,
+                );
 
                 ui.add_space(12.0);
                 let (sep_rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
@@ -191,17 +199,21 @@ fn draw_nav_tab(
     ui: &mut Ui,
     current: &mut AppTab,
     target: AppTab,
+    icon: Icon,
     label: &str,
     live_dot: bool,
 ) {
     let active = *current == target;
     let fg = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    let icon_col = if active { ACCENT_CRIMSON } else { TEXT_MUTED };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), font_semibold(14.0), fg);
+        .layout_no_wrap(label.to_string(), font_semibold(13.5), fg);
+    let icon_w = 14.0;
+    let gap = 7.0;
     let dot_extra = if live_dot { 12.0 } else { 0.0 };
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(galley.size().x + 26.0 + dot_extra, 34.0), Sense::click());
+    let content_w = icon_w + gap + galley.size().x + dot_extra;
+    let (rect, resp) = ui.allocate_exact_size(vec2(content_w + 26.0, 34.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -235,10 +247,14 @@ fn draw_nav_tab(
             Stroke::new(2.0, ACCENT_CRIMSON),
         );
     }
-    let content_w = galley.size().x + dot_extra;
     let start_x = rect.center().x - content_w * 0.5;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(start_x + icon_w * 0.5, rect.center().y),
+        vec2(icon_w, icon_w),
+    );
+    paint_icon(p, icon_rect, icon, icon_col);
     p.galley(
-        Pos2::new(start_x, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(start_x + icon_w + gap, rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );
