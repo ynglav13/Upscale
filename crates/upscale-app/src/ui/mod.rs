@@ -344,7 +344,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Per-Game Recording Folders: recordings, instant replays, and exported clips are now organized automatically into separate folders per game (e.g. Videos\\Upscale\\Valorant\\, Videos\\Upscale\\Ready or Not\\, and <Game>\\Clips\\)",
+                "Multi-Select Delete & Recycle Bin: select multiple videos or clips in Library (via the Select button or Ctrl+Click) and choose between Move to Recycle Bin or Delete Permanently",
+                "Ready or Not Bridge v2 (Self-Only Highlights): Suspect Down, Suspect Arrested, and Evidence Collected now track only your own actions (filtering out teammates), plus automatic Mission Objective markers and clean DLC map names (e.g. No Reservations)",
+                "Polished Library Cards: fixed long mission names overlapping the star icon by cleanly truncating titles and aligning metadata on a 4px grid",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

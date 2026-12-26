@@ -10,7 +10,7 @@ const UE4SS_RELEASE_API: &str =
     "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest";
 
 /// Version marker embedded inside `main.lua` so Upscale can upgrade the Lua script automatically.
-const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V1";
+const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V2";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RonBridgeStatus {
@@ -35,6 +35,12 @@ pub struct RonLiveState {
     pub suspects_neutralized: i32,
     #[serde(default)]
     pub suspects_arrested: i32,
+    #[serde(default)]
+    pub evidence_collected: i32,
+    #[serde(default)]
+    pub objectives_completed: i32,
+    #[serde(default)]
+    pub last_objective_name: String,
     #[serde(default)]
     pub player_dead: bool,
 }
@@ -322,8 +328,9 @@ fn ensure_mod_enabled_in_mods_txt(mods_txt: &Path) -> Result<()> {
 fn build_upscale_bridge_lua(state_path_escaped: &str) -> String {
     format!(
         r#"{version}
--- Read-only Ready or Not mission telemetry bridge for Upscale.
+-- Read-only Ready or Not mission telemetry bridge for Upscale (v2).
 -- Runs strictly on Unreal's game thread so it is safe in Single Player & Co-op.
+-- Attributes Suspect Down, Suspect Arrested, and Evidence Collected strictly to the local player.
 
 local STATE_PATH = "{state_path}"
 local TMP_PATH = STATE_PATH .. ".tmp"
@@ -375,7 +382,42 @@ local MAP_NAMES = {{
     ["yacht"] = "Mirage at Sea",
     ["ron_datacenter"] = "Mindjot Data Center",
     ["datacenter"] = "Mindjot Data Center",
+    ["lantern"] = "No Reservations",
+    ["overdrive"] = "Overdrive",
+    ["exodus"] = "Exodus",
+    ["threelettertriad"] = "Three Letter Triad",
+    ["triad"] = "Three Letter Triad",
+    ["hungerstrike"] = "Hunger Strike",
 }}
+
+-- Persistent per-mission tracking sets (reset automatically when map changes)
+local current_map_key = ""
+local seen_down = {{}}
+local seen_arrested = {{}}
+local seen_evidence = {{}}
+local seen_objectives = {{}}
+local my_neutralized = 0
+local my_arrested = 0
+local my_evidence = 0
+local objectives_completed = 0
+local last_objective_name = ""
+local last_ammo_count = -1
+local last_shot_time = 0
+
+local function reset_mission_counters(map_key)
+    current_map_key = map_key
+    seen_down = {{}}
+    seen_arrested = {{}}
+    seen_evidence = {{}}
+    seen_objectives = {{}}
+    my_neutralized = 0
+    my_arrested = 0
+    my_evidence = 0
+    objectives_completed = 0
+    last_objective_name = ""
+    last_ammo_count = -1
+    last_shot_time = 0
+end
 
 local function escape_json(s)
     if not s then return "" end
@@ -386,7 +428,6 @@ local function classify_map(raw_world_name)
     if not raw_world_name or raw_world_name == "" then
         return "menu", "", "Main Menu"
     end
-    -- Extract short level name from e.g. "World /Game/ReadyOrNot/Maps/RoN_Gas.RoN_Gas"
     local short = raw_world_name:match("%.([%w_%-]+)$")
         or raw_world_name:match("/([%w_%-]+)$")
         or raw_world_name
@@ -406,20 +447,153 @@ local function classify_map(raw_world_name)
         end
     end
 
-    local pretty = short:gsub("^RoN_", ""):gsub("^RON_", ""):gsub("_", " ")
+    -- Clean up UE5 level suffixes like "_BarricadedSuspects_Core" for DLC/custom maps
+    local pretty = short
+        :gsub("^RoN_", "")
+        :gsub("^RON_", "")
+        :gsub("_[Bb]arricaded[Ss]uspects_[Cc]ore$", "")
+        :gsub("_[Bb]arricaded[Ss]uspects$", "")
+        :gsub("_[Aa]ctive[Ss]hooter.*$", "")
+        :gsub("_[Hh]ostage[Rr]escue.*$", "")
+        :gsub("_[Bb]omb[Tt]hreat.*$", "")
+        :gsub("_[Rr]aid.*$", "")
+        :gsub("_[Cc]ore$", "")
+        :gsub("_", " ")
+        :gsub("^%s+", "")
+        :gsub("%s+$", "")
+    if pretty == "" then pretty = short end
     return "mission", short, pretty
 end
 
-local function write_state(phase, map_raw, map_name, mission_ended, neutralized, arrested, player_dead)
+local function obj_key(uobj)
+    local ok, addr = pcall(function() return uobj:GetAddress() end)
+    if ok and addr then return tostring(addr) end
+    local ok2, fn = pcall(function() return uobj:GetFullName() end)
+    if ok2 and fn then return fn end
+    return tostring(uobj)
+end
+
+local function same_uobj(a, b)
+    if not a or not b then return false end
+    local ok, res = pcall(function()
+        if not a:IsValid() or not b:IsValid() then return false end
+        return a:GetAddress() == b:GetAddress()
+    end)
+    return ok and res == true
+end
+
+local function actor_distance(a, b)
+    if not a or not b then return 999999.0 end
+    local ok, d = pcall(function()
+        local la = a:K2_GetActorLocation()
+        local lb = b:K2_GetActorLocation()
+        if not la or not lb then return 999999.0 end
+        local dx = (la.X or 0) - (lb.X or 0)
+        local dy = (la.Y or 0) - (lb.Y or 0)
+        local dz = (la.Z or 0) - (lb.Z or 0)
+        return math.sqrt(dx * dx + dy * dy + dz * dz)
+    end)
+    if ok and type(d) == "number" then return d end
+    return 999999.0
+end
+
+local function update_local_ammo(my_pawn, now_sec)
+    if not my_pawn then return end
+    pcall(function()
+        local weapon = nil
+        pcall(function() weapon = my_pawn:GetEquippedWeapon() end)
+        if not weapon or not weapon:IsValid() then
+            pcall(function() weapon = my_pawn.EquippedWeapon end)
+        end
+        if weapon and weapon:IsValid() then
+            local ammo = nil
+            pcall(function() ammo = weapon:GetAmmo() end)
+            if ammo == nil then
+                pcall(function() ammo = weapon.Ammo end)
+            end
+            if type(ammo) == "number" then
+                if last_ammo_count >= 0 and ammo < last_ammo_count then
+                    last_shot_time = now_sec
+                end
+                last_ammo_count = ammo
+            end
+        end
+    end)
+end
+
+local function is_attributed_to_me_kill(suspect, pc, my_pawn, now_sec)
+    local has_explicit_owner = false
+    local attributed = false
+    pcall(function()
+        for _, field in ipairs({{"Killer", "KilledBy", "LastDamageCauser", "LastAttacker"}}) do
+            local v = suspect[field]
+            if v and v:IsValid() then
+                has_explicit_owner = true
+                if same_uobj(v, my_pawn) or same_uobj(v, pc) then
+                    attributed = true
+                    return
+                end
+            end
+        end
+        for _, field in ipairs({{"LastInstigator", "LastHitBy", "Instigator"}}) do
+            local v = suspect[field]
+            if v and v:IsValid() then
+                has_explicit_owner = true
+                if same_uobj(v, pc) or same_uobj(v, my_pawn) then
+                    attributed = true
+                    return
+                end
+            end
+        end
+    end)
+    if has_explicit_owner then
+        return attributed
+    end
+    -- Fallback when UE5 shipping hides killer pointer: require local player fired within 3s and is reasonably close
+    if (now_sec - last_shot_time) <= 3.0 then
+        local dist = actor_distance(my_pawn, suspect)
+        if dist <= 3500.0 then
+            return true
+        end
+    end
+    return false
+end
+
+local function is_attributed_to_me_interact(target, my_pawn, max_dist)
+    local has_explicit = false
+    local attributed = false
+    pcall(function()
+        for _, field in ipairs({{"ArrestedBy", "SecuredBy", "CollectedBy", "InteractingCharacter"}}) do
+            local v = target[field]
+            if v and v:IsValid() then
+                has_explicit = true
+                if same_uobj(v, my_pawn) then
+                    attributed = true
+                    return
+                end
+            end
+        end
+    end)
+    if has_explicit then
+        return attributed
+    end
+    -- Cuffing & bagging evidence require standing right next to the target (~2.6m)
+    return actor_distance(my_pawn, target) <= max_dist
+end
+
+local function write_state(phase, map_raw, map_name, mission_ended, player_dead)
     local payload = string.format(
-        '{{"ts":%d,"phase":"%s","map_raw":"%s","map_name":"%s","mission_ended":%s,"suspects_neutralized":%d,"suspects_arrested":%d,"player_dead":%s}}',
+        '{{"ts":%d,"phase":"%s","map_raw":"%s","map_name":"%s","mission_ended":%s,"suspects_neutralized":%d,"suspects_arrested":%d,"evidence_collected":%d,"objectives_completed":%d,"last_objective_name":"%s","player_dead":%s}}',
         os.time(),
         escape_json(phase),
         escape_json(map_raw),
         escape_json(map_name),
         mission_ended and "true" or "false",
-        neutralized or 0,
-        arrested or 0,
+        my_neutralized,
+        my_arrested,
+        my_evidence,
+        objectives_completed,
+        escape_json(last_objective_name),
         player_dead and "true" or "false"
     )
     local f = io.open(TMP_PATH, "w")
@@ -436,85 +610,203 @@ local function poll_on_game_thread()
     local map_raw = ""
     local map_name = "Main Menu"
     local mission_ended = false
-    local neutralized = 0
-    local arrested = 0
     local player_dead = false
+    local now_sec = os.clock()
 
     pcall(function()
         local gs = FindFirstOf("ReadyOrNotGameState")
+        local pc = FindFirstOf("ReadyOrNotPlayerController") or FindFirstOf("PlayerController")
+        local my_pawn = nil
+        if pc and pc:IsValid() then
+            pcall(function()
+                if pc.Pawn and pc.Pawn:IsValid() then
+                    my_pawn = pc.Pawn
+                end
+            end)
+        end
+
         if gs and gs:IsValid() then
             local world = gs:GetWorld()
             if world and world:IsValid() then
                 phase, map_raw, map_name = classify_map(world:GetFullName())
             end
+        elseif pc and pc:IsValid() then
+            local world = pc:GetWorld()
+            if world and world:IsValid() then
+                phase, map_raw, map_name = classify_map(world:GetFullName())
+            end
+        end
 
-            if phase == "mission" then
-                pcall(function()
-                    if gs.bMissionEnded == true then
+        if phase ~= "mission" then
+            if current_map_key ~= "" then
+                reset_mission_counters("")
+            end
+            return
+        end
+
+        if current_map_key ~= map_raw then
+            reset_mission_counters(map_raw)
+        end
+
+        update_local_ammo(my_pawn, now_sec)
+
+        if gs and gs:IsValid() then
+            pcall(function()
+                if gs.bMissionEnded == true then
+                    mission_ended = true
+                end
+            end)
+            pcall(function()
+                local mstate = gs.MatchState
+                if mstate then
+                    local ms = tostring(mstate):lower()
+                    if ms:find("waitingpostmatch") or ms:find("leavingmap") or ms:find("aborted") then
                         mission_ended = true
                     end
-                end)
-                pcall(function()
-                    local mstate = gs.MatchState
-                    if mstate then
-                        local ms = tostring(mstate):lower()
-                        if ms:find("waitingpostmatch") or ms:find("leavingmap") or ms:find("aborted") then
-                            mission_ended = true
-                        end
-                    end
-                end)
-                pcall(function()
-                    local suspects = FindAllOf("SuspectCharacter")
-                    if suspects then
-                        for _, s in ipairs(suspects) do
-                            if s and s:IsValid() then
-                                local is_arr = false
-                                pcall(function() is_arr = s:IsArrested() == true end)
-                                if is_arr then
-                                    arrested = arrested + 1
-                                else
-                                    local is_dead = false
-                                    pcall(function() is_dead = s:IsDeadOrUnconscious() == true end)
-                                    if not is_dead then
-                                        pcall(function() is_dead = s:IsDead() == true end)
-                                    end
-                                    if is_dead then
-                                        neutralized = neutralized + 1
-                                    end
+                end
+            end)
+        end
+
+        -- 1. Self-only Suspect Down & Arrested
+        pcall(function()
+            local suspects = FindAllOf("SuspectCharacter")
+            if suspects then
+                for _, s in ipairs(suspects) do
+                    if s and s:IsValid() then
+                        local k = obj_key(s)
+                        local is_arr = false
+                        pcall(function() is_arr = s:IsArrested() == true end)
+                        if is_arr then
+                            if not seen_arrested[k] then
+                                seen_arrested[k] = true
+                                if is_attributed_to_me_interact(s, my_pawn, 260.0) then
+                                    my_arrested = my_arrested + 1
+                                end
+                            end
+                        else
+                            local is_dead = false
+                            pcall(function() is_dead = s:IsDeadOrUnconscious() == true end)
+                            if not is_dead then
+                                pcall(function() is_dead = s:IsDead() == true end)
+                            end
+                            if is_dead and not seen_down[k] then
+                                seen_down[k] = true
+                                if is_attributed_to_me_kill(s, pc, my_pawn, now_sec) then
+                                    my_neutralized = my_neutralized + 1
                                 end
                             end
                         end
                     end
-                end)
-            end
-        else
-            local pc = FindFirstOf("PlayerController")
-            if pc and pc:IsValid() then
-                local world = pc:GetWorld()
-                if world and world:IsValid() then
-                    phase, map_raw, map_name = classify_map(world:GetFullName())
                 end
             end
-        end
+        end)
 
-        if phase == "mission" then
-            pcall(function()
-                local pc = FindFirstOf("ReadyOrNotPlayerController") or FindFirstOf("PlayerController")
-                if pc and pc:IsValid() then
-                    local pawn = pc.Pawn
-                    if pawn and pawn:IsValid() then
-                        pcall(function()
-                            if pawn:IsDeadOrUnconscious() == true or pawn:IsDead() == true then
-                                player_dead = true
+        -- 2. Self-only Civilian Arrested (cuffed)
+        pcall(function()
+            local civs = FindAllOf("CivilianCharacter")
+            if civs then
+                for _, c in ipairs(civs) do
+                    if c and c:IsValid() then
+                        local k = obj_key(c)
+                        local is_arr = false
+                        pcall(function() is_arr = c:IsArrested() == true end)
+                        if is_arr and not seen_arrested[k] then
+                            seen_arrested[k] = true
+                            if is_attributed_to_me_interact(c, my_pawn, 260.0) then
+                                my_arrested = my_arrested + 1
                             end
-                        end)
+                        end
                     end
+                end
+            end
+        end)
+
+        -- 3. Self-only Evidence Collected (bagged weapons / evidence items within melee reach)
+        pcall(function()
+            local items = FindAllOf("BaseItem")
+            if items then
+                for _, it in ipairs(items) do
+                    if it and it:IsValid() then
+                        local k = obj_key(it)
+                        if not seen_evidence[k] then
+                            local collected = false
+                            pcall(function()
+                                if it.bEvidenceCollected == true or it.bCollectedAsEvidence == true then
+                                    collected = true
+                                end
+                            end)
+                            if not collected then
+                                pcall(function()
+                                    if it:IsEvidenceCollected() == true then
+                                        collected = true
+                                    end
+                                end)
+                            end
+                            if collected then
+                                seen_evidence[k] = true
+                                if is_attributed_to_me_interact(it, my_pawn, 280.0) then
+                                    my_evidence = my_evidence + 1
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- 4. Mission Objectives Completed
+        pcall(function()
+            local objs = FindAllOf("Objective")
+            if objs then
+                for _, o in ipairs(objs) do
+                    if o and o:IsValid() then
+                        local k = obj_key(o)
+                        if not seen_objectives[k] then
+                            local done = false
+                            pcall(function()
+                                if o.bComplete == true or o.bObjectiveComplete == true then
+                                    done = true
+                                end
+                            end)
+                            if not done then
+                                pcall(function()
+                                    if o:IsComplete() == true then
+                                        done = true
+                                    end
+                                end)
+                            end
+                            if done then
+                                seen_objectives[k] = true
+                                objectives_completed = objectives_completed + 1
+                                local title = ""
+                                pcall(function()
+                                    if o.ObjectiveName then
+                                        title = tostring(o.ObjectiveName)
+                                    end
+                                end)
+                                if title ~= "" and not title:find("FText") then
+                                    last_objective_name = title
+                                else
+                                    last_objective_name = "Objective Completed"
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- 5. Local Player Down
+        if my_pawn and my_pawn:IsValid() then
+            pcall(function()
+                if my_pawn:IsDeadOrUnconscious() == true or my_pawn:IsDead() == true then
+                    player_dead = true
                 end
             end)
         end
     end)
 
-    write_state(phase, map_raw, map_name, mission_ended, neutralized, arrested, player_dead)
+    write_state(phase, map_raw, map_name, mission_ended, player_dead)
 end
 
 local function schedule_next()
@@ -533,7 +825,7 @@ local function schedule_next()
     end
 end
 
-print("[UpscaleBridge] Ready or Not telemetry bridge loaded\n")
+print("[UpscaleBridge] Ready or Not telemetry bridge v2 loaded\n")
 schedule_next()
 "#,
         version = BRIDGE_SCRIPT_VERSION,
