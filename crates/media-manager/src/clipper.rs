@@ -183,11 +183,16 @@ pub fn cleanup_orphaned_converting_files(recordings_dir: &Path) -> usize {
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            removed += cleanup_orphaned_converting_files(&path);
+            continue;
+        }
         if !path.is_file() {
             continue;
         }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.contains(".converting.") && name.ends_with(".mp4")
+        if name.contains(".converting.")
+            && name.ends_with(".mp4")
             && std::fs::remove_file(&path).is_ok()
         {
             removed += 1;

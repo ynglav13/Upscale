@@ -344,7 +344,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Primary-Monitor Toast & Mini HUD: Toasts and the Recording HUD are now always anchored cleanly to your primary (main) monitor and never jump onto a secondary display when Discord or a browser is focused",
+                "Per-Game Recording Folders: recordings, instant replays, and exported clips are now organized automatically into separate folders per game (e.g. Videos\\Upscale\\Valorant\\, Videos\\Upscale\\Ready or Not\\, and <Game>\\Clips\\)",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
