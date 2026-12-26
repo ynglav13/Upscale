@@ -63,18 +63,29 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 ui.painter().rect_filled(sep_rect, 0.0, HAIRLINE);
                 ui.add_space(12.0);
 
-                let status_color = match coord.riot_state {
-                    SessionLoopState::InGame => SIGNAL_REC,
-                    SessionLoopState::Pregame => PIN_GOLD,
-                    SessionLoopState::Menus | SessionLoopState::ClientIdle => SEMANTIC_POS,
-                    SessionLoopState::Offline => TEXT_MUTED,
-                };
+                let (status_color, status_label) =
+                    if let Some((_, ref gname, _)) = coord.active_game {
+                        let col = if coord.is_recording() {
+                            SIGNAL_REC
+                        } else {
+                            SEMANTIC_POS
+                        };
+                        (col, gname.clone())
+                    } else {
+                        let col = match coord.riot_state {
+                            SessionLoopState::InGame => SIGNAL_REC,
+                            SessionLoopState::Pregame => PIN_GOLD,
+                            SessionLoopState::Menus | SessionLoopState::ClientIdle => SEMANTIC_POS,
+                            SessionLoopState::Offline => TEXT_MUTED,
+                        };
+                        (col, coord.riot_status_text.clone())
+                    };
                 status_pill(
                     ui,
                     Some(status_color),
                     BG_CARD,
                     TEXT_SECONDARY,
-                    &coord.riot_status_text,
+                    &status_label,
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

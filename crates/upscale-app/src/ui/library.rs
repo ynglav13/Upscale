@@ -23,7 +23,42 @@ pub fn draw_library_panel(
     ui.add_space(8.0);
 
     draw_search_box(ui, search);
-    ui.add_space(12.0);
+
+    // Dynamic Game Filter bar (shown automatically whenever recordings from >1 game exist)
+    let mut distinct_games: Vec<(String, String)> = Vec::new();
+    for m in &coord.matches {
+        if !distinct_games.iter().any(|(id, _)| id == &m.game_id) {
+            distinct_games.push((m.game_id.clone(), m.game_name.clone()));
+        }
+    }
+    let game_filter_id = egui::Id::unique("library_selected_game_filter");
+    let mut selected_game: String = ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(game_filter_id))
+        .unwrap_or_default();
+
+    if distinct_games.len() > 1 && *filter != LibraryFilter::Clips {
+        ui.add_space(8.0);
+        egui::ScrollArea::horizontal()
+            .id_salt("library_game_filter_strip")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    if game_filter_chip(ui, "All Games", selected_game.is_empty()) {
+                        selected_game.clear();
+                    }
+                    for (gid, gname) in &distinct_games {
+                        if game_filter_chip(ui, gname, selected_game == *gid) {
+                            selected_game = gid.clone();
+                        }
+                    }
+                });
+            });
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(game_filter_id, selected_game.clone());
+        });
+    }
+    ui.add_space(10.0);
 
     let q = search.trim().to_ascii_lowercase();
 
@@ -37,8 +72,12 @@ pub fn draw_library_panel(
                     if *filter == LibraryFilter::Starred && !m.starred {
                         continue;
                     }
+                    if !selected_game.is_empty() && m.game_id != selected_game {
+                        continue;
+                    }
                     if !q.is_empty()
                         && !m.map_name.to_ascii_lowercase().contains(&q)
+                        && !m.game_name.to_ascii_lowercase().contains(&q)
                         && !m.game_mode.to_ascii_lowercase().contains(&q)
                         && !m.agent_name.to_ascii_lowercase().contains(&q)
                     {
@@ -86,11 +125,14 @@ pub fn draw_library_panel(
                             ui.horizontal(|ui| {
                                 let (dot_r, _) =
                                     ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
-                                ui.painter().circle_filled(
-                                    dot_r.center(),
-                                    3.5,
-                                    map_accent_color(&m.map_name),
-                                );
+                                let dot_col = if m.game_id == "ready_or_not" {
+                                    Color32::from_rgb(96, 165, 250)
+                                } else if m.game_id != "valorant" {
+                                    PIN_GOLD
+                                } else {
+                                    map_accent_color(&m.map_name)
+                                };
+                                ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
                                 ui.label(
                                     RichText::new(&m.map_name)
                                         .font(font_semibold(14.5))
@@ -140,7 +182,7 @@ pub fn draw_library_panel(
                                             None => (BG_SIDEBAR, TEXT_SECONDARY),
                                         };
                                         status_pill(ui, None, bg_t, fg_t, &m.score_display);
-                                    } else if !m.is_manual && m.duration_ms > 0 {
+                                    } else if !m.is_manual && m.game_id == "valorant" && m.duration_ms > 0 {
                                         let label = if coord.riot_state == riot_detector::SessionLoopState::Offline {
                                             "Riot Offline"
                                         } else if coord.is_match_waiting_on_server(m.id) {
@@ -455,11 +497,51 @@ fn draw_search_box(ui: &mut Ui, search: &mut String) {
                 ui.add(
                     egui::TextEdit::singleline(search)
                         .frame(egui::Frame::NONE)
-                        .hint_text("Search map, agent, mode…")
+                        .hint_text("Search game, map, mode…")
                         .desired_width(f32::INFINITY),
                 );
             });
         });
+}
+
+fn game_filter_chip(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let fg = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 24.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let bg = if active {
+        ACCENT_CRIMSON_SOFT
+    } else if resp.hovered() {
+        BG_HOVER
+    } else {
+        BG_CARD
+    };
+    let stroke = if active {
+        ACCENT_CRIMSON_BORDER
+    } else {
+        HAIRLINE
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS_CONTROL),
+        Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(
+        Pos2::new(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        fg,
+    );
+    resp.clicked()
 }
 
 fn draw_sidebar_empty(ui: &mut Ui, text: &str) {
