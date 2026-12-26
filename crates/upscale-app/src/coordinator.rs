@@ -553,6 +553,33 @@ impl Coordinator {
         self.server_in_progress_ids.contains(&match_db_id)
     }
 
+    fn sanitize_folder_name(name: &str) -> String {
+        let cleaned: String = name
+            .chars()
+            .map(|c| match c {
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                _ => c,
+            })
+            .collect();
+        let trimmed = cleaned.trim().trim_matches('.');
+        if trimmed.is_empty() {
+            "Other".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    fn game_recordings_dir(&self, game_name: &str) -> PathBuf {
+        self.settings
+            .storage
+            .recordings_dir
+            .join(Self::sanitize_folder_name(game_name))
+    }
+
+    fn game_clips_dir(&self, game_name: &str) -> PathBuf {
+        self.game_recordings_dir(game_name).join("Clips")
+    }
+
     pub fn toggle_manual_recording(&mut self) -> Result<bool> {
         let Some(rec) = &mut self.recorder else {
             return Ok(false);
@@ -595,12 +622,17 @@ impl Coordinator {
                         (id, display, false, Some(fg))
                     }
                 } else {
-                    ("manual".to_string(), "Manual Capture".to_string(), true, None)
+                    ("manual".to_string(), "Manual".to_string(), true, None)
                 };
 
             let stamp = Utc::now().format("%Y%m%d_%H%M%S");
             let file_name = format!("{}_{}.mkv", game_id, stamp);
-            let out_path = self.settings.storage.recordings_dir.join(file_name);
+            let out_path = self
+                .settings
+                .storage
+                .recordings_dir
+                .join(Self::sanitize_folder_name(&game_name))
+                .join(file_name);
             let session = rec.start_recording(
                 &self.settings,
                 &out_path,
@@ -950,7 +982,12 @@ impl Coordinator {
             );
             return;
         };
-        let out_dir = self.settings.storage.recordings_dir.join("Clips");
+        let game_name = match_db_id
+            .and_then(|id| self.matches.iter().find(|m| m.id == id))
+            .map(|m| m.game_name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Valorant".to_string());
+        let out_dir = self.game_clips_dir(&game_name);
         let safe_title: String = title
             .chars()
             .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
@@ -1035,7 +1072,7 @@ impl Coordinator {
             .chars()
             .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
             .collect();
-        let out_path = self.settings.storage.recordings_dir.join("Clips").join(format!(
+        let out_path = self.game_clips_dir(&m.game_name).join(format!(
             "Highlight_{}_{}.mp4",
             safe_map,
             Utc::now().format("%Y%m%d_%H%M%S")
@@ -1156,10 +1193,11 @@ impl Coordinator {
                         && ctx.queue_mode.is_enabled(&self.settings.modes);
                     if should_record && !self.is_recording() {
                         if self.settings.capture_mode == CaptureMode::InstantReplay {
+                            let val_dir = self.game_recordings_dir("Valorant");
                             if let Some(rec) = &mut self.recorder {
                                 match rec.start_replay_buffer(
                                     &self.settings,
-                                    &self.settings.storage.recordings_dir,
+                                    &val_dir,
                                     true,
                                     None,
                                 ) {
@@ -1193,7 +1231,7 @@ impl Coordinator {
                             ctx.map_name.replace(' ', "_"),
                             stamp
                         );
-                        let out_path = self.settings.storage.recordings_dir.join(file_name);
+                        let out_path = self.game_recordings_dir("Valorant").join(file_name);
                         if let Some(rec) = &mut self.recorder {
                             match rec.start_recording(&self.settings, &out_path, true, None) {
                                 Ok(session) => {
@@ -1765,10 +1803,11 @@ impl Coordinator {
                     state.map_name.clone()
                 };
                 if self.settings.capture_mode == CaptureMode::InstantReplay {
+                    let ron_dir = self.game_recordings_dir("Ready or Not");
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_replay_buffer(
                             &self.settings,
-                            &self.settings.storage.recordings_dir,
+                            &ron_dir,
                             false,
                             win.as_ref(),
                         ) {
@@ -1803,7 +1842,7 @@ impl Coordinator {
                         .collect();
                     let stamp = Utc::now().format("%Y%m%d_%H%M%S");
                     let file_name = format!("ready_or_not_{}_{}.mkv", safe_map, stamp);
-                    let out_path = self.settings.storage.recordings_dir.join(file_name);
+                    let out_path = self.game_recordings_dir("Ready or Not").join(file_name);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_recording(&self.settings, &out_path, false, win.as_ref()) {
                             Ok(session) => {
@@ -1967,10 +2006,11 @@ impl Coordinator {
 
             if should_auto && !self.is_recording() && is_new_game {
                 if self.settings.capture_mode == CaptureMode::InstantReplay {
+                    let game_dir = self.game_recordings_dir(&profile.name);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_replay_buffer(
                             &self.settings,
-                            &self.settings.storage.recordings_dir,
+                            &game_dir,
                             false,
                             Some(&win),
                         ) {
@@ -2003,7 +2043,7 @@ impl Coordinator {
                 } else {
                     let stamp = Utc::now().format("%Y%m%d_%H%M%S");
                     let file_name = format!("{}_{}.mkv", profile.id, stamp);
-                    let out_path = self.settings.storage.recordings_dir.join(file_name);
+                    let out_path = self.game_recordings_dir(&profile.name).join(file_name);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_recording(&self.settings, &out_path, false, Some(&win)) {
                             Ok(session) => {
@@ -2343,7 +2383,7 @@ impl Coordinator {
         let lead_in = self.settings.storage.highlight_lead_in_sec;
         let lead_out = self.settings.storage.highlight_lead_out_sec;
         let merge_gap = self.settings.storage.merge_gap_sec;
-        let clips_dir = self.settings.storage.recordings_dir.join("Clips");
+        let clips_dir = self.game_clips_dir(&target.game_name);
 
         let ranges = build_merged_highlight_ranges(
             &combined,
