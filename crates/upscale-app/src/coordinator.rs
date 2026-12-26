@@ -59,6 +59,7 @@ pub enum BackgroundResult {
     ReplaySaved(Result<(PathBuf, i64, String, String, String, String, String), String>),
     DiscordShared(Result<String, String>),
     RonBridgeInstalled(Result<PathBuf, String>),
+    LolLiveState(Option<crate::lol_bridge::LolLiveState>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +117,15 @@ pub struct Coordinator {
     ron_last_dead: bool,
     ron_recording_mission: bool,
     ron_pending_install_dir: Option<PathBuf>,
+    cs2_gsi_state: std::sync::Arc<std::sync::Mutex<Option<crate::cs2_gsi::Cs2LiveState>>>,
+    last_cs2_poll: Option<Instant>,
+    cs2_last_round: i32,
+    cs2_last_round_kills: i32,
+    cs2_last_match_id: Option<i64>,
+    last_lol_poll: Option<Instant>,
+    lol_poll_in_flight: bool,
+    lol_last_event_id: i64,
+    lol_last_match_id: Option<i64>,
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
@@ -216,6 +226,15 @@ impl Coordinator {
             ron_last_dead: false,
             ron_recording_mission: false,
             ron_pending_install_dir: None,
+            cs2_gsi_state: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_cs2_poll: None,
+            cs2_last_round: -1,
+            cs2_last_round_kills: 0,
+            cs2_last_match_id: None,
+            last_lol_poll: None,
+            lol_poll_in_flight: false,
+            lol_last_event_id: -1,
+            lol_last_match_id: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
@@ -248,11 +267,15 @@ impl Coordinator {
         }
 
         if with_desktop_integrations {
+            let cs2_shared = std::sync::Arc::clone(&coord.cs2_gsi_state);
+            crate::cs2_gsi::spawn_cs2_gsi_server(cs2_shared);
             std::thread::spawn(|| {
+                let _ = crate::cs2_gsi::ensure_cs2_gsi_config_installed();
                 crate::player_view::VideoPlayerView::prune_preview_cache(
                     1_500_000_000,
                     7 * 86_400,
                 );
+                crate::thumbnails::ThumbnailCache::prune(150_000_000, 14 * 86_400);
             });
             coord.reload_hotkeys();
             coord.check_for_updates_async();
@@ -371,6 +394,7 @@ impl Coordinator {
             std::thread::spawn(move || {
                 for p in paths {
                     crate::player_view::VideoPlayerView::invalidate_cache_for(&p);
+                    crate::thumbnails::ThumbnailCache::invalidate_for(&p);
                     for attempt in 0..6 {
                         if delete_file_with_mode(&p, move_to_recycle_bin) {
                             break;
@@ -1774,6 +1798,56 @@ impl Coordinator {
                     self.ron_bridge_status = RonBridgeStatus::Error(err.clone());
                     self.banner_message = Some(format!("Ready or Not bridge install failed: {}", err));
                 }
+                BackgroundResult::LolLiveState(opt_state) => {
+                    self.lol_poll_in_flight = false;
+                    if let Some(st) = opt_state
+                        && let Some(db_id) = self.active_match_db_id
+                        && self
+                            .active_game
+                            .as_ref()
+                            .is_some_and(|(gid, _, _)| gid == "league_of_legends")
+                    {
+                        if self.lol_last_match_id != Some(db_id) {
+                            self.lol_last_match_id = Some(db_id);
+                            self.lol_last_event_id = -1;
+                        }
+                        if let Some(mut m) = self.matches.iter().find(|m| m.id == db_id).cloned() {
+                            let mut changed = false;
+                            if !st.champion_name.is_empty() && m.agent_name != st.champion_name {
+                                m.agent_name = st.champion_name.clone();
+                                changed = true;
+                            }
+                            if !st.game_mode.is_empty() && m.map_name != st.game_mode {
+                                m.map_name = st.game_mode.clone();
+                                m.game_mode = st.game_mode.clone();
+                                changed = true;
+                            }
+                            if m.kills != st.kills || m.deaths != st.deaths || m.assists != st.assists {
+                                m.kills = st.kills;
+                                m.deaths = st.deaths;
+                                m.assists = st.assists;
+                                changed = true;
+                            }
+                            if changed {
+                                let _ = self.db.update_match_summary(&m);
+                                if let Some(slot) = self.matches.iter_mut().find(|x| x.id == db_id) {
+                                    *slot = m;
+                                }
+                            }
+                        }
+                        for ev in st.events {
+                            if ev.event_id > self.lol_last_event_id {
+                                self.lol_last_event_id = ev.event_id;
+                                let detail = if st.champion_name.is_empty() {
+                                    st.game_mode.clone()
+                                } else {
+                                    format!("{} · {}", st.champion_name, st.game_mode)
+                                };
+                                self.pin_live_highlight(ev.kind, &ev.label, &detail);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1830,6 +1904,40 @@ impl Coordinator {
             self.poll_ron_mission_state(&mut cmd);
         }
 
+        // 1.5s League of Legends Live Client Data API (:2999) async poll (0% CPU when not playing LoL)
+        if self
+            .active_game
+            .as_ref()
+            .is_some_and(|(gid, _, _)| gid == "league_of_legends")
+            && self.is_recording()
+            && !self.lol_poll_in_flight
+            && self
+                .last_lol_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1500))
+        {
+            self.last_lol_poll = Some(Instant::now());
+            self.lol_poll_in_flight = true;
+            let tx = self.bg_tx.clone();
+            std::thread::spawn(move || {
+                let st = crate::lol_bridge::fetch_live_state();
+                let _ = tx.send(BackgroundResult::LolLiveState(st));
+            });
+        }
+
+        // 1.0s CS2 Valve GSI live telemetry poll (0% CPU when not playing CS2)
+        if self
+            .active_game
+            .as_ref()
+            .is_some_and(|(gid, _, _)| gid == "cs2")
+            && self.is_recording()
+            && self
+                .last_cs2_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1000))
+        {
+            self.last_cs2_poll = Some(Instant::now());
+            self.poll_cs2_gsi_state();
+        }
+
         if self.is_recording() {
             if self
                 .last_hud_update
@@ -1851,6 +1959,90 @@ impl Coordinator {
         }
 
         cmd
+    }
+
+    fn poll_cs2_gsi_state(&mut self) {
+        let state = match self.cs2_gsi_state.lock() {
+            Ok(g) => g.clone(),
+            Err(_) => None,
+        };
+        let Some(st) = state else {
+            return;
+        };
+        if st.updated_at.elapsed() > Duration::from_secs(20) {
+            return;
+        }
+        let Some(db_id) = self.active_match_db_id else {
+            return;
+        };
+        if self.cs2_last_match_id != Some(db_id) {
+            self.cs2_last_match_id = Some(db_id);
+            self.cs2_last_round = st.round;
+            self.cs2_last_round_kills = st.round_kills;
+        }
+
+        if let Some(mut m) = self.matches.iter().find(|m| m.id == db_id).cloned() {
+            let score = format!("{}-{}", st.score_ct, st.score_t);
+            let mut changed = false;
+            if !st.map_name.is_empty() && m.map_name != st.map_name {
+                m.map_name = st.map_name.clone();
+                changed = true;
+            }
+            if !st.mode.is_empty() && m.game_mode != st.mode {
+                m.game_mode = st.mode.clone();
+                changed = true;
+            }
+            if m.score_display != score {
+                m.score_display = score;
+                changed = true;
+            }
+            if m.kills != st.kills || m.deaths != st.deaths || m.assists != st.assists {
+                m.kills = st.kills;
+                m.deaths = st.deaths;
+                m.assists = st.assists;
+                changed = true;
+            }
+            if changed {
+                let _ = self.db.update_match_summary(&m);
+                if let Some(slot) = self.matches.iter_mut().find(|x| x.id == db_id) {
+                    *slot = m;
+                }
+            }
+        }
+
+        if st.phase == "live" && st.round > self.cs2_last_round {
+            self.cs2_last_round = st.round;
+            self.cs2_last_round_kills = 0;
+            self.pin_live_highlight(
+                HighlightKind::RoundStart,
+                &format!("Round {}", st.round + 1),
+                &format!("{} · {}-{}", st.map_name, st.score_ct, st.score_t),
+            );
+        }
+
+        if st.round_kills > self.cs2_last_round_kills {
+            let rk = st.round_kills;
+            self.cs2_last_round_kills = rk;
+            let (kind, label) = match rk {
+                5.. => (HighlightKind::Ace, "ACE (5K)"),
+                4 => (HighlightKind::MultiKill4, "4K"),
+                3 => (HighlightKind::MultiKill3, "3K"),
+                2 => (HighlightKind::MultiKill2, "2K"),
+                _ => (
+                    HighlightKind::Kill,
+                    if st.round_killhs > 0 {
+                        "Headshot Kill"
+                    } else {
+                        "Kill"
+                    },
+                ),
+            };
+            self.pin_live_highlight(
+                kind,
+                label,
+                &format!("{} · Round {}", st.map_name, st.round + 1),
+            );
+        }
     }
 
     fn poll_ron_mission_state(&mut self, cmd: &mut UiCommand) {
@@ -1880,11 +2072,12 @@ impl Coordinator {
                 } else {
                     state.map_name.clone()
                 };
-                if self.settings.capture_mode == CaptureMode::InstantReplay {
+                let ron_settings = self.settings.effective_for_game("ready_or_not");
+                if ron_settings.capture_mode == CaptureMode::InstantReplay {
                     let ron_dir = self.game_recordings_dir("Ready or Not");
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_replay_buffer(
-                            &self.settings,
+                            &ron_settings,
                             &ron_dir,
                             false,
                             win.as_ref(),
@@ -1922,7 +2115,7 @@ impl Coordinator {
                     let file_name = format!("ready_or_not_{}_{}.mkv", safe_map, stamp);
                     let out_path = self.game_recordings_dir("Ready or Not").join(file_name);
                     if let Some(rec) = &mut self.recorder {
-                        match rec.start_recording(&self.settings, &out_path, false, win.as_ref()) {
+                        match rec.start_recording(&ron_settings, &out_path, false, win.as_ref()) {
                             Ok(session) => {
                                 let encoder_label =
                                     crate::theme::friendly_encoder_name(&session.encoder_id)
@@ -2112,11 +2305,12 @@ impl Coordinator {
                 && self.settings.capture_mode != CaptureMode::Manual;
 
             if should_auto && !self.is_recording() && is_new_game {
-                if self.settings.capture_mode == CaptureMode::InstantReplay {
+                let eff_settings = self.settings.effective_for_game(&profile.id);
+                if eff_settings.capture_mode == CaptureMode::InstantReplay {
                     let game_dir = self.game_recordings_dir(&profile.name);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_replay_buffer(
-                            &self.settings,
+                            &eff_settings,
                             &game_dir,
                             false,
                             Some(&win),
@@ -2152,7 +2346,7 @@ impl Coordinator {
                     let file_name = format!("{}_{}.mkv", profile.id, stamp);
                     let out_path = self.game_recordings_dir(&profile.name).join(file_name);
                     if let Some(rec) = &mut self.recorder {
-                        match rec.start_recording(&self.settings, &out_path, false, Some(&win)) {
+                        match rec.start_recording(&eff_settings, &out_path, false, Some(&win)) {
                             Ok(session) => {
                                 let encoder_label =
                                     crate::theme::friendly_encoder_name(&session.encoder_id)
@@ -2314,6 +2508,7 @@ impl Coordinator {
         {
             for p in removed {
                 crate::player_view::VideoPlayerView::invalidate_cache_for(&p);
+                crate::thumbnails::ThumbnailCache::invalidate_for(&p);
             }
         }
         self.refresh_library();
@@ -2712,6 +2907,15 @@ impl Coordinator {
             ron_last_dead: false,
             ron_recording_mission: false,
             ron_pending_install_dir: None,
+            cs2_gsi_state: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_cs2_poll: None,
+            cs2_last_round: -1,
+            cs2_last_round_kills: 0,
+            cs2_last_match_id: None,
+            last_lol_poll: None,
+            lol_poll_in_flight: false,
+            lol_last_event_id: -1,
+            lol_last_match_id: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),

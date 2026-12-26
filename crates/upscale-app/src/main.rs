@@ -4,12 +4,15 @@
 pub static NvOptimusEnablement: u32 = 1;
 
 mod coordinator;
+mod cs2_gsi;
 mod discord_rpc;
+mod lol_bridge;
 mod player_view;
 mod ron_bridge;
 mod share;
 mod single_instance;
 mod theme;
+mod thumbnails;
 mod ui;
 mod updater;
 

@@ -16,6 +16,7 @@ use crate::theme::{
     ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, RADIUS_CARD,
     TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
 };
+use crate::thumbnails::ThumbnailCache;
 use crate::ui::library::draw_library_panel;
 use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
 use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
@@ -51,6 +52,7 @@ pub enum SelectedMedia {
 pub struct UpscaleApp {
     coord: Coordinator,
     player: VideoPlayerView,
+    thumbnails: ThumbnailCache,
     active_tab: AppTab,
     filter: LibraryFilter,
     search: String,
@@ -93,6 +95,7 @@ impl UpscaleApp {
         Self {
             coord,
             player: VideoPlayerView::new(),
+            thumbnails: ThumbnailCache::new(),
             active_tab: AppTab::Library,
             filter: LibraryFilter::Matches,
             search: String::new(),
@@ -226,10 +229,12 @@ impl eframe::App for UpscaleApp {
             return;
         }
 
+        self.thumbnails.poll(ui.ctx());
         render_main_layout(
             ui,
             &mut self.coord,
             &mut self.player,
+            &mut self.thumbnails,
             &mut self.active_tab,
             &mut self.filter,
             &mut self.search,
@@ -260,6 +265,7 @@ fn render_main_layout(
     ui: &mut egui::Ui,
     coord: &mut Coordinator,
     player: &mut VideoPlayerView,
+    thumbs: &mut ThumbnailCache,
     active_tab: &mut AppTab,
     filter: &mut LibraryFilter,
     search: &mut String,
@@ -295,7 +301,7 @@ fn render_main_layout(
                     )
                     .show(ui, |ui| {
                         let mut changed = false;
-                        draw_library_panel(ui, coord, filter, search, selected, &mut changed);
+                        draw_library_panel(ui, coord, thumbs, filter, search, selected, &mut changed);
                         if changed {
                             player.unload();
                         }
@@ -309,6 +315,7 @@ fn render_main_layout(
                         ui,
                         coord,
                         player,
+                        thumbs,
                         selected,
                         filter,
                         timeline,
@@ -344,9 +351,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Ready or Not Bridge v3 (Verified UE5 Telemetry): fixed Evidence Collected & Mission Objectives detection using verified ScoringManager and GameState.MissionObjectives reflection (CDO-safe, works in Solo & Co-op, self-only filtering)",
-                "Preview Cache & Storage Optimization: fixed preview MKV cache leak on delete/quota eviction, added automatic background cache pruning (1.5 GB / 7-day cap), instant storage gauge updates, and empty game folder cleanup",
-                "Frame-Accurate Editing Shortcuts: Comma/Period now step frame-by-frame (33ms, auto-pause), Shift+Left/Right fine-seek 1s, and Home/End jump straight to Trim In/Out points",
+                "Library Video Thumbnails & YouTube-Style Hover Scrubbing: crisp 16:9 thumbnails on every Match and Clip card plus a floating 160x90 frame preview when hovering the Timeline scrubber",
+                "Playback Speed Control: cycle 0.25x / 0.5x / 1x / 1.5x / 2x directly inside the video player bar (right-click to reset to 1x)",
+                "Per-Game Video Profiles: customize Resolution, FPS, and 4:3 Stretch independently for each game in Settings -> Games",
+                "League of Legends & Counter-Strike 2 Deep Integration: official Riot Live Client API (:2999) and Valve GSI (VAC-safe) automatically tag Map/Champion, K/D/A, Score, and pin live Kills, Multi-Kills, Pentakill/Ace, Baron/Dragon, and Rounds onto the APM timeline",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -538,11 +546,13 @@ mod tests {
             egui::Pos2::ZERO,
             egui::vec2(1280.0, 760.0),
         ));
+        let mut thumbs = ThumbnailCache::new();
         let mut out = ctx.run_ui(raw, |ui| {
             render_main_layout(
                 ui,
                 coord,
                 player,
+                &mut thumbs,
                 active_tab,
                 filter,
                 search,
