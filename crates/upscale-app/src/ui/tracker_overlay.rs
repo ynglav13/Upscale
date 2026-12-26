@@ -330,21 +330,19 @@ fn compute_tab_layout(vp: GameViewport) -> (i32, i32, f32, i32, i32) {
     let is_narrow = aspect < 1.48; // 4:3 (1.333), 5:4 (1.25)
 
     let target_w = if is_narrow {
-        ((vp.w as f32) * 0.92).round() as i32
+        ((vp.w as f32) * 0.78).round() as i32
     } else {
-        // On ultrawide (21:9+), anchor width relative to a 16:9 inner region so the bar stays
-        // aligned directly beneath Valorant's centered scoreboard.
         let logical_w = vp.w.min(((vp.h as f32) * 1.78).round() as i32);
-        ((logical_w as f32) * 0.68).round() as i32
+        ((logical_w as f32) * 0.56).round() as i32
     };
 
-    let bar_w = target_w.clamp(480, 1440).min((vp.w - 16).max(320));
-    let scale = (bar_w as f32 / BASE_TAB_W).clamp(0.52, 1.50);
-    let bar_h = (BASE_TAB_H * scale).round().clamp(80.0, 196.0) as i32;
+    let bar_w = target_w.clamp(440, 960).min((vp.w - 20).max(320));
+    let scale = (bar_w as f32 / BASE_TAB_W).clamp(0.55, 1.15);
+    let bar_h = (114.0 * scale).round().clamp(76.0, 126.0) as i32;
 
     let pos_x = vp.x + ((vp.w - bar_w) / 2).max(4);
     let bottom_hud_margin = ((vp.h as f32) * 0.082).round() as i32;
-    let dock_ratio = if is_narrow { 0.695 } else { 0.665 };
+    let dock_ratio = if is_narrow { 0.71 } else { 0.68 };
     let desired_y = vp.y + ((vp.h as f32) * dock_ratio).round() as i32;
     let max_y = vp.y + vp.h - bar_h - bottom_hud_margin;
     let pos_y = desired_y.min(max_y).max(vp.y + 16);
@@ -1273,100 +1271,36 @@ fn paint_tab_docked_overlay(
     const CRIMSON: (u8, u8, u8) = (255, 76, 92);
     const GOLD: (u8, u8, u8) = (245, 192, 74);
 
-    let hdr_h = sc(38.0, scale).clamp(24, h_i32 / 2);
-    let accent_w = sc(4.0, scale).max(2);
-    let compact_hdr = w_i32 < 700;
+    let hdr_h = sc(30.0, scale).clamp(22, h_i32 / 2);
 
-    // ── Top Header Strip ────────────────────────────────────────────────────
-    canvas.fill_rect(2, 2, w_i32 - 2, hdr_h, (19, 23, 33), 238);
-    canvas.fill_rect(2, 2, 2 + accent_w, hdr_h, CRIMSON, 255);
-    canvas.fill_rect(2, hdr_h, w_i32 - 2, hdr_h + 1, (255, 255, 255), 26);
+    // Clean sleek header strip (no clunky side stripe or redundant tutorial badges)
+    canvas.fill_rect(2, 2, w_i32 - 2, hdr_h, (18, 22, 31), 232);
+    canvas.fill_rect(2, hdr_h, w_i32 - 2, hdr_h + 1, (255, 255, 255), 22);
 
-    let pad_x = sc(12.0, scale).max(6);
-    let mut cursor_x = pad_x + accent_w;
+    let pad_x = sc(12.0, scale).max(8);
+    let mut cursor_x = pad_x;
 
-    // Brand / title (shorten on tight 4:3 screens so score & stats never collide)
-    let brand_txt = if compact_hdr { "UPSCALE" } else { "UPSCALE TRACKER" };
-    let brand_w = if compact_hdr {
-        sc(76.0, scale).max(52)
-    } else {
-        sc(150.0, scale)
-    };
-    canvas.draw_text(
-        cursor_x,
-        2,
-        cursor_x + brand_w,
-        hdr_h,
-        fonts.section,
-        brand_txt,
-        (246, 248, 255),
-        DT_LEFT,
-    );
-    cursor_x += brand_w + sc(6.0, scale);
-
-    // Map · Queue (truncated gracefully on narrow widths)
-    let map_w = if compact_hdr {
-        sc(110.0, scale).max(68)
-    } else {
-        sc(175.0, scale)
-    };
-    let match_meta = if compact_hdr {
-        snap.map_name.to_uppercase()
-    } else {
-        format!("{}  ·  {}", snap.map_name.to_uppercase(), snap.queue_mode)
-    };
+    // Map name (compact, never truncated)
+    let map_txt = snap.map_name.to_uppercase();
+    let map_w = sc(86.0, scale).max(60);
     canvas.draw_text(
         cursor_x,
         2,
         cursor_x + map_w,
         hdr_h,
-        fonts.compact_bold,
-        &match_meta,
-        (158, 168, 190),
+        fonts.section,
+        &map_txt,
+        (244, 246, 252),
         DT_LEFT,
     );
-    cursor_x += map_w + sc(8.0, scale);
+    cursor_x += map_w + sc(4.0, scale);
 
-    // Right-side badge [HOLD TAB] reserved first so center stats never overlap
-    let badge_w = sc(74.0, scale).max(52);
-    let badge_r = w_i32 - sc(12.0, scale).max(6);
-    let badge_l = badge_r - badge_w;
-    let badge_pad_y = sc(7.0, scale).max(4);
-    canvas.fill_rect(badge_l, badge_pad_y, badge_r, hdr_h - badge_pad_y, (34, 40, 56), 240);
-    canvas.draw_text(
-        badge_l,
-        badge_pad_y,
-        badge_r,
-        hdr_h - badge_pad_y,
-        fonts.col_hdr,
-        "HOLD TAB",
-        (188, 198, 218),
-        DT_CENTER,
-    );
-
-    let right_limit = if compact_hdr {
-        badge_l - sc(6.0, scale)
-    } else {
-        let hint_w = sc(78.0, scale);
-        let hint_r = badge_l - sc(6.0, scale);
-        let hint_l = hint_r - hint_w;
-        canvas.draw_text(
-            hint_l,
-            2,
-            hint_r,
-            hdr_h,
-            fonts.col_hdr,
-            "Alt+T Ranks",
-            (132, 142, 164),
-            DT_RIGHT,
-        );
-        hint_l - sc(6.0, scale)
-    };
+    let right_limit = w_i32 - pad_x;
 
     if snap.phase == LiveMatchPhase::InGame {
         // Live Score Pill: [ 9 : 6 ]
-        let score_w = sc(76.0, scale).max(54);
-        let score_pad_y = sc(6.0, scale).max(3);
+        let score_w = sc(68.0, scale).max(48);
+        let score_pad_y = sc(4.0, scale).max(3);
         canvas.fill_rect(
             cursor_x,
             score_pad_y,
@@ -1376,7 +1310,7 @@ fn paint_tab_docked_overlay(
             245,
         );
         let half_s = score_w / 2;
-        let colon_w = sc(12.0, scale).max(8);
+        let colon_w = sc(10.0, scale).max(7);
         canvas.draw_text(
             cursor_x + 2,
             score_pad_y,
@@ -1413,17 +1347,13 @@ fn paint_tab_docked_overlay(
         let cur_round = snap.current_round();
         let rd_label = if cur_round > 24 {
             format!("OT R{}", cur_round)
-        } else if compact_hdr {
-            format!("R{}", cur_round)
         } else {
-            format!("ROUND {}", cur_round)
+            format!("R{}", cur_round)
         };
         let rd_w = if cur_round > 24 {
-            sc(66.0, scale).max(46)
-        } else if compact_hdr {
-            sc(36.0, scale).max(26)
+            sc(54.0, scale).max(40)
         } else {
-            sc(70.0, scale)
+            sc(34.0, scale).max(26)
         };
         if cursor_x + rd_w <= right_limit {
             canvas.draw_text(
@@ -1433,15 +1363,15 @@ fn paint_tab_docked_overlay(
                 hdr_h,
                 fonts.compact_mono,
                 &rd_label,
-                if cur_round > 24 { GOLD } else { (230, 236, 248) },
+                if cur_round > 24 { GOLD } else { (226, 232, 245) },
                 DT_LEFT,
             );
             cursor_x += rd_w + sc(4.0, scale);
         }
 
-        // ATK / DEF side badge
+        // ATK / DEF side pill
         if let Some(is_atk) = snap.is_ally_attacking_round(cur_round) {
-            let side_w = sc(38.0, scale).max(28);
+            let side_w = sc(36.0, scale).max(28);
             if cursor_x + side_w <= right_limit {
                 let (side_txt, side_rgb) = if is_atk {
                     ("ATK", CRIMSON)
@@ -1450,17 +1380,17 @@ fn paint_tab_docked_overlay(
                 };
                 canvas.fill_rect(
                     cursor_x,
-                    sc(8.0, scale).max(4),
+                    sc(5.0, scale).max(3),
                     cursor_x + side_w,
-                    hdr_h - sc(6.0, scale).max(4),
+                    hdr_h - sc(5.0, scale).max(3),
                     side_rgb,
-                    42,
+                    40,
                 );
                 canvas.draw_text(
                     cursor_x,
-                    sc(8.0, scale).max(4),
+                    sc(5.0, scale).max(3),
                     cursor_x + side_w,
-                    hdr_h - sc(6.0, scale).max(4),
+                    hdr_h - sc(5.0, scale).max(3),
                     fonts.col_hdr,
                     side_txt,
                     side_rgb,
@@ -1470,29 +1400,25 @@ fn paint_tab_docked_overlay(
             }
         }
 
-        // Half Scores (+ OT score when past R24)
+        // Compact Half Scores (+ OT) with full room so it never truncates
         let (h1_a, h1_e) = snap.first_half_score();
         let (h2_a, h2_e) = snap.second_half_score();
         let (ot_a, ot_e) = snap.overtime_score();
         let half_txt = if cur_round > 24 || ot_a > 0 || ot_e > 0 {
-            if compact_hdr {
-                format!("OT {}-{}", ot_a, ot_e)
-            } else {
-                format!("1H {}-{} · 2H {}-{} · OT {}-{}", h1_a, h1_e, h2_a, h2_e, ot_a, ot_e)
-            }
+            format!("1H {}-{} · 2H {}-{} · OT {}-{}", h1_a, h1_e, h2_a, h2_e, ot_a, ot_e)
         } else if cur_round > 12 {
-            format!("1H {}-{}  ·  2H {}-{}", h1_a, h1_e, h2_a, h2_e)
+            format!("1H {}-{} · 2H {}-{}", h1_a, h1_e, h2_a, h2_e)
         } else {
-            format!("1ST HALF  {}-{}", h1_a, h1_e)
+            format!("1H {}-{}", h1_a, h1_e)
         };
         let remain = right_limit - cursor_x;
-        let streak_w = sc(76.0, scale).max(52);
-        let half_max_w = if remain > sc(140.0, scale) + streak_w {
+        let streak_w = sc(64.0, scale).max(46);
+        let half_max_w = if remain > sc(120.0, scale) + streak_w {
             remain - streak_w - sc(6.0, scale)
         } else {
             remain
         };
-        if half_max_w >= sc(60.0, scale) {
+        if half_max_w >= sc(56.0, scale) {
             canvas.draw_text(
                 cursor_x,
                 2,
