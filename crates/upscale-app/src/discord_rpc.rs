@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 const OPCODE_HANDSHAKE: u32 = 0;
 const OPCODE_FRAME: u32 = 1;
 const OPCODE_CLOSE: u32 = 2;
+const OPCODE_PING: u32 = 3;
+const OPCODE_PONG: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcButton {
@@ -169,16 +171,33 @@ fn write_and_drain(pipe: &mut File, opcode: u32, payload: &str) -> bool {
     if pipe.write_all(&frame).is_err() || pipe.flush().is_err() {
         return false;
     }
-    let mut header = [0u8; 8];
-    if pipe.read_exact(&mut header).is_err() {
-        return false;
+    for _ in 0..4 {
+        let mut header = [0u8; 8];
+        if pipe.read_exact(&mut header).is_err() {
+            return false;
+        }
+        let resp_op = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        if len > 1024 * 1024 {
+            return false;
+        }
+        let mut body = vec![0u8; len];
+        if pipe.read_exact(&mut body).is_err() {
+            return false;
+        }
+        if resp_op == OPCODE_PING {
+            let pong = encode_ipc_frame(OPCODE_PONG, &String::from_utf8_lossy(&body));
+            if pipe.write_all(&pong).is_err() || pipe.flush().is_err() {
+                return false;
+            }
+            continue;
+        }
+        if resp_op == OPCODE_CLOSE {
+            return false;
+        }
+        return true;
     }
-    let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    if len > 1024 * 1024 {
-        return false;
-    }
-    let mut body = vec![0u8; len];
-    pipe.read_exact(&mut body).is_ok()
+    false
 }
 
 fn connect_and_handshake(client_id: &str) -> Option<File> {
@@ -210,16 +229,19 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
     let pid = std::process::id();
     let mut pipe: Option<File> = None;
     let mut connected_client_id = String::new();
-    let mut pending: Option<(String, RpcActivity)> = None;
+    let mut current: Option<(String, RpcActivity)> = None;
+    let mut dirty = false;
     let mut last_attempt: Option<Instant> = None;
+    let mut last_ping: Option<Instant> = None;
     let mut nonce: u64 = 0;
 
     let apply_cmd = |cmd: RpcCommand,
-                         pipe: &mut Option<File>,
-                         connected_client_id: &mut String,
-                         pending: &mut Option<(String, RpcActivity)>,
-                         last_attempt: &mut Option<Instant>,
-                         nonce: &mut u64|
+                     pipe: &mut Option<File>,
+                     connected_client_id: &mut String,
+                     current: &mut Option<(String, RpcActivity)>,
+                     dirty: &mut bool,
+                     last_attempt: &mut Option<Instant>,
+                     nonce: &mut u64|
      -> bool {
         match cmd {
             RpcCommand::Update {
@@ -228,7 +250,8 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
                 activity,
             } => {
                 if !enabled || client_id.is_empty() {
-                    *pending = None;
+                    *current = None;
+                    *dirty = false;
                     close_pipe(pipe, pid, nonce);
                     connected_client_id.clear();
                 } else {
@@ -237,7 +260,8 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
                         connected_client_id.clear();
                         *last_attempt = None;
                     }
-                    *pending = Some((client_id, activity));
+                    *current = Some((client_id, activity));
+                    *dirty = true;
                 }
                 true
             }
@@ -249,11 +273,10 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
     };
 
     loop {
-        // Sleep completely when nothing is pending; otherwise wait until next 10s reconnect window
-        let recv_res = if pending.is_none() {
+        let recv_res = if current.is_none() {
             rx.recv()
                 .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
-        } else {
+        } else if pipe.is_none() {
             let wait = last_attempt
                 .map(|t| Duration::from_secs(10).saturating_sub(t.elapsed()))
                 .unwrap_or(Duration::ZERO);
@@ -262,6 +285,14 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
             } else {
                 rx.recv_timeout(wait)
             }
+        } else if dirty {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        } else {
+            // Keep IPC pipe alive continuously with a lightweight ping every 15s (0% CPU)
+            let wait = last_ping
+                .map(|t| Duration::from_secs(15).saturating_sub(t.elapsed()))
+                .unwrap_or(Duration::from_secs(15));
+            rx.recv_timeout(wait)
         };
 
         match recv_res {
@@ -270,13 +301,13 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
                     cmd,
                     &mut pipe,
                     &mut connected_client_id,
-                    &mut pending,
+                    &mut current,
+                    &mut dirty,
                     &mut last_attempt,
                     &mut nonce,
                 ) {
                     break;
                 }
-                // Coalesce any newer queued updates before talking to Discord
                 loop {
                     match rx.try_recv() {
                         Ok(newer) => {
@@ -284,7 +315,8 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
                                 newer,
                                 &mut pipe,
                                 &mut connected_client_id,
-                                &mut pending,
+                                &mut current,
+                                &mut dirty,
                                 &mut last_attempt,
                                 &mut nonce,
                             ) {
@@ -306,27 +338,61 @@ fn rpc_worker_loop(rx: Receiver<RpcCommand>) {
             }
         }
 
-        if let Some((client_id, activity)) = &pending {
-            if pipe.is_none()
-                && last_attempt.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
-            {
-                last_attempt = Some(Instant::now());
-                if let Some(p) = connect_and_handshake(client_id) {
-                    connected_client_id = client_id.clone();
-                    pipe = Some(p);
-                }
-            }
+        let Some((client_id, activity)) = current.clone() else {
+            continue;
+        };
 
-            if let Some(p) = pipe.as_mut() {
-                nonce += 1;
-                let payload = build_set_activity_payload(pid, activity, &nonce.to_string());
-                if write_and_drain(p, OPCODE_FRAME, &payload) {
-                    pending = None;
-                } else {
-                    pipe = None;
-                    connected_client_id.clear();
-                    last_attempt = Some(Instant::now());
+        // Periodic keep-alive ping when connected and idle
+        if !dirty
+            && let Some(p) = pipe.as_mut()
+            && last_ping.is_none_or(|t| t.elapsed() >= Duration::from_secs(15))
+        {
+            if write_and_drain(p, OPCODE_PING, "{}") {
+                last_ping = Some(Instant::now());
+            } else {
+                // Pipe dropped by Discord: immediately reconnect & re-push activity
+                pipe = None;
+                connected_client_id.clear();
+                last_attempt = None;
+                dirty = true;
+            }
+        }
+
+        if pipe.is_none()
+            && last_attempt.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+        {
+            last_attempt = Some(Instant::now());
+            if let Some(p) = connect_and_handshake(&client_id) {
+                connected_client_id = client_id.clone();
+                pipe = Some(p);
+                last_ping = Some(Instant::now());
+                dirty = true;
+            }
+        }
+
+        if dirty && let Some(p) = pipe.as_mut() {
+            nonce += 1;
+            let payload = build_set_activity_payload(pid, &activity, &nonce.to_string());
+            if write_and_drain(p, OPCODE_FRAME, &payload) {
+                dirty = false;
+                last_ping = Some(Instant::now());
+            } else {
+                // Retry once immediately before backing off so RPC doesn't flicker off for 10s
+                pipe = None;
+                connected_client_id.clear();
+                if let Some(mut fresh) = connect_and_handshake(&client_id) {
+                    nonce += 1;
+                    let retry_payload =
+                        build_set_activity_payload(pid, &activity, &nonce.to_string());
+                    if write_and_drain(&mut fresh, OPCODE_FRAME, &retry_payload) {
+                        connected_client_id = client_id;
+                        pipe = Some(fresh);
+                        dirty = false;
+                        last_ping = Some(Instant::now());
+                        continue;
+                    }
                 }
+                last_attempt = Some(Instant::now());
             }
         }
     }

@@ -25,6 +25,7 @@ pub enum DragTarget {
     Playhead,
     TrimIn,
     TrimOut,
+    TrimBand { grab_offset_ms: i64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1045,21 +1046,21 @@ fn draw_custom_scrubber(
     let track_right = rect.right() - pad_x;
     let track_w = (track_right - track_left).max(1.0);
 
-    // Scroll wheel zooms timeline (1x..8x) around cursor position
+    // Gentle proportional scroll-wheel zoom (1x..8x) around cursor position
     if resp.hovered() {
         let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll_y.abs() > 1.0 {
-            let factor = if scroll_y > 0.0 { 1.25 } else { 0.8 };
+        if scroll_y.abs() > 0.5 {
+            let factor = (scroll_y * 0.0022).exp().clamp(0.90, 1.12);
             let old_zoom = tl.zoom_level;
             let new_zoom = (old_zoom * factor).clamp(1.0, 8.0);
-            if (new_zoom - old_zoom).abs() > 0.01 {
+            if (new_zoom - old_zoom).abs() > 0.005 {
                 if let Some(hp) = resp.hover_pos() {
                     let (vs, ve) = tl.visible_range_ms(duration_ms);
                     let ratio = ((hp.x - track_left) / track_w).clamp(0.0, 1.0);
                     let focus_ms = vs as f32 + ratio * (ve - vs) as f32;
                     tl.zoom_center_ratio = (focus_ms / duration_ms.max(1_000) as f32).clamp(0.0, 1.0);
                 }
-                tl.zoom_level = if new_zoom < 1.05 { 1.0 } else { new_zoom };
+                tl.zoom_level = if new_zoom < 1.03 { 1.0 } else { new_zoom };
             }
         }
     }
@@ -1369,6 +1370,14 @@ fn draw_custom_scrubber(
                 tl.trim_out_ms = (ev.video_offset_ms + 1_500)
                     .min(duration_ms)
                     .max(tl.trim_in_ms + 500);
+            } else if resp.drag_started()
+                && pointer.x > in_x + 12.0
+                && pointer.x < out_x - 12.0
+            {
+                tl.drag_target = DragTarget::TrimBand {
+                    grab_offset_ms: x_to_ms(pointer.x) - tl.trim_in_ms,
+                };
+                tl.previewing_trim = false;
             } else {
                 tl.drag_target = DragTarget::Playhead;
                 tl.previewing_trim = false;
@@ -1408,6 +1417,22 @@ fn draw_custom_scrubber(
                     tl.last_drag_seek = Some(Instant::now());
                 }
             }
+            DragTarget::TrimBand { grab_offset_ms } => {
+                let len = (tl.trim_out_ms - tl.trim_in_ms).max(500);
+                let new_in = (ms - grab_offset_ms).clamp(0, (duration_ms - len).max(0));
+                tl.trim_in_ms = new_in;
+                tl.trim_out_ms = (new_in + len).min(duration_ms);
+                if player.is_playing() {
+                    player.toggle_play_pause();
+                }
+                if tl
+                    .last_drag_seek
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(45))
+                {
+                    player.seek_ms(tl.trim_in_ms);
+                    tl.last_drag_seek = Some(Instant::now());
+                }
+            }
             DragTarget::Playhead => {
                 player.seek_ms(ms);
             }
@@ -1417,14 +1442,16 @@ fn draw_custom_scrubber(
 
     if resp.drag_stopped() {
         match tl.drag_target {
-            DragTarget::TrimIn => player.seek_ms(tl.trim_in_ms),
+            DragTarget::TrimIn | DragTarget::TrimBand { .. } => player.seek_ms(tl.trim_in_ms),
             DragTarget::TrimOut => player.seek_ms(tl.trim_out_ms),
             DragTarget::Playhead | DragTarget::None => {}
         }
         tl.drag_target = DragTarget::None;
     }
 
-    if let Some(hover) = resp.hover_pos() {
+    if matches!(tl.drag_target, DragTarget::TrimBand { .. }) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if let Some(hover) = resp.hover_pos() {
         if let Some(zb) = zoom_badge_rect
             && zb.contains(hover)
         {
@@ -1444,6 +1471,13 @@ fn draw_custom_scrubber(
                 format!("{} · {}\n{}", ev.title, format_ms(ev.video_offset_ms), ev.detail)
             };
             resp.on_hover_text(tip);
+        } else if hover.x > in_x + 12.0 && hover.x < out_x - 12.0 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            resp.on_hover_text(format!(
+                "Drag to move clip ({} – {})",
+                format_ms_tenths(tl.trim_in_ms),
+                format_ms_tenths(tl.trim_out_ms)
+            ));
         }
     }
 }
