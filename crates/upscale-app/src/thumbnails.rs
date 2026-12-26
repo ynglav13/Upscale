@@ -30,16 +30,20 @@ struct ThumbResult {
     image: Option<ColorImage>,
 }
 
+const MAX_CARD_TEXTURES: usize = 80;
+const MAX_STRIP_TEXTURES: usize = 4;
+
 enum Slot {
     Pending,
-    Ready(TextureHandle),
+    Ready { tex: TextureHandle, last_used: u64 },
     Failed,
 }
 
 /// Asynchronous, single-worker thumbnail & hover-strip cache for Library cards and Timeline scrubbing.
-/// Uses 0% CPU when idle; never blocks the UI thread and never spawns unbounded FFmpeg processes.
+/// Uses 0% CPU when idle; bounds GPU VRAM via LRU eviction and never blocks the UI thread.
 pub struct ThumbnailCache {
     slots: HashMap<(PathBuf, ThumbKind), Slot>,
+    access_tick: u64,
     job_tx: Sender<ThumbJob>,
     res_rx: Receiver<ThumbResult>,
 }
@@ -70,6 +74,7 @@ impl ThumbnailCache {
 
         Self {
             slots: HashMap::new(),
+            access_tick: 0,
             job_tx,
             res_rx,
         }
@@ -81,13 +86,22 @@ impl ThumbnailCache {
         while let Ok(res) = self.res_rx.try_recv() {
             match res.image {
                 Some(color_img) => {
+                    let kind = res.key.1;
                     let name = format!(
                         "thumb_{}_{}",
-                        if res.key.1 == ThumbKind::Card { "card" } else { "strip" },
+                        if kind == ThumbKind::Card { "card" } else { "strip" },
                         res.key.0.file_name().and_then(|n| n.to_str()).unwrap_or("vid")
                     );
                     let tex = ctx.load_texture(name, color_img, TextureOptions::LINEAR);
-                    self.slots.insert(res.key, Slot::Ready(tex));
+                    self.access_tick = self.access_tick.wrapping_add(1);
+                    self.slots.insert(
+                        res.key,
+                        Slot::Ready {
+                            tex,
+                            last_used: self.access_tick,
+                        },
+                    );
+                    self.evict_lru(kind);
                     updated = true;
                 }
                 None => {
@@ -97,6 +111,29 @@ impl ThumbnailCache {
         }
         if updated {
             ctx.request_repaint();
+        }
+    }
+
+    fn evict_lru(&mut self, kind: ThumbKind) {
+        let limit = match kind {
+            ThumbKind::Card => MAX_CARD_TEXTURES,
+            ThumbKind::Strip => MAX_STRIP_TEXTURES,
+        };
+        let mut ready: Vec<((PathBuf, ThumbKind), u64)> = self
+            .slots
+            .iter()
+            .filter_map(|(k, v)| match v {
+                Slot::Ready { last_used, .. } if k.1 == kind => Some((k.clone(), *last_used)),
+                _ => None,
+            })
+            .collect();
+        if ready.len() <= limit {
+            return;
+        }
+        ready.sort_by_key(|(_, ts)| *ts);
+        let to_evict = ready.len() - limit;
+        for (k, _) in ready.into_iter().take(to_evict) {
+            self.slots.remove(&k);
         }
     }
 
@@ -132,8 +169,13 @@ impl ThumbnailCache {
             });
             return None;
         }
-        match self.slots.get(&key) {
-            Some(Slot::Ready(tex)) => Some(tex),
+        self.access_tick = self.access_tick.wrapping_add(1);
+        let tick = self.access_tick;
+        match self.slots.get_mut(&key) {
+            Some(Slot::Ready { tex, last_used }) => {
+                *last_used = tick;
+                Some(tex)
+            }
             _ => None,
         }
     }

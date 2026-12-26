@@ -86,6 +86,9 @@ pub struct TimelineState {
     pub export_vertical_9_16: bool,
     pub export_vertical_mode: media_manager::VerticalMode,
     pub highlight_modal_match_id: Option<i64>,
+    apm_cache_key: (Option<SelectedMedia>, usize, i64, i64),
+    apm_cache_vals: Vec<f32>,
+    apm_cache_peak: f32,
 }
 
 impl Default for TimelineState {
@@ -121,6 +124,9 @@ impl Default for TimelineState {
             export_vertical_9_16: false,
             export_vertical_mode: media_manager::VerticalMode::BlurBackground,
             highlight_modal_match_id: None,
+            apm_cache_key: (None, 0, 0, 0),
+            apm_cache_vals: Vec::new(),
+            apm_cache_peak: 0.0,
         }
     }
 }
@@ -1239,7 +1245,20 @@ fn draw_custom_scrubber(
 
     // APM (Action Per Minute) smooth area chart behind markers
     let bins = 72usize;
-    let (apm_vals, apm_peak) = compute_apm_curve(highlights, view_start_ms, view_end_ms, bins);
+    let apm_key = (
+        tl.initialized_for.clone(),
+        highlights.len(),
+        view_start_ms,
+        view_end_ms,
+    );
+    if tl.apm_cache_key != apm_key || tl.apm_cache_vals.len() != bins {
+        let (vals, peak) = compute_apm_curve(highlights, view_start_ms, view_end_ms, bins);
+        tl.apm_cache_key = apm_key;
+        tl.apm_cache_vals = vals;
+        tl.apm_cache_peak = peak;
+    }
+    let apm_vals = &tl.apm_cache_vals;
+    let apm_peak = tl.apm_cache_peak;
     let chart_bottom = track_rect.top() - 2.0;
     let chart_top = rect.top() + 24.0;
     let chart_h = (chart_bottom - chart_top).max(16.0);

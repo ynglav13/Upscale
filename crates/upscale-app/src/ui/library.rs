@@ -273,13 +273,21 @@ pub fn draw_library_panel(
 
     let ctrl_held = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
+    let mut star_toggle: Option<(i64, bool)> = None;
+    let mut clip_banner_update: Option<String> = None;
+
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| match *filter {
             LibraryFilter::Matches | LibraryFilter::Starred => {
-                let matches = coord.matches.clone();
+                let reel_match_ids: std::collections::HashSet<i64> = coord
+                    .clips
+                    .iter()
+                    .filter(|c| c.title.contains("Highlight Reel"))
+                    .filter_map(|c| c.match_db_id)
+                    .collect();
                 let mut shown = 0usize;
-                for m in matches {
+                for m in &coord.matches {
                     if *filter == LibraryFilter::Starred && !m.starred {
                         continue;
                     }
@@ -497,11 +505,7 @@ pub fn draw_library_panel(
                                         .color(TEXT_MUTED),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let has_reel = coord
-                                        .clips
-                                        .iter()
-                                        .any(|c| c.match_db_id == Some(m.id) && c.title.contains("Highlight Reel"));
-                                    if has_reel {
+                                    if reel_match_ids.contains(&m.id) {
                                         status_pill(
                                             ui,
                                             Some(SEMANTIC_POS),
@@ -557,8 +561,7 @@ pub fn draw_library_panel(
                     }
 
                     if star_clicked {
-                        let _ = coord.db.set_starred(m.id, !m.starred);
-                        coord.refresh_library();
+                        star_toggle = Some((m.id, !m.starred));
                     } else if card_interact.clicked() {
                         if ms.active || ctrl_held {
                             ms.active = true;
@@ -583,9 +586,8 @@ pub fn draw_library_panel(
                 }
             }
             LibraryFilter::Clips => {
-                let clips = coord.clips.clone();
                 let mut shown = 0usize;
-                for c in clips {
+                for c in &coord.clips {
                     if !q.is_empty() && !c.title.to_ascii_lowercase().contains(&q) {
                         continue;
                     }
@@ -659,9 +661,9 @@ pub fn draw_library_panel(
                                                 if let Err(e) = crate::share::copy_file_to_clipboard(
                                                     std::path::Path::new(&c.file_path),
                                                 ) {
-                                                    coord.banner_message = Some(format!("Copy failed: {}", e));
+                                                    clip_banner_update = Some(format!("Copy failed: {}", e));
                                                 } else {
-                                                    coord.banner_message =
+                                                    clip_banner_update =
                                                         Some("Copied to clipboard".to_string());
                                                 }
                                             }
@@ -719,6 +721,14 @@ pub fn draw_library_panel(
                 }
             }
         });
+
+    if let Some((mid, new_starred)) = star_toggle {
+        let _ = coord.db.set_starred(mid, new_starred);
+        coord.refresh_library();
+    }
+    if let Some(msg) = clip_banner_update {
+        coord.banner_message = Some(msg);
+    }
 
     // Clean, unslopped Bulk Delete Modal: Recycle Bin vs Delete Permanently
     if ms.confirm_modal {

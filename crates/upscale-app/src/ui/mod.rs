@@ -351,10 +351,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Library Video Thumbnails & YouTube-Style Hover Scrubbing: crisp 16:9 thumbnails on every Match and Clip card plus a floating 160x90 frame preview when hovering the Timeline scrubber",
-                "Playback Speed Control: cycle 0.25x / 0.5x / 1x / 1.5x / 2x directly inside the video player bar (right-click to reset to 1x)",
-                "Per-Game Video Profiles: customize Resolution, FPS, and 4:3 Stretch independently for each game in Settings -> Games",
-                "League of Legends & Counter-Strike 2 Deep Integration: official Riot Live Client API (:2999) and Valve GSI (VAC-safe) automatically tag Map/Champion, K/D/A, Score, and pin live Kills, Multi-Kills, Pentakill/Ace, Baron/Dragon, and Rounds onto the APM timeline",
+                "Zero-Clone Library Rendering: eliminated per-frame Match/Clip list cloning and O(N*M) reel scans in the sidebar for butter-smooth 60fps scrolling even with hundreds of recordings",
+                "Cached APM Timeline & LRU Thumbnail VRAM Cap: APM intensity curve is now cached instead of recomputed 60 times/sec during playback, and ThumbnailCache bounds VRAM via LRU eviction (max 80 cards / 4 strips)",
+                "Clean Modular Architecture: refactored the 3,000-line Coordinator into focused submodules (coordinator/mod, bridges, media_ops, integrations) with zero behavior changes",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
