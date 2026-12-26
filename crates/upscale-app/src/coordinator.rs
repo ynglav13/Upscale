@@ -1,4 +1,8 @@
 use crate::discord_rpc::{DiscordRpc, RpcActivity, RpcButton};
+use crate::ron_bridge::{
+    self, RonBridgeStatus, RonLiveState, clear_stale_state_file, detect_bridge_status,
+    install_or_update_bridge_blocking, read_live_state,
+};
 use crate::ui::toast_overlay::{ToastKind, ToastOverlay};
 use crate::ui::tracker_overlay::{TrackerOverlay, TrackerOverlayState};
 use crate::updater::{
@@ -54,6 +58,7 @@ pub enum BackgroundResult {
     },
     ReplaySaved(Result<(PathBuf, i64, String, String, String, String, String), String>),
     DiscordShared(Result<String, String>),
+    RonBridgeInstalled(Result<PathBuf, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +79,8 @@ pub struct Coordinator {
     pub active_match_db_id: Option<i64>,
     pub active_game: Option<(String, String, CapturableWindow)>,
     pub recording_game_name: Option<String>,
+    pub ron_bridge_status: RonBridgeStatus,
+    pub ron_live_state: Option<RonLiveState>,
     pub live_tracker: Option<LiveTrackerSnapshot>,
     pub tracker_overlay_visible: bool,
     pub matches: Vec<MatchRecord>,
@@ -100,6 +107,13 @@ pub struct Coordinator {
     last_rpc_sync: Option<Instant>,
     last_game_scan: Option<Instant>,
     game_absent_ticks: u8,
+    last_ron_poll: Option<Instant>,
+    ron_mission_end_since: Option<Instant>,
+    ron_last_neutralized: i32,
+    ron_last_arrested: i32,
+    ron_last_dead: bool,
+    ron_recording_mission: bool,
+    ron_pending_install_dir: Option<PathBuf>,
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
@@ -151,6 +165,7 @@ impl Coordinator {
             None
         };
 
+        let ron_bridge_status = detect_bridge_status();
         let mut coord = Self {
             settings,
             db,
@@ -162,6 +177,8 @@ impl Coordinator {
             active_match_db_id: None,
             active_game: None,
             recording_game_name: None,
+            ron_bridge_status: ron_bridge_status.clone(),
+            ron_live_state: None,
             live_tracker: None,
             tracker_overlay_visible: false,
             matches,
@@ -188,6 +205,13 @@ impl Coordinator {
             last_rpc_sync: None,
             last_game_scan: None,
             game_absent_ticks: 0,
+            last_ron_poll: None,
+            ron_mission_end_since: None,
+            ron_last_neutralized: 0,
+            ron_last_arrested: 0,
+            ron_last_dead: false,
+            ron_recording_mission: false,
+            ron_pending_install_dir: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
@@ -200,6 +224,24 @@ impl Coordinator {
             started_epoch_secs: Utc::now().timestamp(),
             started_instant: Instant::now(),
         };
+
+        // Auto-install Ready or Not UE4SS + UpscaleBridge on startup if Ready or Not is installed
+        // and not currently running (never writes into a live game's Mods folder).
+        if with_desktop_integrations
+            && let RonBridgeStatus::NotInstalled { win64_dir } = ron_bridge_status
+        {
+            let ron_running = list_capturable_windows().iter().any(|w| {
+                w.exe_name.eq_ignore_ascii_case("ReadyOrNot-Win64-Shipping.exe")
+                    || w.exe_name.eq_ignore_ascii_case("ReadyOrNotSteam-Win64-Shipping.exe")
+                    || w.exe_name.eq_ignore_ascii_case("ReadyOrNot.exe")
+            });
+            if ron_running {
+                log::info!("Ready or Not is currently running; deferring UpscaleBridge install until game closes");
+                coord.ron_pending_install_dir = Some(win64_dir);
+            } else {
+                coord.install_ron_bridge_async(win64_dir);
+            }
+        }
 
         if with_desktop_integrations {
             coord.reload_hotkeys();
@@ -642,6 +684,59 @@ impl Coordinator {
                 "Bookmark Pinned",
                 format!("Marked highlight at {}", format_ms(offset)),
             );
+        }
+    }
+
+    fn pin_live_highlight(&mut self, kind: HighlightKind, title: &str, detail: &str) {
+        let Some(session) = self
+            .recorder
+            .as_ref()
+            .and_then(|r| r.active_session().cloned())
+        else {
+            return;
+        };
+        let Some(match_db_id) = self.active_match_db_id else {
+            return;
+        };
+        let offset = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+        let ev = HighlightEventRecord {
+            id: 0,
+            match_db_id,
+            kind,
+            round_num: 0,
+            video_offset_ms: offset,
+            title: title.to_string(),
+            detail: detail.to_string(),
+        };
+        if self.db.add_highlight(&ev).is_ok() {
+            self.highlights_cache.entry(match_db_id).or_default().push(ev);
+        }
+    }
+
+    pub fn install_ron_bridge_async(&mut self, win64_dir: PathBuf) {
+        if matches!(self.ron_bridge_status, RonBridgeStatus::Installing) {
+            return;
+        }
+        self.ron_bridge_status = RonBridgeStatus::Installing;
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let res = install_or_update_bridge_blocking(&win64_dir).map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::RonBridgeInstalled(res));
+        });
+    }
+
+    pub fn uninstall_ron_bridge(&mut self) {
+        if let RonBridgeStatus::Installed { win64_dir } = &self.ron_bridge_status {
+            let dir = win64_dir.clone();
+            if ron_bridge::uninstall_bridge(&dir).is_ok() {
+                self.ron_bridge_status = RonBridgeStatus::NotInstalled { win64_dir: dir };
+                self.ron_live_state = None;
+                self.show_toast(
+                    ToastKind::Bookmark,
+                    "Ready or Not Bridge Removed",
+                    "Switched back to standard session recording",
+                );
+            }
         }
     }
 
@@ -1548,6 +1643,21 @@ impl Coordinator {
                     self.banner_message = Some(format!("Discord share failed: {}", err));
                     self.show_toast(ToastKind::Warning, "Discord Share Failed", err);
                 }
+                BackgroundResult::RonBridgeInstalled(Ok(win64_dir)) => {
+                    self.ron_bridge_status = RonBridgeStatus::Installed { win64_dir };
+                    self.ron_pending_install_dir = None;
+                    self.banner_message = Some("Ready or Not Auto Per-Mission Bridge installed".to_string());
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "Ready or Not Bridge Ready",
+                        "Auto per-mission recording & live highlights enabled",
+                    );
+                }
+                BackgroundResult::RonBridgeInstalled(Err(err)) => {
+                    log::error!("Ready or Not bridge install failed: {}", err);
+                    self.ron_bridge_status = RonBridgeStatus::Error(err.clone());
+                    self.banner_message = Some(format!("Ready or Not bridge install failed: {}", err));
+                }
             }
         }
 
@@ -1590,6 +1700,20 @@ impl Coordinator {
             self.poll_other_games(&mut cmd);
         }
 
+        // 1.0s Ready or Not per-mission telemetry watcher (when bridge is installed and RoN is running)
+        if self
+            .active_game
+            .as_ref()
+            .is_some_and(|(gid, _, _)| gid == "ready_or_not")
+            && matches!(self.ron_bridge_status, RonBridgeStatus::Installed { .. })
+            && self
+                .last_ron_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1000))
+        {
+            self.last_ron_poll = Some(Instant::now());
+            self.poll_ron_mission_state(&mut cmd);
+        }
+
         if self.is_recording() {
             if self
                 .last_hud_update
@@ -1611,6 +1735,196 @@ impl Coordinator {
         }
 
         cmd
+    }
+
+    fn poll_ron_mission_state(&mut self, cmd: &mut UiCommand) {
+        let Some(state) = read_live_state() else {
+            return;
+        };
+        self.ron_live_state = Some(state.clone());
+
+        let ron_auto_enabled = self.settings.auto_record_other_games
+            && self.settings.capture_mode != CaptureMode::Manual
+            && self
+                .settings
+                .game_profiles
+                .iter()
+                .find(|p| p.id == "ready_or_not")
+                .is_some_and(|p| p.auto_record);
+
+        let in_live_mission = state.phase == "mission" && !state.mission_ended;
+
+        if in_live_mission {
+            self.ron_mission_end_since = None;
+
+            if ron_auto_enabled && !self.is_recording() {
+                let win = self.active_game.as_ref().map(|(_, _, w)| w.clone());
+                let map_label = if state.map_name.is_empty() {
+                    "Ready or Not".to_string()
+                } else {
+                    state.map_name.clone()
+                };
+                if self.settings.capture_mode == CaptureMode::InstantReplay {
+                    if let Some(rec) = &mut self.recorder {
+                        match rec.start_replay_buffer(
+                            &self.settings,
+                            &self.settings.storage.recordings_dir,
+                            false,
+                            win.as_ref(),
+                        ) {
+                            Ok(session) => {
+                                self.active_match_db_id = None;
+                                self.recording_game_name = Some(map_label.clone());
+                                self.ron_recording_mission = true;
+                                self.show_toast(
+                                    ToastKind::RecordingStarted,
+                                    format!("Replay Buffer · {}", map_label),
+                                    format!(
+                                        "Ready or Not · {} ({}s)",
+                                        crate::theme::friendly_encoder_name(&session.encoder_id),
+                                        self.settings.storage.replay_buffer_sec
+                                    ),
+                                );
+                                if self.settings.stealth_in_game {
+                                    *cmd = UiCommand::HideForInGameStealth;
+                                }
+                                self.sync_recording_hud_now();
+                                self.sync_discord_rpc_now();
+                            }
+                            Err(err) => {
+                                log::error!("RoN mission replay buffer failed: {}", err);
+                            }
+                        }
+                    }
+                } else {
+                    let safe_map: String = map_label
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+                    let file_name = format!("ready_or_not_{}_{}.mkv", safe_map, stamp);
+                    let out_path = self.settings.storage.recordings_dir.join(file_name);
+                    if let Some(rec) = &mut self.recorder {
+                        match rec.start_recording(&self.settings, &out_path, false, win.as_ref()) {
+                            Ok(session) => {
+                                let encoder_label =
+                                    crate::theme::friendly_encoder_name(&session.encoder_id)
+                                        .to_string();
+                                log::info!(
+                                    "Ready or Not mission recording started: {} (encoder={})",
+                                    map_label,
+                                    session.encoder_id
+                                );
+                                let rec_row = MatchRecord {
+                                    id: 0,
+                                    match_id: format!(
+                                        "ron_{}_{}",
+                                        safe_map, session.started_at_epoch_ms
+                                    ),
+                                    game_id: "ready_or_not".to_string(),
+                                    game_name: "Ready or Not".to_string(),
+                                    map_name: map_label.clone(),
+                                    game_mode: "Mission".to_string(),
+                                    agent_name: encoder_label.clone(),
+                                    score_display: String::new(),
+                                    won: None,
+                                    kills: 0,
+                                    deaths: 0,
+                                    assists: 0,
+                                    video_path: session.output_path.to_string_lossy().to_string(),
+                                    started_at_ms: session.started_at_epoch_ms,
+                                    duration_ms: 0,
+                                    file_size_bytes: 0,
+                                    starred: false,
+                                    is_manual: true,
+                                };
+                                if let Ok(id) = self.db.insert_match(&rec_row) {
+                                    self.active_match_db_id = Some(id);
+                                }
+                                self.recording_game_name = Some(map_label.clone());
+                                self.ron_recording_mission = true;
+                                self.ron_last_neutralized = state.suspects_neutralized;
+                                self.ron_last_arrested = state.suspects_arrested;
+                                self.ron_last_dead = state.player_dead;
+                                self.show_toast(
+                                    ToastKind::RecordingStarted,
+                                    format!("Mission · {}", map_label),
+                                    format!(
+                                        "Ready or Not · {} · {} bookmark",
+                                        encoder_label, self.settings.hotkeys.bookmark_key
+                                    ),
+                                );
+                                if self.settings.stealth_in_game {
+                                    *cmd = UiCommand::HideForInGameStealth;
+                                }
+                                self.refresh_library();
+                                self.sync_recording_hud_now();
+                                self.sync_discord_rpc_now();
+                            }
+                            Err(err) => {
+                                log::error!("RoN mission recording failed: {}", err);
+                                self.show_toast(
+                                    ToastKind::Warning,
+                                    "Mission Record Failed",
+                                    err.to_string(),
+                                );
+                            }
+                        }
+                    }
+                }
+            } else if self.ron_recording_mission && self.is_recording() {
+                // Live highlight pinning during an active Ready or Not mission
+                if state.suspects_neutralized > self.ron_last_neutralized {
+                    let delta = (state.suspects_neutralized - self.ron_last_neutralized).min(5);
+                    for _ in 0..delta {
+                        self.pin_live_highlight(
+                            HighlightKind::Kill,
+                            "Suspect Down",
+                            &format!("{} · Suspect neutralized", state.map_name),
+                        );
+                    }
+                    self.ron_last_neutralized = state.suspects_neutralized;
+                }
+                if state.suspects_arrested > self.ron_last_arrested {
+                    let delta = (state.suspects_arrested - self.ron_last_arrested).min(5);
+                    for _ in 0..delta {
+                        self.pin_live_highlight(
+                            HighlightKind::Bookmark,
+                            "Suspect Arrested",
+                            &format!("{} · Suspect secured", state.map_name),
+                        );
+                    }
+                    self.ron_last_arrested = state.suspects_arrested;
+                }
+                if state.player_dead && !self.ron_last_dead {
+                    self.pin_live_highlight(
+                        HighlightKind::Death,
+                        "Officer Down",
+                        &format!("{} · Incapacitated", state.map_name),
+                    );
+                    self.ron_last_dead = true;
+                } else if !state.player_dead {
+                    self.ron_last_dead = false;
+                }
+            }
+        } else if self.ron_recording_mission && self.is_recording() {
+            // Stop immediately upon returning to HQ/Menu, or after a 4s grace window on mission scoreboard
+            let should_stop = if state.phase != "mission" {
+                true
+            } else {
+                let since = self.ron_mission_end_since.get_or_insert_with(Instant::now);
+                since.elapsed() >= Duration::from_secs(4)
+            };
+            if should_stop {
+                self.ron_recording_mission = false;
+                self.ron_mission_end_since = None;
+                let _ = self.stop_active_recording(None);
+                if self.settings.stealth_in_game {
+                    *cmd = UiCommand::ShowWindow;
+                }
+                self.sync_discord_rpc_now();
+            }
+        }
     }
 
     fn poll_other_games(&mut self, cmd: &mut UiCommand) {
@@ -1641,7 +1955,13 @@ impl Coordinator {
                 self.sync_discord_rpc_now();
             }
 
-            let should_auto = self.settings.auto_record_other_games
+            // When Ready or Not has UpscaleBridge installed, mission start/stop is driven
+            // by poll_ron_mission_state() instead of recording the whole HQ/lobby session.
+            let handled_by_ron_bridge = profile.id == "ready_or_not"
+                && matches!(self.ron_bridge_status, RonBridgeStatus::Installed { .. });
+
+            let should_auto = !handled_by_ron_bridge
+                && self.settings.auto_record_other_games
                 && profile.auto_record
                 && self.settings.capture_mode != CaptureMode::Manual;
 
@@ -1762,14 +2082,20 @@ impl Coordinator {
             self.game_absent_ticks = self.game_absent_ticks.saturating_add(1);
             // Wait 2 consecutive scans (~5s) so alt-tabs / loading screens never cut a session short
             if self.game_absent_ticks >= 2 {
-                let ended_name = self
-                    .active_game
-                    .take()
-                    .map(|(_, name, _)| name)
-                    .unwrap_or_default();
+                let ended = self.active_game.take();
+                let ended_id = ended.as_ref().map(|(id, _, _)| id.clone()).unwrap_or_default();
+                let ended_name = ended.map(|(_, name, _)| name).unwrap_or_default();
                 self.game_absent_ticks = 0;
                 log::info!("Game closed: {}", ended_name);
-                if self.is_recording() && self.recording_game_name.is_some() {
+                if ended_id == "ready_or_not" {
+                    self.ron_live_state = None;
+                    self.ron_mission_end_since = None;
+                    clear_stale_state_file();
+                    if let Some(pending_dir) = self.ron_pending_install_dir.take() {
+                        self.install_ron_bridge_async(pending_dir);
+                    }
+                }
+                if self.is_recording() && (self.recording_game_name.is_some() || self.ron_recording_mission) {
                     let _ = self.stop_active_recording(None);
                     if self.settings.stealth_in_game {
                         *cmd = UiCommand::ShowWindow;
@@ -1782,6 +2108,8 @@ impl Coordinator {
 
     fn stop_active_recording(&mut self, _match_id: Option<&str>) -> Result<()> {
         self.recording_game_name = None;
+        self.ron_recording_mission = false;
+        self.ron_mission_end_since = None;
         let stopped = if let Some(rec) = &mut self.recorder {
             rec.stop_recording()?
         } else {
@@ -2190,6 +2518,8 @@ impl Coordinator {
             active_match_db_id: None,
             active_game: None,
             recording_game_name: None,
+            ron_bridge_status: RonBridgeStatus::NotFound,
+            ron_live_state: None,
             live_tracker: None,
             tracker_overlay_visible: false,
             matches: Vec::new(),
@@ -2216,6 +2546,13 @@ impl Coordinator {
             last_rpc_sync: None,
             last_game_scan: None,
             game_absent_ticks: 0,
+            last_ron_poll: None,
+            ron_mission_end_since: None,
+            ron_last_neutralized: 0,
+            ron_last_arrested: 0,
+            ron_last_dead: false,
+            ron_recording_mission: false,
+            ron_pending_install_dir: None,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
