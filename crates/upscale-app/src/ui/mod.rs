@@ -344,10 +344,8 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Auto-Width Toast Notifications: toast pills now auto-size cleanly to fit full notification text without clipping",
-                "Continuous Discord Rich Presence: added IPC keep-alive ping/pong and instant reconnect so your status stays solid without flickering",
-                "Smooth Timeline Zoom & Draggable Clip Band: gentler proportional scroll zoom plus click-and-drag directly inside the trim range to slide your clip window",
-                "Compact Hold-TAB Overlay: slimmer, cleaner match bar with zero text truncation on both 16:9 and 4:3 screens",
+                "Compact Top-Right Toast: restored the classic 2-line dark card with left accent bar & icon disc docked cleanly at top-right, now slimmer and auto-sized to fit text",
+                "Fixed Bottom Event Strip Clipping: reserved full bottom clearance so quick-jump highlight chips (1K, Multi, Clutch, Death) are never cut off at the bottom edge",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
