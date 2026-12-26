@@ -341,9 +341,41 @@ pub struct GameProfile {
     pub auto_record: bool,
     #[serde(default)]
     pub is_custom: bool,
+    #[serde(default)]
+    pub resolution_override: Option<ResolutionOption>,
+    #[serde(default)]
+    pub fps_override: Option<u32>,
+    #[serde(default)]
+    pub auto_stretch_16_9_override: Option<bool>,
 }
 
 impl GameProfile {
+    pub fn builtin(
+        id: &str,
+        name: &str,
+        exe_names: &[&str],
+        title_keywords: &[&str],
+        auto_record: bool,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+            exe_names: exe_names.iter().map(|s| s.to_string()).collect(),
+            title_keywords: title_keywords.iter().map(|s| s.to_string()).collect(),
+            auto_record,
+            is_custom: false,
+            resolution_override: None,
+            fps_override: None,
+            auto_stretch_16_9_override: None,
+        }
+    }
+
+    pub fn has_overrides(&self) -> bool {
+        self.resolution_override.is_some()
+            || self.fps_override.is_some()
+            || self.auto_stretch_16_9_override.is_some()
+    }
+
     pub fn matches_window(&self, exe_name: &str, title: &str) -> bool {
         if self
             .exe_names
@@ -361,134 +393,85 @@ impl GameProfile {
 
 pub fn default_game_profiles() -> Vec<GameProfile> {
     vec![
-        GameProfile {
-            id: "ready_or_not".to_string(),
-            name: "Ready or Not".to_string(),
-            exe_names: vec![
-                "ReadyOrNot-Win64-Shipping.exe".to_string(),
-                "ReadyOrNotSteam-Win64-Shipping.exe".to_string(),
-                "ReadyOrNot.exe".to_string(),
+        GameProfile::builtin(
+            "ready_or_not",
+            "Ready or Not",
+            &[
+                "ReadyOrNot-Win64-Shipping.exe",
+                "ReadyOrNotSteam-Win64-Shipping.exe",
+                "ReadyOrNot.exe",
             ],
-            title_keywords: vec!["Ready Or Not".to_string(), "Ready or Not".to_string()],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "cs2".to_string(),
-            name: "Counter-Strike 2".to_string(),
-            exe_names: vec!["cs2.exe".to_string()],
-            title_keywords: vec!["Counter-Strike 2".to_string()],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "league_of_legends".to_string(),
-            name: "League of Legends".to_string(),
-            exe_names: vec!["League of Legends.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "dota2".to_string(),
-            name: "Dota 2".to_string(),
-            exe_names: vec!["dota2.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "apex_legends".to_string(),
-            name: "Apex Legends".to_string(),
-            exe_names: vec!["r5apex.exe".to_string(), "r5apex_dx12.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "pubg".to_string(),
-            name: "PUBG: BATTLEGROUNDS".to_string(),
-            exe_names: vec!["TslGame.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "fortnite".to_string(),
-            name: "Fortnite".to_string(),
-            exe_names: vec!["FortniteClient-Win64-Shipping.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "overwatch2".to_string(),
-            name: "Overwatch 2".to_string(),
-            exe_names: vec!["Overwatch.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "marvel_rivals".to_string(),
-            name: "Marvel Rivals".to_string(),
-            exe_names: vec!["Marvel-Win64-Shipping.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "delta_force".to_string(),
-            name: "Delta Force".to_string(),
-            exe_names: vec!["DeltaForceClient-Win64-Shipping.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "r6_siege".to_string(),
-            name: "Rainbow Six Siege".to_string(),
-            exe_names: vec![
-                "RainbowSix.exe".to_string(),
-                "RainbowSix_Vulkan.exe".to_string(),
-                "RainbowSix_DX12.exe".to_string(),
-            ],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "gta5".to_string(),
-            name: "GTA V / FiveM".to_string(),
-            exe_names: vec!["GTA5.exe".to_string(), "FiveM_GTAProcess.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "minecraft".to_string(),
-            name: "Minecraft".to_string(),
-            exe_names: vec!["Minecraft.Windows.exe".to_string()],
-            title_keywords: vec!["Minecraft".to_string()],
-            auto_record: false,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "elden_ring".to_string(),
-            name: "Elden Ring".to_string(),
-            exe_names: vec!["eldenring.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
-        GameProfile {
-            id: "genshin_impact".to_string(),
-            name: "Genshin Impact".to_string(),
-            exe_names: vec!["GenshinImpact.exe".to_string(), "YuanShen.exe".to_string()],
-            title_keywords: vec![],
-            auto_record: true,
-            is_custom: false,
-        },
+            &["Ready Or Not", "Ready or Not"],
+            true,
+        ),
+        GameProfile::builtin("cs2", "Counter-Strike 2", &["cs2.exe"], &["Counter-Strike 2"], true),
+        GameProfile::builtin(
+            "league_of_legends",
+            "League of Legends",
+            &["League of Legends.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin("dota2", "Dota 2", &["dota2.exe"], &[], true),
+        GameProfile::builtin(
+            "apex_legends",
+            "Apex Legends",
+            &["r5apex.exe", "r5apex_dx12.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin("pubg", "PUBG: BATTLEGROUNDS", &["TslGame.exe"], &[], true),
+        GameProfile::builtin(
+            "fortnite",
+            "Fortnite",
+            &["FortniteClient-Win64-Shipping.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin("overwatch2", "Overwatch 2", &["Overwatch.exe"], &[], true),
+        GameProfile::builtin(
+            "marvel_rivals",
+            "Marvel Rivals",
+            &["Marvel-Win64-Shipping.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin(
+            "delta_force",
+            "Delta Force",
+            &["DeltaForceClient-Win64-Shipping.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin(
+            "r6_siege",
+            "Rainbow Six Siege",
+            &["RainbowSix.exe", "RainbowSix_Vulkan.exe", "RainbowSix_DX12.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin(
+            "gta5",
+            "GTA V / FiveM",
+            &["GTA5.exe", "FiveM_GTAProcess.exe"],
+            &[],
+            true,
+        ),
+        GameProfile::builtin(
+            "minecraft",
+            "Minecraft",
+            &["Minecraft.Windows.exe"],
+            &["Minecraft"],
+            false,
+        ),
+        GameProfile::builtin("elden_ring", "Elden Ring", &["eldenring.exe"], &[], true),
+        GameProfile::builtin(
+            "genshin_impact",
+            "Genshin Impact",
+            &["GenshinImpact.exe", "YuanShen.exe"],
+            &[],
+            true,
+        ),
     ]
 }
 
@@ -587,6 +570,23 @@ impl AppSettings {
         let content = toml::to_string_pretty(self)?;
         std::fs::write(&path, content)?;
         Ok(())
+    }
+
+    /// Returns a cloned `AppSettings` with any per-game overrides from `game_profiles` applied.
+    pub fn effective_for_game(&self, game_id: &str) -> Self {
+        let mut out = self.clone();
+        if let Some(p) = self.game_profiles.iter().find(|p| p.id == game_id) {
+            if let Some(res) = p.resolution_override {
+                out.video.resolution = res;
+            }
+            if let Some(fps) = p.fps_override {
+                out.video.fps = fps;
+            }
+            if let Some(stretch) = p.auto_stretch_16_9_override {
+                out.video.auto_stretch_16_9 = stretch;
+            }
+        }
+        out
     }
 }
 

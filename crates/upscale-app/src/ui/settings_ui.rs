@@ -376,11 +376,20 @@ fn draw_games_tab(
             divider(ui);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(&profile.name)
-                            .font(font_semibold(13.5))
-                            .color(TEXT_PRIMARY),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&profile.name)
+                                .font(font_semibold(13.5))
+                                .color(TEXT_PRIMARY),
+                        );
+                        if profile.has_overrides() {
+                            ui.label(
+                                RichText::new("Custom")
+                                    .size(10.5)
+                                    .color(PIN_GOLD),
+                            );
+                        }
+                    });
                     let exe_hint = profile.exe_names.join(", ");
                     ui.label(
                         RichText::new(exe_hint)
@@ -402,6 +411,75 @@ fn draw_games_tab(
                         }
                     }
                 });
+            });
+
+            // Compact per-game video override bar (Resolution / FPS / Stretch)
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let res_lbl = match profile.resolution_override {
+                    None => "Res: Global",
+                    Some(ResolutionOption::Native) => "Res: Native",
+                    Some(ResolutionOption::P1440) => "Res: 1440p",
+                    Some(ResolutionOption::P1080) => "Res: 1080p",
+                    Some(ResolutionOption::P720) => "Res: 720p",
+                };
+                egui::ComboBox::from_id_salt(format!("gp_res_{}", profile.id))
+                    .selected_text(RichText::new(res_lbl).size(11.5))
+                    .width(108.0)
+                    .show_ui(ui, |ui| {
+                        for (opt, lbl) in [
+                            (None, "Global"),
+                            (Some(ResolutionOption::Native), "Native"),
+                            (Some(ResolutionOption::P1440), "1440p"),
+                            (Some(ResolutionOption::P1080), "1080p"),
+                            (Some(ResolutionOption::P720), "720p"),
+                        ] {
+                            if ui.selectable_value(&mut profile.resolution_override, opt, lbl).changed() {
+                                *changed = true;
+                            }
+                        }
+                    });
+
+                let fps_lbl = match profile.fps_override {
+                    None => "FPS: Global".to_string(),
+                    Some(f) => format!("FPS: {}", f),
+                };
+                egui::ComboBox::from_id_salt(format!("gp_fps_{}", profile.id))
+                    .selected_text(RichText::new(fps_lbl).size(11.5))
+                    .width(92.0)
+                    .show_ui(ui, |ui| {
+                        for (opt, lbl) in [
+                            (None, "Global"),
+                            (Some(30), "30 fps"),
+                            (Some(60), "60 fps"),
+                            (Some(120), "120 fps"),
+                        ] {
+                            if ui.selectable_value(&mut profile.fps_override, opt, lbl).changed() {
+                                *changed = true;
+                            }
+                        }
+                    });
+
+                let stretch_lbl = match profile.auto_stretch_16_9_override {
+                    None => "4:3 Stretch: Global",
+                    Some(true) => "4:3 Stretch: On",
+                    Some(false) => "4:3 Stretch: Off",
+                };
+                egui::ComboBox::from_id_salt(format!("gp_str_{}", profile.id))
+                    .selected_text(RichText::new(stretch_lbl).size(11.5))
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for (opt, lbl) in [
+                            (None, "Global"),
+                            (Some(true), "Stretch 16:9"),
+                            (Some(false), "Keep Native Aspect"),
+                        ] {
+                            if ui.selectable_value(&mut profile.auto_stretch_16_9_override, opt, lbl).changed() {
+                                *changed = true;
+                            }
+                        }
+                    });
             });
         }
         if let Some(idx) = remove_idx {
@@ -441,6 +519,9 @@ fn draw_games_tab(
                                 title_keywords: Vec::new(),
                                 auto_record: true,
                                 is_custom: true,
+                                resolution_override: None,
+                                fps_override: None,
+                                auto_stretch_16_9_override: None,
                             },
                         );
                         state.custom_game_name.clear();

@@ -4,12 +4,14 @@ use crate::theme::{
     BG_SIDEBAR, HAIRLINE, PIN_GOLD, PIN_GOLD_SOFT, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS,
     SEMANTIC_POS_SOFT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, map_accent_color,
 };
+use crate::thumbnails::ThumbnailCache;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::status_pill;
 use crate::ui::{LibraryFilter, SelectedMedia};
 use app_config::HighlightKind;
 use chrono::{Local, TimeZone};
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
+use std::path::Path;
 
 #[derive(Default, Clone)]
 struct LibraryMultiSelect {
@@ -53,6 +55,7 @@ impl LibraryMultiSelect {
 pub fn draw_library_panel(
     ui: &mut Ui,
     coord: &mut Coordinator,
+    thumbs: &mut ThumbnailCache,
     filter: &mut LibraryFilter,
     search: &mut String,
     selected: &mut Option<SelectedMedia>,
@@ -332,9 +335,20 @@ pub fn draw_library_panel(
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(12.0)
+                        .inner_margin(10.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                draw_card_thumbnail(
+                                    ui,
+                                    thumbs,
+                                    Path::new(&m.video_path),
+                                    m.duration_ms,
+                                    vec2(64.0, 40.0),
+                                );
+                                ui.vertical(|ui| {
+                                    ui.set_width(ui.available_width());
 
                             // Row 1: Right-anchored Star & Status Pill + Left truncated title (zero overlap!)
                             let total_w = ui.available_width();
@@ -342,9 +356,9 @@ pub fn draw_library_panel(
                                 || coord.compiling_reel_match_ids.contains(&m.id)
                                 || !m.score_display.is_empty()
                                 || (!m.is_manual && m.game_id == "valorant" && m.duration_ms > 0);
-                            let right_reserve = if has_pill { 112.0 } else { 30.0 };
+                            let right_reserve = if has_pill { 88.0 } else { 26.0 };
                             let left_icon_w = if ms.active { 24.0 } else { 14.0 };
-                            let title_max_w = (total_w - right_reserve - left_icon_w).max(80.0);
+                            let title_max_w = (total_w - right_reserve - left_icon_w).max(60.0);
 
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -513,6 +527,8 @@ pub fn draw_library_panel(
                                     }
                                 });
                             });
+                                });
+                            });
                         })
                         .response;
 
@@ -590,60 +606,73 @@ pub fn draw_library_panel(
                         Stroke::new(1.0, HAIRLINE)
                     };
 
+                    let len_ms = (c.end_ms - c.start_ms).max(0);
                     let frame_resp = egui::Frame::NONE
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(12.0)
+                        .inner_margin(10.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                if ms.active {
-                                    draw_checkbox(ui, is_checked);
-                                }
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&c.title)
-                                            .font(font_semibold(13.5))
-                                            .color(TEXT_PRIMARY),
-                                    )
-                                    .truncate(),
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                draw_card_thumbnail(
+                                    ui,
+                                    thumbs,
+                                    Path::new(&c.file_path),
+                                    len_ms,
+                                    vec2(64.0, 38.0),
                                 );
-                            });
-                            ui.add_space(4.0);
-                            let len_ms = (c.end_ms - c.start_ms).max(0);
-                            let mb = (c.file_size_bytes as f64) / (1024.0 * 1024.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{} · {:.1} MB", format_ms(len_ms), mb))
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(TEXT_SECONDARY),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if !ms.active
-                                        && ui
-                                            .small_button("Copy")
-                                            .on_hover_text("Copy clip (Ctrl+V in Discord)")
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                    {
-                                        if let Err(e) = crate::share::copy_file_to_clipboard(
-                                            std::path::Path::new(&c.file_path),
-                                        ) {
-                                            coord.banner_message = Some(format!("Copy failed: {}", e));
-                                        } else {
-                                            coord.banner_message =
-                                                Some("Copied to clipboard".to_string());
+                                ui.vertical(|ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if ms.active {
+                                            draw_checkbox(ui, is_checked);
                                         }
-                                    }
-                                    ui.label(
-                                        RichText::new(format_timestamp(c.created_at_ms))
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(TEXT_MUTED),
-                                    );
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&c.title)
+                                                    .font(font_semibold(13.5))
+                                                    .color(TEXT_PRIMARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                    ui.add_space(4.0);
+                                    let mb = (c.file_size_bytes as f64) / (1024.0 * 1024.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{} · {:.1} MB", format_ms(len_ms), mb))
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if !ms.active
+                                                && ui
+                                                    .small_button("Copy")
+                                                    .on_hover_text("Copy clip (Ctrl+V in Discord)")
+                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                    .clicked()
+                                            {
+                                                if let Err(e) = crate::share::copy_file_to_clipboard(
+                                                    std::path::Path::new(&c.file_path),
+                                                ) {
+                                                    coord.banner_message = Some(format!("Copy failed: {}", e));
+                                                } else {
+                                                    coord.banner_message =
+                                                        Some("Copied to clipboard".to_string());
+                                                }
+                                            }
+                                            ui.label(
+                                                RichText::new(format_timestamp(c.created_at_ms))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(TEXT_MUTED),
+                                            );
+                                        });
+                                    });
                                 });
                             });
                         })
@@ -956,6 +985,40 @@ fn draw_sidebar_empty(ui: &mut Ui, text: &str) {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(text).size(13.0).color(TEXT_MUTED));
         });
+}
+
+fn draw_card_thumbnail(
+    ui: &mut Ui,
+    thumbs: &mut ThumbnailCache,
+    video_path: &Path,
+    duration_ms: i64,
+    size: egui::Vec2,
+) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    let rounding = CornerRadius::same(RADIUS_CONTROL);
+    p.rect_filled(rect, rounding, BG_SIDEBAR);
+    if let Some(tex) = thumbs.card_thumb(video_path, duration_ms) {
+        p.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        paint_icon(
+            p,
+            Rect::from_center_size(rect.center(), vec2(14.0, 14.0)),
+            Icon::Play,
+            TEXT_MUTED,
+        );
+    }
+    p.rect_stroke(
+        rect,
+        rounding,
+        Stroke::new(1.0, Color32::from_white_alpha(20)),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn format_timestamp(ms: i64) -> String {

@@ -6,6 +6,7 @@ use crate::theme::{
     RADIUS_CONTROL,
     RADIUS_TAG, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
+use crate::thumbnails::{STRIP_COLS, STRIP_FRAME_COUNT, STRIP_ROWS, ThumbnailCache};
 use crate::ui::hero_art::load_blended_hero_texture;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
@@ -145,10 +146,12 @@ impl TimelineState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_player_and_timeline(
     ui: &mut Ui,
     coord: &mut Coordinator,
     player: &mut VideoPlayerView,
+    thumbs: &mut ThumbnailCache,
     selected: &mut Option<SelectedMedia>,
     active_filter: &mut LibraryFilter,
     tl: &mut TimelineState,
@@ -500,6 +503,8 @@ pub fn draw_player_and_timeline(
         ui,
         coord,
         player,
+        thumbs,
+        &path,
         tl,
         &highlights,
         match_db_id,
@@ -808,6 +813,8 @@ fn draw_youtube_video_overlay(
     ui: &mut Ui,
     coord: &mut Coordinator,
     player: &mut VideoPlayerView,
+    thumbs: &mut ThumbnailCache,
+    video_path: &Path,
     tl: &mut TimelineState,
     highlights: &[HighlightEventRecord],
     match_db_id: Option<i64>,
@@ -898,7 +905,75 @@ fn draw_youtube_video_overlay(
             if let Some(hp) = bar_resp.hover_pos() {
                 let r = ((hp.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
                 let hover_ms = (r * duration_ms as f32) as i64;
-                bar_resp.on_hover_text(format_ms(hover_ms));
+                let preview_w = 160.0_f32;
+                let preview_h = 90.0_f32;
+                let cx = hp
+                    .x
+                    .clamp(video_rect.left() + preview_w * 0.5 + 8.0, video_rect.right() - preview_w * 0.5 - 8.0);
+                let bottom_y = bar_rect.top() - 10.0;
+                if bottom_y - preview_h >= video_rect.top() + 4.0 {
+                    let card_r = Rect::from_min_max(
+                        Pos2::new(cx - preview_w * 0.5, bottom_y - preview_h),
+                        Pos2::new(cx + preview_w * 0.5, bottom_y),
+                    );
+                    let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                        egui::Order::Foreground,
+                        egui::Id::unique("timeline_hover_preview"),
+                    ));
+                    fg.rect_filled(
+                        card_r.expand(2.0),
+                        CornerRadius::same(8),
+                        Color32::from_rgba_unmultiplied(10, 12, 16, 235),
+                    );
+                    if let Some(strip) = thumbs.hover_strip(video_path, duration_ms) {
+                        let idx = ((r * STRIP_FRAME_COUNT as f32) as usize)
+                            .min(STRIP_FRAME_COUNT - 1);
+                        let col = idx % STRIP_COLS;
+                        let row = idx / STRIP_COLS;
+                        let u0 = col as f32 / STRIP_COLS as f32;
+                        let u1 = (col + 1) as f32 / STRIP_COLS as f32;
+                        let v0 = row as f32 / STRIP_ROWS as f32;
+                        let v1 = (row + 1) as f32 / STRIP_ROWS as f32;
+                        fg.image(
+                            strip.id(),
+                            card_r,
+                            Rect::from_min_max(Pos2::new(u0, v0), Pos2::new(u1, v1)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        fg.rect_filled(card_r, CornerRadius::same(6), BG_SIDEBAR);
+                    }
+                    fg.rect_stroke(
+                        card_r.expand(2.0),
+                        CornerRadius::same(8),
+                        Stroke::new(1.0, Color32::from_white_alpha(48)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let ts_text = format_ms(hover_ms);
+                    let galley = fg.layout_no_wrap(
+                        ts_text,
+                        egui::FontId::monospace(11.0),
+                        Color32::WHITE,
+                    );
+                    let pill_w = galley.size().x + 12.0;
+                    let pill_r = Rect::from_center_size(
+                        Pos2::new(card_r.center().x, card_r.bottom() - 12.0),
+                        vec2(pill_w, 18.0),
+                    );
+                    fg.rect_filled(
+                        pill_r,
+                        CornerRadius::same(4),
+                        Color32::from_rgba_unmultiplied(8, 10, 14, 215),
+                    );
+                    fg.galley(
+                        Pos2::new(
+                            pill_r.center().x - galley.size().x * 0.5,
+                            pill_r.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        Color32::WHITE,
+                    );
+                }
             }
 
             // Control row inside the video frame
@@ -957,6 +1032,62 @@ fn draw_youtube_video_overlay(
                     {
                         coord.add_bookmark_at_ms(m_id, pos_ms);
                     }
+
+                    // Playback speed pill (click cycles 0.25x -> 0.5x -> 1x -> 1.5x -> 2x; right-click resets to 1x)
+                    let cur_speed = player.speed();
+                    let speed_label = if (cur_speed - 1.0).abs() < 0.01 {
+                        "1x".to_string()
+                    } else if (cur_speed - 0.25).abs() < 0.01 {
+                        "0.25x".to_string()
+                    } else if (cur_speed - 0.5).abs() < 0.01 {
+                        "0.5x".to_string()
+                    } else if (cur_speed - 1.5).abs() < 0.01 {
+                        "1.5x".to_string()
+                    } else {
+                        "2x".to_string()
+                    };
+                    let speed_active = (cur_speed - 1.0).abs() >= 0.01;
+                    let (sp_r, sp_resp) =
+                        ui.allocate_exact_size(vec2(42.0, 22.0), Sense::click());
+                    if sp_resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    let sp_bg = if speed_active {
+                        ACCENT_CRIMSON_SOFT
+                    } else if sp_resp.hovered() {
+                        Color32::from_white_alpha(28)
+                    } else {
+                        Color32::from_white_alpha(14)
+                    };
+                    let sp_fg = if speed_active { ACCENT_CRIMSON } else { Color32::WHITE };
+                    let sp_p = ui.painter();
+                    sp_p.rect_filled(sp_r, CornerRadius::same(4), sp_bg);
+                    let sp_g = sp_p.layout_no_wrap(speed_label, egui::FontId::monospace(11.5), sp_fg);
+                    sp_p.galley(
+                        Pos2::new(
+                            sp_r.center().x - sp_g.size().x * 0.5,
+                            sp_r.center().y - sp_g.size().y * 0.5,
+                        ),
+                        sp_g,
+                        sp_fg,
+                    );
+                    if sp_resp.secondary_clicked() {
+                        player.set_speed(1.0);
+                    } else if sp_resp.clicked() {
+                        let next = if cur_speed < 0.4 {
+                            0.5
+                        } else if cur_speed < 0.8 {
+                            1.0
+                        } else if cur_speed < 1.3 {
+                            1.5
+                        } else if cur_speed < 1.8 {
+                            2.0
+                        } else {
+                            0.25
+                        };
+                        player.set_speed(next);
+                    }
+                    sp_resp.on_hover_text("Playback speed (click to cycle, right-click for 1x)");
 
                     if has_dead_time
                         && icon_toggle_button(

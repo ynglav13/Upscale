@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.5"
+version = "0.5.0"
 edition = "2024"
 
 [workspace.dependencies]
@@ -34,7 +34,7 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 notify = "9"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts"] }
 egui = "0.38"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 alhazen-core = { version = "0.7.3", default-features = false, features = ["media-foundation", "audio-output", "ffmpeg-cli", "native-aac", "native-mp3"] }
 tray-icon = "0.28"
 global-hotkey = "0.11"

@@ -42,6 +42,7 @@ pub struct VideoPlayerView {
     last_max_size: Option<(u32, u32)>,
     desired_volume: f32,
     desired_muted: bool,
+    desired_speed: f64,
 }
 
 impl Default for VideoPlayerView {
@@ -68,6 +69,7 @@ impl VideoPlayerView {
             last_max_size: None,
             desired_volume: 1.0,
             desired_muted: false,
+            desired_speed: 1.0,
         }
     }
 
@@ -171,6 +173,7 @@ impl VideoPlayerView {
         if let Some((direct, mkv_path, used_fb)) = try_open_direct_or_cached(path, autoplay)? {
             direct.set_volume(self.desired_volume);
             direct.set_muted(self.desired_muted);
+            direct.set_speed(self.desired_speed);
             self.duration_ms = direct.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
             self.opened_path = Some(path.to_path_buf());
             self.active_mkv_path = Some(mkv_path);
@@ -209,6 +212,7 @@ impl VideoPlayerView {
                     Ok((p, used_fb)) => {
                         p.set_volume(self.desired_volume);
                         p.set_muted(self.desired_muted);
+                        p.set_speed(self.desired_speed);
                         self.duration_ms = p.duration().map(|d| d.as_millis() as i64).unwrap_or(0);
                         self.opened_path = Some(src);
                         self.active_mkv_path = Some(mkv_path);
@@ -340,6 +344,21 @@ impl VideoPlayerView {
         self.desired_muted = muted;
         if let Some(p) = &self.player {
             p.set_muted(muted);
+        }
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.player
+            .as_ref()
+            .map(|p| p.speed())
+            .unwrap_or(self.desired_speed)
+    }
+
+    pub fn set_speed(&mut self, speed: f64) {
+        let clamped = speed.clamp(0.25, 2.0);
+        self.desired_speed = clamped;
+        if let Some(p) = &self.player {
+            p.set_speed(clamped);
         }
     }
 
