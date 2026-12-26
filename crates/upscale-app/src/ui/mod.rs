@@ -344,9 +344,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Ready or Not Auto Per-Mission Bridge: Upscale automatically installs a lightweight read-only UE4SS Lua bridge into Ready or Not on startup (zero console popups, safe in Single Player & Co-op)",
-                "Records Only Live Missions: automatically starts recording when you load into a mission (naming the video after the real map like Thank You, Come Again / Valley of the Dolls) and auto-stops cleanly after the mission scoreboard—skipping HQ/lobby time",
-                "Live Ready or Not Highlights on APM Timeline: automatically pins Suspect Down, Suspect Arrested, and Officer Down markers while you play",
+                "Primary-Monitor Toast & Mini HUD: Toasts and the Recording HUD are now always anchored cleanly to your primary (main) monitor and never jump onto a secondary display when Discord or a browser is focused",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
