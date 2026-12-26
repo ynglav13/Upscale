@@ -11,14 +11,16 @@ use crate::ui::widgets::{
 };
 use crate::updater::APP_VERSION;
 use app_config::{
-    AudioCaptureMode, CaptureMode, MicFilterMode, QualityPreset, RateControlMode,
+    AudioCaptureMode, CaptureMode, GameProfile, MicFilterMode, QualityPreset, RateControlMode,
     ResolutionOption, VideoCodec,
 };
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
+use recorder_core::list_capturable_windows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     AutoCapture,
+    Games,
     VideoQuality,
     Audio,
     StorageAndKeys,
@@ -28,6 +30,9 @@ pub enum SettingsTab {
 pub struct SettingsUiState {
     pub tab: SettingsTab,
     pub show_advanced_encoder: bool,
+    pub custom_game_name: String,
+    pub custom_game_exe: String,
+    pub scanned_windows: Vec<(String, String)>,
 }
 
 impl Default for SettingsUiState {
@@ -35,6 +40,9 @@ impl Default for SettingsUiState {
         Self {
             tab: SettingsTab::AutoCapture,
             show_advanced_encoder: false,
+            custom_game_name: String::new(),
+            custom_game_exe: String::new(),
+            scanned_windows: Vec::new(),
         }
     }
 }
@@ -66,6 +74,8 @@ pub fn draw_settings_panel(
 
             settings_nav_item(ui, &mut state.tab, SettingsTab::AutoCapture, Icon::Crosshair, "Auto Capture");
             ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::Games, Icon::Library, "Games");
+            ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::VideoQuality, Icon::Monitor, "Video & NVENC");
             ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
@@ -85,6 +95,9 @@ pub fn draw_settings_panel(
                     match state.tab {
                         SettingsTab::AutoCapture => {
                             draw_auto_capture_tab(ui, coord, &mut changed);
+                        }
+                        SettingsTab::Games => {
+                            draw_games_tab(ui, coord, state, &mut changed);
                         }
                         SettingsTab::VideoQuality => {
                             draw_video_quality_tab(ui, coord, state, &mut changed);
@@ -230,6 +243,179 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             cols[1].add_space(6.0);
             *changed |= mode_toggle_tile(&mut cols[1], "Practice Range", &mut coord.settings.modes.shooting_range);
         });
+    });
+}
+
+fn draw_games_tab(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    state: &mut SettingsUiState,
+    changed: &mut bool,
+) {
+    page_heading(
+        ui,
+        "Games",
+        "Auto-detect and record Ready or Not and other PC games with isolated game audio",
+    );
+
+    section_card(ui, "Multi-Game Auto-Capture", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Auto-Record Detected Games",
+            "Automatically start recording (or Instant Replay) when any enabled game below launches",
+            &mut coord.settings.auto_record_other_games,
+        );
+        divider(ui);
+        ui.label(
+            RichText::new(format!(
+                "Tip: You can also press {} in any game or app to record its focused window and audio immediately.",
+                coord.settings.hotkeys.manual_toggle_key
+            ))
+            .size(12.0)
+            .color(TEXT_MUTED),
+        );
+    });
+
+    section_card(ui, "Supported Games", |ui| {
+        // Valorant is always integrated deeply via Riot Local API
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Valorant")
+                        .font(font_semibold(13.5))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.label(
+                    RichText::new("VALORANT-Win64-Shipping.exe · Deep Integration (Auto Highlights + Tracker)")
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new("Built-in")
+                        .size(11.5)
+                        .color(SEMANTIC_POS),
+                );
+            });
+        });
+
+        let mut remove_idx: Option<usize> = None;
+        for (idx, profile) in coord.settings.game_profiles.iter_mut().enumerate() {
+            divider(ui);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&profile.name)
+                            .font(font_semibold(13.5))
+                            .color(TEXT_PRIMARY),
+                    );
+                    let exe_hint = profile.exe_names.join(", ");
+                    ui.label(
+                        RichText::new(exe_hint)
+                            .monospace()
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if toggle_switch(ui, &mut profile.auto_record).changed() {
+                        *changed = true;
+                    }
+                    if profile.is_custom {
+                        ui.add_space(8.0);
+                        if icon_square_button(ui, Icon::Trash, SIGNAL_REC, "Remove custom game")
+                            .clicked()
+                        {
+                            remove_idx = Some(idx);
+                        }
+                    }
+                });
+            });
+        }
+        if let Some(idx) = remove_idx {
+            coord.settings.game_profiles.remove(idx);
+            *changed = true;
+        }
+    });
+
+    section_card(ui, "Add Custom Game", |ui| {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.custom_game_name)
+                    .hint_text("Game name (e.g. Escape from Tarkov)")
+                    .desired_width(240.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut state.custom_game_exe)
+                    .hint_text("Executable (e.g. EscapeFromTarkov.exe)")
+                    .desired_width(240.0),
+            );
+            if primary_button(ui, None, "Add").clicked() {
+                let name = state.custom_game_name.trim().to_string();
+                let exe = state.custom_game_exe.trim().to_string();
+                if !name.is_empty() && !exe.is_empty() {
+                    let id = name
+                        .to_ascii_lowercase()
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect::<String>();
+                    if !coord.settings.game_profiles.iter().any(|p| p.id == id) {
+                        coord.settings.game_profiles.insert(
+                            0,
+                            GameProfile {
+                                id,
+                                name,
+                                exe_names: vec![exe],
+                                title_keywords: Vec::new(),
+                                auto_record: true,
+                                is_custom: true,
+                            },
+                        );
+                        state.custom_game_name.clear();
+                        state.custom_game_exe.clear();
+                        *changed = true;
+                    }
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if secondary_button(ui, Some(Icon::Refresh), "Scan Open Windows").clicked() {
+                state.scanned_windows = list_capturable_windows()
+                    .into_iter()
+                    .filter(|w| {
+                        !w.exe_name.eq_ignore_ascii_case("upscale.exe")
+                            && !w.exe_name.eq_ignore_ascii_case("explorer.exe")
+                    })
+                    .map(|w| (w.title, w.exe_name))
+                    .collect();
+            }
+            ui.label(
+                RichText::new("Pick any currently running game window to fill in automatically")
+                    .size(11.5)
+                    .color(TEXT_MUTED),
+            );
+        });
+
+        if !state.scanned_windows.is_empty() {
+            ui.add_space(8.0);
+            let mut picked: Option<(String, String)> = None;
+            for (title, exe) in &state.scanned_windows {
+                ui.horizontal(|ui| {
+                    let label = format!("{} ({})", title, exe);
+                    if secondary_button(ui, None, &label).clicked() {
+                        picked = Some((title.clone(), exe.clone()));
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if let Some((title, exe)) = picked {
+                state.custom_game_name = title;
+                state.custom_game_exe = exe;
+            }
+        }
     });
 }
 

@@ -18,7 +18,10 @@ use media_manager::{
     download_ffmpeg_blocking, enforce_storage_quota, find_ffmpeg_exe, repair_video_to_clean_mp4,
     total_recordings_bytes,
 };
-use recorder_core::{RecorderEngine, RecordingSessionInfo, SystemCapabilities};
+use recorder_core::{
+    CapturableWindow, RecorderEngine, RecordingSessionInfo, SystemCapabilities,
+    find_foreground_window, list_capturable_windows,
+};
 use riot_detector::{
     ActiveMatchContext, DetectorEvent, LiveMatchPhase, LiveTrackerSnapshot, MatchSyncStatus,
     SessionLoopState, WakerCallback, default_shooter_log_path, find_match_t0_from_rounds,
@@ -49,7 +52,7 @@ pub enum BackgroundResult {
         remuxed_vod: Option<PathBuf>,
         finished_conversion: bool,
     },
-    ReplaySaved(Result<(PathBuf, i64, String, String, String), String>),
+    ReplaySaved(Result<(PathBuf, i64, String, String, String, String, String), String>),
     DiscordShared(Result<String, String>),
 }
 
@@ -69,6 +72,8 @@ pub struct Coordinator {
     pub riot_status_text: String,
     pub active_match: Option<ActiveMatchContext>,
     pub active_match_db_id: Option<i64>,
+    pub active_game: Option<(String, String, CapturableWindow)>,
+    pub recording_game_name: Option<String>,
     pub live_tracker: Option<LiveTrackerSnapshot>,
     pub tracker_overlay_visible: bool,
     pub matches: Vec<MatchRecord>,
@@ -93,6 +98,8 @@ pub struct Coordinator {
     tracker_overlay: Option<TrackerOverlay>,
     discord_rpc: Option<DiscordRpc>,
     last_rpc_sync: Option<Instant>,
+    last_game_scan: Option<Instant>,
+    game_absent_ticks: u8,
     syncing_match_ids: HashSet<i64>,
     server_in_progress_ids: HashSet<i64>,
     expired_unsynced_ids: HashSet<i64>,
@@ -150,9 +157,11 @@ impl Coordinator {
             recorder: Some(recorder),
             capabilities,
             riot_state: SessionLoopState::Offline,
-            riot_status_text: "Waiting for Valorant".to_string(),
+            riot_status_text: "Ready".to_string(),
             active_match: None,
             active_match_db_id: None,
+            active_game: None,
+            recording_game_name: None,
             live_tracker: None,
             tracker_overlay_visible: false,
             matches,
@@ -177,6 +186,8 @@ impl Coordinator {
             tracker_overlay,
             discord_rpc,
             last_rpc_sync: None,
+            last_game_scan: None,
+            game_absent_ticks: 0,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),
@@ -364,7 +375,7 @@ impl Coordinator {
             };
             if let Some(m) = self.active_match.as_ref() {
                 let d = if m.map_name.is_empty() {
-                    prefix.to_string()
+                    format!("{} · Valorant", prefix)
                 } else {
                     format!("{} · {}", prefix, m.map_name)
                 };
@@ -374,9 +385,19 @@ impl Coordinator {
                     format!("{} · {}", m.queue_mode.display_name(), m.agent_name)
                 };
                 (d, s, Some(start))
+            } else if let Some(game_name) = self.recording_game_name.as_ref() {
+                (format!("{} · {}", prefix, game_name), spec_state, Some(start))
+            } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
+                (format!("{} · {}", prefix, game_name), spec_state, Some(start))
             } else {
                 (format!("{} · Manual", prefix), spec_state, Some(start))
             }
+        } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
+            (
+                format!("Playing · {}", game_name),
+                spec_state,
+                Some(self.started_epoch_secs),
+            )
         } else {
             match self.riot_state {
                 SessionLoopState::InGame => {
@@ -401,7 +422,7 @@ impl Coordinator {
                     Some(self.started_epoch_secs),
                 ),
                 SessionLoopState::Offline => (
-                    "Waiting for Valorant".to_string(),
+                    "Ready to Record".to_string(),
                     spec_state,
                     Some(self.started_epoch_secs),
                 ),
@@ -496,17 +517,61 @@ impl Coordinator {
         };
         if rec.is_recording() {
             self.stop_active_recording(None)?;
+            self.recording_game_name = None;
             Ok(false)
         } else {
+            // Smart target selection: detected game (e.g. Ready or Not) -> foreground game window -> Valorant/monitor
+            let (game_id, game_name, prefer_val, target_win) =
+                if let Some((gid, gname, win)) = self.active_game.clone() {
+                    (gid, gname, false, Some(win))
+                } else if let Some(fg) = find_foreground_window() {
+                    if fg.exe_name.eq_ignore_ascii_case("VALORANT-Win64-Shipping.exe") {
+                        ("valorant".to_string(), "Valorant".to_string(), true, Some(fg))
+                    } else if let Some(prof) = self
+                        .settings
+                        .game_profiles
+                        .iter()
+                        .find(|p| p.matches_window(&fg.exe_name, &fg.title))
+                    {
+                        (prof.id.clone(), prof.name.clone(), false, Some(fg))
+                    } else {
+                        let clean_name = fg
+                            .exe_name
+                            .trim_end_matches(".exe")
+                            .trim_end_matches(".EXE")
+                            .to_string();
+                        let display = if !fg.title.is_empty() && fg.title.len() <= 32 {
+                            fg.title.clone()
+                        } else {
+                            clean_name.clone()
+                        };
+                        let id = clean_name
+                            .to_ascii_lowercase()
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                            .collect::<String>();
+                        (id, display, false, Some(fg))
+                    }
+                } else {
+                    ("manual".to_string(), "Manual Capture".to_string(), true, None)
+                };
+
             let stamp = Utc::now().format("%Y%m%d_%H%M%S");
-            let file_name = format!("manual_{}.mkv", stamp);
+            let file_name = format!("{}_{}.mkv", game_id, stamp);
             let out_path = self.settings.storage.recordings_dir.join(file_name);
-            let session = rec.start_recording(&self.settings, &out_path, true, None)?;
+            let session = rec.start_recording(
+                &self.settings,
+                &out_path,
+                prefer_val,
+                target_win.as_ref(),
+            )?;
             let encoder_label = crate::theme::friendly_encoder_name(&session.encoder_id).to_string();
             let db_id = self.db.insert_match(&MatchRecord {
                 id: 0,
-                match_id: format!("manual_{}", session.started_at_epoch_ms),
-                map_name: "Manual Capture".to_string(),
+                match_id: format!("{}_{}", game_id, session.started_at_epoch_ms),
+                game_id: game_id.clone(),
+                game_name: game_name.clone(),
+                map_name: game_name.clone(),
                 game_mode: "Manual".to_string(),
                 agent_name: encoder_label.clone(),
                 score_display: String::new(),
@@ -522,17 +587,19 @@ impl Coordinator {
                 is_manual: true,
             })?;
             self.active_match_db_id = Some(db_id);
-            self.banner_message = Some(format!("Recording started ({})", encoder_label));
+            self.recording_game_name = Some(game_name.clone());
+            self.banner_message = Some(format!("Recording {} ({})", game_name, encoder_label));
             self.show_toast(
                 ToastKind::RecordingStarted,
-                "Recording Started",
+                format!("Recording {}", game_name),
                 format!(
-                    "Manual Capture · {} ({} to stop)",
+                    "{} · {} to stop",
                     encoder_label, self.settings.hotkeys.manual_toggle_key
                 ),
             );
             self.refresh_library();
-        self.sync_recording_hud_now();
+            self.sync_recording_hud_now();
+            self.sync_discord_rpc_now();
             Ok(true)
         }
     }
@@ -649,28 +716,49 @@ impl Coordinator {
             return;
         };
         let duration_ms = (self.settings.storage.replay_buffer_sec as i64) * 1000;
-        let map_name = self
-            .active_match
-            .as_ref()
-            .map(|m| m.map_name.clone())
-            .unwrap_or_else(|| "Instant Replay".to_string());
-        let game_mode = self
-            .active_match
-            .as_ref()
-            .map(|m| m.queue_mode.display_name().to_string())
-            .unwrap_or_else(|| "Replay".to_string());
-        let agent_name = self
-            .active_match
-            .as_ref()
-            .map(|m| m.agent_name.clone())
-            .unwrap_or_else(|| "Valorant".to_string());
+        let (game_id, game_name, map_name, game_mode, agent_name) =
+            if let Some(m) = self.active_match.as_ref() {
+                (
+                    "valorant".to_string(),
+                    "Valorant".to_string(),
+                    m.map_name.clone(),
+                    m.queue_mode.display_name().to_string(),
+                    m.agent_name.clone(),
+                )
+            } else if let Some((gid, gname, _)) = self.active_game.as_ref() {
+                (
+                    gid.clone(),
+                    gname.clone(),
+                    gname.clone(),
+                    "Replay".to_string(),
+                    gname.clone(),
+                )
+            } else {
+                (
+                    "valorant".to_string(),
+                    "Valorant".to_string(),
+                    "Instant Replay".to_string(),
+                    "Replay".to_string(),
+                    "Replay".to_string(),
+                )
+            };
         let tx = self.bg_tx.clone();
         self.banner_message = Some("Saving Instant Replay...".to_string());
         self.show_toast(ToastKind::Bookmark, "Saving Replay...", "Writing buffer to disk");
         std::thread::spawn(move || {
             let res = replay
                 .save_buffer()
-                .map(|p| (p.to_path_buf(), duration_ms, map_name, game_mode, agent_name))
+                .map(|p| {
+                    (
+                        p.to_path_buf(),
+                        duration_ms,
+                        game_id,
+                        game_name,
+                        map_name,
+                        game_mode,
+                        agent_name,
+                    )
+                })
                 .map_err(|e| e.to_string());
             let _ = tx.send(BackgroundResult::ReplaySaved(res));
         });
@@ -1022,6 +1110,8 @@ impl Coordinator {
                                     let rec = MatchRecord {
                                         id: 0,
                                         match_id: ctx.match_id.clone(),
+                                        game_id: "valorant".to_string(),
+                                        game_name: "Valorant".to_string(),
                                         map_name: ctx.map_name.clone(),
                                         game_mode: ctx.queue_mode.display_name().to_string(),
                                         agent_name: ctx.agent_name.clone(),
@@ -1383,12 +1473,22 @@ impl Coordinator {
                     self.refresh_library();
                     self.sync_recording_hud_now();
                 }
-                BackgroundResult::ReplaySaved(Ok((vod_path, duration_ms, map_name, game_mode, agent_name))) => {
+                BackgroundResult::ReplaySaved(Ok((
+                    vod_path,
+                    duration_ms,
+                    game_id,
+                    game_name,
+                    map_name,
+                    game_mode,
+                    agent_name,
+                ))) => {
                     let size = std::fs::metadata(&vod_path).map(|m| m.len()).unwrap_or(0);
                     let now_ms = Utc::now().timestamp_millis();
                     let rec = MatchRecord {
                         id: 0,
                         match_id: format!("replay_{}", now_ms),
+                        game_id,
+                        game_name,
                         map_name: map_name.clone(),
                         game_mode,
                         agent_name,
@@ -1463,6 +1563,7 @@ impl Coordinator {
                     .iter()
                     .filter(|m| {
                         !m.is_manual
+                            && m.game_id == "valorant"
                             && m.duration_ms > 0
                             && m.score_display.is_empty()
                             && !self.syncing_match_ids.contains(&m.id)
@@ -1477,6 +1578,16 @@ impl Coordinator {
                     self.sync_match_highlights_async(id, false);
                 }
             }
+        }
+
+        // Lightweight 2.5s scan for non-Valorant games (Ready or Not, CS2, LoL, custom games, etc.)
+        if self.active_match.is_none()
+            && self
+                .last_game_scan
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(2500))
+        {
+            self.last_game_scan = Some(Instant::now());
+            self.poll_other_games(&mut cmd);
         }
 
         if self.is_recording() {
@@ -1502,7 +1613,175 @@ impl Coordinator {
         cmd
     }
 
+    fn poll_other_games(&mut self, cmd: &mut UiCommand) {
+        let windows = list_capturable_windows();
+        let found = self.settings.game_profiles.iter().find_map(|prof| {
+            windows
+                .iter()
+                .find(|w| prof.matches_window(&w.exe_name, &w.title))
+                .map(|w| (prof.clone(), w.clone()))
+        });
+
+        if let Some((profile, win)) = found {
+            self.game_absent_ticks = 0;
+            let is_new_game = self
+                .active_game
+                .as_ref()
+                .is_none_or(|(gid, _, _)| gid != &profile.id);
+            self.active_game = Some((profile.id.clone(), profile.name.clone(), win.clone()));
+
+            if is_new_game {
+                log::info!(
+                    "Detected game: {} ({}) window={}x{}",
+                    profile.name,
+                    win.exe_name,
+                    win.width,
+                    win.height
+                );
+                self.sync_discord_rpc_now();
+            }
+
+            let should_auto = self.settings.auto_record_other_games
+                && profile.auto_record
+                && self.settings.capture_mode != CaptureMode::Manual;
+
+            if should_auto && !self.is_recording() && is_new_game {
+                if self.settings.capture_mode == CaptureMode::InstantReplay {
+                    if let Some(rec) = &mut self.recorder {
+                        match rec.start_replay_buffer(
+                            &self.settings,
+                            &self.settings.storage.recordings_dir,
+                            false,
+                            Some(&win),
+                        ) {
+                            Ok(session) => {
+                                self.active_match_db_id = None;
+                                self.recording_game_name = Some(profile.name.clone());
+                                self.show_toast(
+                                    ToastKind::RecordingStarted,
+                                    format!("Replay Buffer · {}", profile.name),
+                                    format!(
+                                        "{} ({}s) · {} to save",
+                                        crate::theme::friendly_encoder_name(&session.encoder_id),
+                                        self.settings.storage.replay_buffer_sec,
+                                        self.settings.hotkeys.bookmark_key
+                                    ),
+                                );
+                                if self.settings.stealth_in_game {
+                                    *cmd = UiCommand::HideForInGameStealth;
+                                }
+                                self.sync_recording_hud_now();
+                                self.sync_discord_rpc_now();
+                            }
+                            Err(err) => {
+                                log::error!("Replay buffer for {} failed: {}", profile.name, err);
+                                self.banner_message =
+                                    Some(format!("Replay buffer failed: {}", err));
+                            }
+                        }
+                    }
+                } else {
+                    let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+                    let file_name = format!("{}_{}.mkv", profile.id, stamp);
+                    let out_path = self.settings.storage.recordings_dir.join(file_name);
+                    if let Some(rec) = &mut self.recorder {
+                        match rec.start_recording(&self.settings, &out_path, false, Some(&win)) {
+                            Ok(session) => {
+                                let encoder_label =
+                                    crate::theme::friendly_encoder_name(&session.encoder_id)
+                                        .to_string();
+                                log::info!(
+                                    "Auto-recording {} started (encoder={} source={})",
+                                    profile.name,
+                                    session.encoder_id,
+                                    session.capture_source
+                                );
+                                let rec_row = MatchRecord {
+                                    id: 0,
+                                    match_id: format!(
+                                        "{}_{}",
+                                        profile.id, session.started_at_epoch_ms
+                                    ),
+                                    game_id: profile.id.clone(),
+                                    game_name: profile.name.clone(),
+                                    map_name: profile.name.clone(),
+                                    game_mode: "Session".to_string(),
+                                    agent_name: encoder_label.clone(),
+                                    score_display: String::new(),
+                                    won: None,
+                                    kills: 0,
+                                    deaths: 0,
+                                    assists: 0,
+                                    video_path: session.output_path.to_string_lossy().to_string(),
+                                    started_at_ms: session.started_at_epoch_ms,
+                                    duration_ms: 0,
+                                    file_size_bytes: 0,
+                                    starred: false,
+                                    is_manual: true,
+                                };
+                                if let Ok(id) = self.db.insert_match(&rec_row) {
+                                    self.active_match_db_id = Some(id);
+                                }
+                                self.recording_game_name = Some(profile.name.clone());
+                                self.show_toast(
+                                    ToastKind::RecordingStarted,
+                                    format!("Recording {}", profile.name),
+                                    format!(
+                                        "{} · {} bookmark · {} stop",
+                                        encoder_label,
+                                        self.settings.hotkeys.bookmark_key,
+                                        self.settings.hotkeys.manual_toggle_key
+                                    ),
+                                );
+                                if self.settings.stealth_in_game {
+                                    *cmd = UiCommand::HideForInGameStealth;
+                                }
+                                self.refresh_library();
+                                self.sync_recording_hud_now();
+                                self.sync_discord_rpc_now();
+                            }
+                            Err(err) => {
+                                log::error!(
+                                    "Auto-record {} failed: {}",
+                                    profile.name,
+                                    err
+                                );
+                                self.banner_message =
+                                    Some(format!("Auto-record {} failed: {}", profile.name, err));
+                                self.show_toast(
+                                    ToastKind::Warning,
+                                    format!("{} Record Failed", profile.name),
+                                    err.to_string(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        } else if self.active_game.is_some() {
+            self.game_absent_ticks = self.game_absent_ticks.saturating_add(1);
+            // Wait 2 consecutive scans (~5s) so alt-tabs / loading screens never cut a session short
+            if self.game_absent_ticks >= 2 {
+                let ended_name = self
+                    .active_game
+                    .take()
+                    .map(|(_, name, _)| name)
+                    .unwrap_or_default();
+                self.game_absent_ticks = 0;
+                log::info!("Game closed: {}", ended_name);
+                if self.is_recording() && self.recording_game_name.is_some() {
+                    let _ = self.stop_active_recording(None);
+                    if self.settings.stealth_in_game {
+                        *cmd = UiCommand::ShowWindow;
+                    }
+                }
+                self.sync_discord_rpc_now();
+            }
+        }
+    }
+
     fn stop_active_recording(&mut self, _match_id: Option<&str>) -> Result<()> {
+        self.recording_game_name = None;
         let stopped = if let Some(rec) = &mut self.recorder {
             rec.stop_recording()?
         } else {
@@ -1909,6 +2188,8 @@ impl Coordinator {
             riot_status_text: "In Lobby".to_string(),
             active_match: None,
             active_match_db_id: None,
+            active_game: None,
+            recording_game_name: None,
             live_tracker: None,
             tracker_overlay_visible: false,
             matches: Vec::new(),
@@ -1933,6 +2214,8 @@ impl Coordinator {
             tracker_overlay: None,
             discord_rpc: None,
             last_rpc_sync: None,
+            last_game_scan: None,
+            game_absent_ticks: 0,
             syncing_match_ids: HashSet::new(),
             server_in_progress_ids: HashSet::new(),
             expired_unsynced_ids: HashSet::new(),

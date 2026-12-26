@@ -5,4 +5,7 @@ pub mod windows_enum;
 
 pub use capabilities::{AudioDeviceInfo, EncoderInfo, MicFilterCapabilities, SystemCapabilities};
 pub use recorder::{RecorderEngine, RecorderHealthStats, RecordingSessionInfo};
-pub use windows_enum::{CapturableWindow, find_valorant_window, list_capturable_windows};
+pub use windows_enum::{
+    CapturableWindow, find_foreground_window, find_valorant_window, find_window_for_profile,
+    list_capturable_windows,
+};

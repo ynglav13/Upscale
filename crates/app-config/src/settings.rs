@@ -330,6 +330,168 @@ impl Default for HotkeySettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GameProfile {
+    pub id: String,
+    pub name: String,
+    pub exe_names: Vec<String>,
+    #[serde(default)]
+    pub title_keywords: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_record: bool,
+    #[serde(default)]
+    pub is_custom: bool,
+}
+
+impl GameProfile {
+    pub fn matches_window(&self, exe_name: &str, title: &str) -> bool {
+        if self
+            .exe_names
+            .iter()
+            .any(|e| !e.is_empty() && exe_name.eq_ignore_ascii_case(e))
+        {
+            return true;
+        }
+        let lower_title = title.to_ascii_lowercase();
+        self.title_keywords
+            .iter()
+            .any(|kw| !kw.is_empty() && lower_title.contains(&kw.to_ascii_lowercase()))
+    }
+}
+
+pub fn default_game_profiles() -> Vec<GameProfile> {
+    vec![
+        GameProfile {
+            id: "ready_or_not".to_string(),
+            name: "Ready or Not".to_string(),
+            exe_names: vec![
+                "ReadyOrNot-Win64-Shipping.exe".to_string(),
+                "ReadyOrNotSteam-Win64-Shipping.exe".to_string(),
+                "ReadyOrNot.exe".to_string(),
+            ],
+            title_keywords: vec!["Ready Or Not".to_string(), "Ready or Not".to_string()],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "cs2".to_string(),
+            name: "Counter-Strike 2".to_string(),
+            exe_names: vec!["cs2.exe".to_string()],
+            title_keywords: vec!["Counter-Strike 2".to_string()],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "league_of_legends".to_string(),
+            name: "League of Legends".to_string(),
+            exe_names: vec!["League of Legends.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "dota2".to_string(),
+            name: "Dota 2".to_string(),
+            exe_names: vec!["dota2.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "apex_legends".to_string(),
+            name: "Apex Legends".to_string(),
+            exe_names: vec!["r5apex.exe".to_string(), "r5apex_dx12.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "pubg".to_string(),
+            name: "PUBG: BATTLEGROUNDS".to_string(),
+            exe_names: vec!["TslGame.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "fortnite".to_string(),
+            name: "Fortnite".to_string(),
+            exe_names: vec!["FortniteClient-Win64-Shipping.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "overwatch2".to_string(),
+            name: "Overwatch 2".to_string(),
+            exe_names: vec!["Overwatch.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "marvel_rivals".to_string(),
+            name: "Marvel Rivals".to_string(),
+            exe_names: vec!["Marvel-Win64-Shipping.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "delta_force".to_string(),
+            name: "Delta Force".to_string(),
+            exe_names: vec!["DeltaForceClient-Win64-Shipping.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "r6_siege".to_string(),
+            name: "Rainbow Six Siege".to_string(),
+            exe_names: vec![
+                "RainbowSix.exe".to_string(),
+                "RainbowSix_Vulkan.exe".to_string(),
+                "RainbowSix_DX12.exe".to_string(),
+            ],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "gta5".to_string(),
+            name: "GTA V / FiveM".to_string(),
+            exe_names: vec!["GTA5.exe".to_string(), "FiveM_GTAProcess.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "minecraft".to_string(),
+            name: "Minecraft".to_string(),
+            exe_names: vec!["Minecraft.Windows.exe".to_string()],
+            title_keywords: vec!["Minecraft".to_string()],
+            auto_record: false,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "elden_ring".to_string(),
+            name: "Elden Ring".to_string(),
+            exe_names: vec!["eldenring.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+        GameProfile {
+            id: "genshin_impact".to_string(),
+            name: "Genshin Impact".to_string(),
+            exe_names: vec!["GenshinImpact.exe".to_string(), "YuanShen.exe".to_string()],
+            title_keywords: vec![],
+            auto_record: true,
+            is_custom: false,
+        },
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub capture_mode: CaptureMode,
@@ -349,6 +511,10 @@ pub struct AppSettings {
     pub discord_rpc_enabled: bool,
     #[serde(default = "default_discord_rpc_client_id")]
     pub discord_rpc_client_id: String,
+    #[serde(default = "default_true")]
+    pub auto_record_other_games: bool,
+    #[serde(default = "default_game_profiles")]
+    pub game_profiles: Vec<GameProfile>,
     #[serde(default)]
     pub update_manifest_url: String,
     #[serde(default)]
@@ -373,6 +539,8 @@ impl Default for AppSettings {
             toast_sound: true,
             discord_rpc_enabled: true,
             discord_rpc_client_id: default_discord_rpc_client_id(),
+            auto_record_other_games: true,
+            game_profiles: default_game_profiles(),
             update_manifest_url: String::new(),
             last_seen_version: String::new(),
             video: VideoSettings::default(),
@@ -397,6 +565,12 @@ impl AppSettings {
             // Migrate legacy mic_noise_suppression=false configs that predate mic_filter_mode.
             if !content.contains("mic_filter_mode") && !parsed.audio.mic_noise_suppression {
                 parsed.audio.mic_filter_mode = MicFilterMode::Off;
+            }
+            // Merge any newly added built-in game profiles without overwriting user toggles.
+            for builtin in default_game_profiles() {
+                if !parsed.game_profiles.iter().any(|p| p.id == builtin.id) {
+                    parsed.game_profiles.push(builtin);
+                }
             }
             return parsed;
         }

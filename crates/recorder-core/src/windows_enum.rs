@@ -74,6 +74,72 @@ pub fn find_discord_window() -> Option<CapturableWindow> {
     })
 }
 
+pub fn find_window_for_profile(
+    exe_names: &[String],
+    title_keywords: &[String],
+) -> Option<CapturableWindow> {
+    list_capturable_windows().into_iter().find(|w| {
+        if exe_names
+            .iter()
+            .any(|e| !e.is_empty() && w.exe_name.eq_ignore_ascii_case(e))
+        {
+            return true;
+        }
+        let lower_title = w.title.to_ascii_lowercase();
+        title_keywords
+            .iter()
+            .any(|kw| !kw.is_empty() && lower_title.contains(&kw.to_ascii_lowercase()))
+    })
+}
+
+pub fn find_foreground_window() -> Option<CapturableWindow> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return None;
+    }
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+    if pid == 0 {
+        return None;
+    }
+    let title = read_window_title(fg);
+    let class_name = read_window_class(fg);
+    let exe_name = read_process_exe_name(pid)?;
+    if exe_name.eq_ignore_ascii_case("upscale.exe")
+        || exe_name.eq_ignore_ascii_case("explorer.exe")
+    {
+        return None;
+    }
+    let mut rect = RECT::default();
+    let (width, height) = if unsafe { GetClientRect(fg, &mut rect) }.is_ok() {
+        (
+            (rect.right - rect.left).max(0) as u32,
+            (rect.bottom - rect.top).max(0) as u32,
+        )
+    } else {
+        (1920, 1080)
+    };
+    if width < 320 || height < 240 {
+        return None;
+    }
+    let obs_id = format!(
+        "{}:{}:{}",
+        encode_obs_part(&title),
+        encode_obs_part(&class_name),
+        encode_obs_part(&exe_name)
+    );
+    Some(CapturableWindow {
+        pid,
+        title,
+        class_name,
+        exe_name,
+        obs_id,
+        width,
+        height,
+    })
+}
+
 unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let params = unsafe { &mut *(lparam.0 as *mut EnumParams) };
 

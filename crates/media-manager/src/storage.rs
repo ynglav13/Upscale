@@ -83,6 +83,8 @@ mod tests {
         db.insert_match(&MatchRecord {
             id: 0,
             match_id: "m1".into(),
+            game_id: "valorant".into(),
+            game_name: "Valorant".into(),
             map_name: "Ascent".into(),
             game_mode: "Competitive".into(),
             agent_name: "Jett".into(),
@@ -103,6 +105,8 @@ mod tests {
         db.insert_match(&MatchRecord {
             id: 0,
             match_id: "m2".into(),
+            game_id: "valorant".into(),
+            game_name: "Valorant".into(),
             map_name: "Bind".into(),
             game_mode: "Competitive".into(),
             agent_name: "Reyna".into(),
@@ -123,6 +127,8 @@ mod tests {
         db.insert_match(&MatchRecord {
             id: 0,
             match_id: "m3".into(),
+            game_id: "valorant".into(),
+            game_name: "Valorant".into(),
             map_name: "Haven".into(),
             game_mode: "Swiftplay".into(),
             agent_name: "Omen".into(),

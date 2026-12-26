@@ -344,8 +344,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Compact Top-Right Toast: restored the classic 2-line dark card with left accent bar & icon disc docked cleanly at top-right, now slimmer and auto-sized to fit text",
-                "Fixed Bottom Event Strip Clipping: reserved full bottom clearance so quick-jump highlight chips (1K, Multi, Clutch, Death) are never cut off at the bottom edge",
+                "Ready or Not & Multi-Game Auto-Capture: Upscale now automatically detects and records Ready or Not (plus 14+ built-in PC games like CS2, LoL, Apex, PUBG, GTA V) with isolated game audio, Discord voice, and mic tracks",
+                "Smart F10 Focus Capture & Custom Games: press F10 in any game to record its exact window & audio, or add any custom .exe in Settings → Games",
+                "Library Game Filter & Multi-Game Discord RPC: filter recordings by game in Library and display the active game automatically on Discord Rich Presence",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
@@ -587,6 +588,8 @@ mod tests {
             .insert_match(&MatchRecord {
                 id: 0,
                 match_id: "test-match-1".into(),
+                game_id: "valorant".into(),
+                game_name: "Valorant".into(),
                 map_name: "Ascent".into(),
                 game_mode: "Competitive".into(),
                 agent_name: "Jett".into(),

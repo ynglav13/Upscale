@@ -61,10 +61,22 @@ impl HighlightKind {
     }
 }
 
+fn default_game_id() -> String {
+    "valorant".to_string()
+}
+
+fn default_game_name() -> String {
+    "Valorant".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchRecord {
     pub id: i64,
     pub match_id: String,
+    #[serde(default = "default_game_id")]
+    pub game_id: String,
+    #[serde(default = "default_game_name")]
+    pub game_name: String,
     pub map_name: String,
     pub game_mode: String,
     pub agent_name: String,
@@ -141,6 +153,8 @@ impl Database {
             CREATE TABLE IF NOT EXISTS matches (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 match_id TEXT NOT NULL,
+                game_id TEXT NOT NULL DEFAULT 'valorant',
+                game_name TEXT NOT NULL DEFAULT 'Valorant',
                 map_name TEXT NOT NULL,
                 game_mode TEXT NOT NULL,
                 agent_name TEXT NOT NULL,
@@ -177,18 +191,39 @@ impl Database {
             );
             ",
         )?;
+        // Backward-compatible migration for existing databases created before v0.4.0
+        let _ = self.conn.execute(
+            "ALTER TABLE matches ADD COLUMN game_id TEXT NOT NULL DEFAULT 'valorant'",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE matches ADD COLUMN game_name TEXT NOT NULL DEFAULT 'Valorant'",
+            [],
+        );
         Ok(())
     }
 
     pub fn insert_match(&self, m: &MatchRecord) -> Result<i64> {
+        let game_id = if m.game_id.is_empty() {
+            "valorant"
+        } else {
+            m.game_id.as_str()
+        };
+        let game_name = if m.game_name.is_empty() {
+            "Valorant"
+        } else {
+            m.game_name.as_str()
+        };
         self.conn.execute(
             "INSERT INTO matches (
-                match_id, map_name, game_mode, agent_name, score_display, won,
+                match_id, game_id, game_name, map_name, game_mode, agent_name, score_display, won,
                 kills, deaths, assists, video_path, started_at_ms, duration_ms,
                 file_size_bytes, starred, is_manual
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 m.match_id,
+                game_id,
+                game_name,
                 m.map_name,
                 m.game_mode,
                 m.agent_name,
@@ -287,31 +322,33 @@ impl Database {
 
     pub fn list_matches(&self) -> Result<Vec<MatchRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, match_id, map_name, game_mode, agent_name, score_display, won,
+            "SELECT id, match_id, game_id, game_name, map_name, game_mode, agent_name, score_display, won,
                     kills, deaths, assists, video_path, started_at_ms, duration_ms,
                     file_size_bytes, starred, is_manual
              FROM matches
              ORDER BY started_at_ms DESC",
         )?;
         let rows = stmt.query_map([], |row| {
-            let won_val: Option<i64> = row.get(6)?;
+            let won_val: Option<i64> = row.get(8)?;
             Ok(MatchRecord {
                 id: row.get(0)?,
                 match_id: row.get(1)?,
-                map_name: row.get(2)?,
-                game_mode: row.get(3)?,
-                agent_name: row.get(4)?,
-                score_display: row.get(5)?,
+                game_id: row.get(2)?,
+                game_name: row.get(3)?,
+                map_name: row.get(4)?,
+                game_mode: row.get(5)?,
+                agent_name: row.get(6)?,
+                score_display: row.get(7)?,
                 won: won_val.map(|v| v != 0),
-                kills: row.get(7)?,
-                deaths: row.get(8)?,
-                assists: row.get(9)?,
-                video_path: row.get(10)?,
-                started_at_ms: row.get(11)?,
-                duration_ms: row.get(12)?,
-                file_size_bytes: row.get::<_, i64>(13)?.max(0) as u64,
-                starred: row.get::<_, i64>(14)? != 0,
-                is_manual: row.get::<_, i64>(15)? != 0,
+                kills: row.get(9)?,
+                deaths: row.get(10)?,
+                assists: row.get(11)?,
+                video_path: row.get(12)?,
+                started_at_ms: row.get(13)?,
+                duration_ms: row.get(14)?,
+                file_size_bytes: row.get::<_, i64>(15)?.max(0) as u64,
+                starred: row.get::<_, i64>(16)? != 0,
+                is_manual: row.get::<_, i64>(17)? != 0,
             })
         })?;
         let mut out = Vec::new();
