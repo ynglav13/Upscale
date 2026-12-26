@@ -248,6 +248,12 @@ impl Coordinator {
         }
 
         if with_desktop_integrations {
+            std::thread::spawn(|| {
+                crate::player_view::VideoPlayerView::prune_preview_cache(
+                    1_500_000_000,
+                    7 * 86_400,
+                );
+            });
             coord.reload_hotkeys();
             coord.check_for_updates_async();
             coord.sync_discord_rpc_now();
@@ -331,13 +337,18 @@ impl Coordinator {
     ) {
         let mut paths: Vec<PathBuf> = Vec::new();
         let mut deleted_count = 0usize;
+        let mut freed_bytes = 0u64;
 
         for &id in match_ids {
             if self.converting_match_ids.contains(&id) || self.compiling_reel_match_ids.contains(&id) {
                 continue;
             }
             if let Some(m) = self.matches.iter().find(|m| m.id == id) {
-                paths.push(PathBuf::from(&m.video_path));
+                let p = PathBuf::from(&m.video_path);
+                freed_bytes = freed_bytes.saturating_add(
+                    std::fs::metadata(&p).map(|md| md.len()).unwrap_or(m.file_size_bytes),
+                );
+                paths.push(p);
                 if self.db.delete_match(id).is_ok() {
                     deleted_count += 1;
                 }
@@ -345,7 +356,11 @@ impl Coordinator {
         }
         for &id in clip_ids {
             if let Some(c) = self.clips.iter().find(|c| c.id == id) {
-                paths.push(PathBuf::from(&c.file_path));
+                let p = PathBuf::from(&c.file_path);
+                freed_bytes = freed_bytes.saturating_add(
+                    std::fs::metadata(&p).map(|md| md.len()).unwrap_or(c.file_size_bytes),
+                );
+                paths.push(p);
                 if self.db.delete_clip(id).is_ok() {
                     deleted_count += 1;
                 }
@@ -355,6 +370,7 @@ impl Coordinator {
         if !paths.is_empty() {
             std::thread::spawn(move || {
                 for p in paths {
+                    crate::player_view::VideoPlayerView::invalidate_cache_for(&p);
                     for attempt in 0..6 {
                         if delete_file_with_mode(&p, move_to_recycle_bin) {
                             break;
@@ -378,6 +394,7 @@ impl Coordinator {
             self.show_toast(ToastKind::Bookmark, "Library Updated", msg);
         }
         self.refresh_library();
+        self.used_storage_bytes = self.used_storage_bytes.saturating_sub(freed_bytes);
     }
 
     pub fn highlights_for(&self, match_db_id: i64) -> &[HighlightEventRecord] {
@@ -2291,8 +2308,13 @@ impl Coordinator {
             self.show_toast(ToastKind::RecordingSaved, "Recording Saved", subtitle);
         }
 
-        if self.settings.storage.auto_cleanup {
-            let _ = enforce_storage_quota(&self.db, self.settings.storage.max_storage_gb);
+        if self.settings.storage.auto_cleanup
+            && let Ok(removed) =
+                enforce_storage_quota(&self.db, self.settings.storage.max_storage_gb)
+        {
+            for p in removed {
+                crate::player_view::VideoPlayerView::invalidate_cache_for(&p);
+            }
         }
         self.refresh_library();
         self.sync_recording_hud_now();

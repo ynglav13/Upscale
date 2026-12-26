@@ -371,21 +371,36 @@ pub fn draw_player_and_timeline(
             if i.key_pressed(Key::O) {
                 set_trim_end(tl, pos_ms, duration_ms);
             }
+            let seek_step = if i.modifiers.shift { 1_000 } else { 5_000 };
             if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::J) {
                 tl.previewing_trim = false;
-                player.seek_ms((pos_ms - 5_000).max(0));
+                player.seek_ms((pos_ms - seek_step).max(0));
             }
             if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::L) {
                 tl.previewing_trim = false;
-                player.seek_ms((pos_ms + 5_000).min(duration_ms));
+                player.seek_ms((pos_ms + seek_step).min(duration_ms));
             }
             if i.key_pressed(Key::Comma) {
                 tl.previewing_trim = false;
-                player.seek_ms((pos_ms - 200).max(0));
+                if player.is_playing() {
+                    player.toggle_play_pause();
+                }
+                player.seek_ms((pos_ms - 33).max(0));
             }
             if i.key_pressed(Key::Period) {
                 tl.previewing_trim = false;
-                player.seek_ms((pos_ms + 200).min(duration_ms));
+                if player.is_playing() {
+                    player.toggle_play_pause();
+                }
+                player.seek_ms((pos_ms + 33).min(duration_ms));
+            }
+            if i.key_pressed(Key::Home) {
+                tl.previewing_trim = false;
+                player.seek_ms(tl.trim_in_ms.clamp(0, duration_ms));
+            }
+            if i.key_pressed(Key::End) {
+                tl.previewing_trim = false;
+                player.seek_ms(tl.trim_out_ms.clamp(0, duration_ms));
             }
             if i.key_pressed(Key::M)
                 && let Some(m_id) = match_db_id

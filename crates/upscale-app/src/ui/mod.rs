@@ -344,9 +344,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Multi-Select Delete & Recycle Bin: select multiple videos or clips in Library (via the Select button or Ctrl+Click) and choose between Move to Recycle Bin or Delete Permanently",
-                "Ready or Not Bridge v2 (Self-Only Highlights): Suspect Down, Suspect Arrested, and Evidence Collected now track only your own actions (filtering out teammates), plus automatic Mission Objective markers and clean DLC map names (e.g. No Reservations)",
-                "Polished Library Cards: fixed long mission names overlapping the star icon by cleanly truncating titles and aligning metadata on a 4px grid",
+                "Ready or Not Bridge v3 (Verified UE5 Telemetry): fixed Evidence Collected & Mission Objectives detection using verified ScoringManager and GameState.MissionObjectives reflection (CDO-safe, works in Solo & Co-op, self-only filtering)",
+                "Preview Cache & Storage Optimization: fixed preview MKV cache leak on delete/quota eviction, added automatic background cache pruning (1.5 GB / 7-day cap), instant storage gauge updates, and empty game folder cleanup",
+                "Frame-Accurate Editing Shortcuts: Comma/Period now step frame-by-frame (33ms, auto-pause), Shift+Left/Right fine-seek 1s, and Home/End jump straight to Trim In/Out points",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
