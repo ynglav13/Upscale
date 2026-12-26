@@ -48,6 +48,12 @@ pub fn enforce_storage_quota_bytes(db: &Database, limit_bytes: u64) -> Result<Ve
         let size = file_size_or_recorded(&path, m.file_size_bytes);
         if path.exists() {
             let _ = std::fs::remove_file(&path);
+            // Clean up empty game subfolder (std::fs::remove_dir only succeeds when empty).
+            if let Some(parent) = path.parent()
+                && parent.file_name().is_some_and(|n| n != "Upscale")
+            {
+                let _ = std::fs::remove_dir(parent);
+            }
         }
         db.delete_match(m.id)?;
         current_total = current_total.saturating_sub(size);

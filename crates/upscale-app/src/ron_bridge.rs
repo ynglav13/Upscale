@@ -10,7 +10,7 @@ const UE4SS_RELEASE_API: &str =
     "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest";
 
 /// Version marker embedded inside `main.lua` so Upscale can upgrade the Lua script automatically.
-const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V2";
+const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RonBridgeStatus {
@@ -395,6 +395,7 @@ local current_map_key = ""
 local seen_down = {{}}
 local seen_arrested = {{}}
 local seen_evidence = {{}}
+local seen_evidence_bags = {{}}
 local seen_objectives = {{}}
 local my_neutralized = 0
 local my_arrested = 0
@@ -403,12 +404,15 @@ local objectives_completed = 0
 local last_objective_name = ""
 local last_ammo_count = -1
 local last_shot_time = 0
+local last_scoring_evidence = -1
+local last_scoring_objectives = -1
 
 local function reset_mission_counters(map_key)
     current_map_key = map_key
     seen_down = {{}}
     seen_arrested = {{}}
     seen_evidence = {{}}
+    seen_evidence_bags = {{}}
     seen_objectives = {{}}
     my_neutralized = 0
     my_arrested = 0
@@ -417,6 +421,8 @@ local function reset_mission_counters(map_key)
     last_objective_name = ""
     last_ammo_count = -1
     last_shot_time = 0
+    last_scoring_evidence = -1
+    last_scoring_objectives = -1
 end
 
 local function escape_json(s)
@@ -605,6 +611,87 @@ local function write_state(phase, map_raw, map_name, mission_ended, player_dead)
     end
 end
 
+local function is_cdo(uobj)
+    local ok, fn = pcall(function() return uobj:GetFullName() end)
+    if ok and fn and fn:find("Default__", 1, true) then
+        return true
+    end
+    return false
+end
+
+local function find_live_instance(class_name)
+    local found = nil
+    pcall(function()
+        local all = FindAllOf(class_name)
+        if all then
+            for _, obj in ipairs(all) do
+                if obj and obj:IsValid() and not is_cdo(obj) then
+                    found = obj
+                    return
+                end
+            end
+        end
+    end)
+    if found then return found end
+    pcall(function()
+        local first = FindFirstOf(class_name)
+        if first and first:IsValid() and not is_cdo(first) then
+            found = first
+        end
+    end)
+    return found
+end
+
+local function read_out_param(tables, key)
+    for _, t in ipairs(tables) do
+        if type(t) == "table" and t[key] ~= nil then
+            local n = tonumber(t[key])
+            if n ~= nil then return n end
+        end
+    end
+    return nil
+end
+
+local function is_coop_session()
+    local human_count = 0
+    pcall(function()
+        local states = FindAllOf("ReadyOrNotPlayerState")
+        if states then
+            for _, ps in ipairs(states) do
+                if ps and ps:IsValid() and not is_cdo(ps) then
+                    local is_bot = false
+                    pcall(function() is_bot = ps.bIsABot == true end)
+                    if not is_bot then
+                        human_count = human_count + 1
+                    end
+                end
+            end
+        end
+    end)
+    return human_count > 1
+end
+
+local function is_local_interacting(my_pawn)
+    if not my_pawn then return false end
+    local interacting = false
+    pcall(function()
+        if my_pawn.bIsCollectingEvidence == true or my_pawn.bIsInteracting == true then
+            interacting = true
+            return
+        end
+        if my_pawn.CurrentInteractable and my_pawn.CurrentInteractable:IsValid() then
+            interacting = true
+            return
+        end
+        if my_pawn.InteractableComponent and my_pawn.InteractableComponent:IsValid() then
+            local active = false
+            pcall(function() active = my_pawn.InteractableComponent.bIsInteracting == true end)
+            if active then interacting = true end
+        end
+    end)
+    return interacting
+end
+
 local function poll_on_game_thread()
     local phase = "menu"
     local map_raw = ""
@@ -614,12 +701,13 @@ local function poll_on_game_thread()
     local now_sec = os.clock()
 
     pcall(function()
-        local gs = FindFirstOf("ReadyOrNotGameState")
-        local pc = FindFirstOf("ReadyOrNotPlayerController") or FindFirstOf("PlayerController")
+        local gs = find_live_instance("ReadyOrNotGameState")
+        local pc = find_live_instance("ReadyOrNotPlayerController") or find_live_instance("PlayerController")
+        local mgr = find_live_instance("ScoringManager")
         local my_pawn = nil
         if pc and pc:IsValid() then
             pcall(function()
-                if pc.Pawn and pc.Pawn:IsValid() then
+                if pc.Pawn and pc.Pawn:IsValid() and not is_cdo(pc.Pawn) then
                     my_pawn = pc.Pawn
                 end
             end)
@@ -672,7 +760,7 @@ local function poll_on_game_thread()
             local suspects = FindAllOf("SuspectCharacter")
             if suspects then
                 for _, s in ipairs(suspects) do
-                    if s and s:IsValid() then
+                    if s and s:IsValid() and not is_cdo(s) then
                         local k = obj_key(s)
                         local is_arr = false
                         pcall(function() is_arr = s:IsArrested() == true end)
@@ -706,7 +794,7 @@ local function poll_on_game_thread()
             local civs = FindAllOf("CivilianCharacter")
             if civs then
                 for _, c in ipairs(civs) do
-                    if c and c:IsValid() then
+                    if c and c:IsValid() and not is_cdo(c) then
                         local k = obj_key(c)
                         local is_arr = false
                         pcall(function() is_arr = c:IsArrested() == true end)
@@ -721,31 +809,42 @@ local function poll_on_game_thread()
             end
         end)
 
-        -- 3. Self-only Evidence Collected (bagged weapons / evidence items within melee reach)
+        -- 3. Self-only Evidence Collected
+        -- Uses verified AScoringManager::GetEvidenceCount(EvidenceCollected, TotalEvidence)
+        -- plus proximity check on EvidenceBag / EvidenceActor / BaseItem so teammates' bags in Co-op are excluded.
+        local near_new_bag_or_item = false
         pcall(function()
-            local items = FindAllOf("BaseItem")
-            if items then
-                for _, it in ipairs(items) do
-                    if it and it:IsValid() then
-                        local k = obj_key(it)
-                        if not seen_evidence[k] then
-                            local collected = false
-                            pcall(function()
-                                if it.bEvidenceCollected == true or it.bCollectedAsEvidence == true then
-                                    collected = true
+            for _, cls in ipairs({{"EvidenceBag", "EvidenceActor", "BaseItem"}}) do
+                local list = FindAllOf(cls)
+                if list then
+                    for _, it in ipairs(list) do
+                        if it and it:IsValid() and not is_cdo(it) then
+                            local k = obj_key(it)
+                            if cls == "EvidenceBag" then
+                                if not seen_evidence_bags[k] then
+                                    seen_evidence_bags[k] = true
+                                    if actor_distance(my_pawn, it) <= 340.0 then
+                                        near_new_bag_or_item = true
+                                    end
                                 end
-                            end)
-                            if not collected then
+                            elseif not seen_evidence[k] then
+                                local collected = false
                                 pcall(function()
-                                    if it:IsEvidenceCollected() == true then
+                                    if it.bEvidenceCollected == true or it.bCollectedAsEvidence == true or it.bHasBeenCollected == true then
                                         collected = true
                                     end
                                 end)
-                            end
-                            if collected then
-                                seen_evidence[k] = true
-                                if is_attributed_to_me_interact(it, my_pawn, 280.0) then
-                                    my_evidence = my_evidence + 1
+                                if not collected then
+                                    pcall(function()
+                                        local st = tonumber(it.EvidenceState)
+                                        if st and st >= 2 then collected = true end
+                                    end)
+                                end
+                                if collected then
+                                    seen_evidence[k] = true
+                                    if is_attributed_to_me_interact(it, my_pawn, 340.0) then
+                                        near_new_bag_or_item = true
+                                    end
                                 end
                             end
                         end
@@ -754,47 +853,122 @@ local function poll_on_game_thread()
             end
         end)
 
+        local scoring_evidence_ok = false
+        if mgr and mgr:IsValid() then
+            pcall(function()
+                local a, b = {{}}, {{}}
+                mgr:GetEvidenceCount(a, b)
+                local collected = read_out_param({{a, b}}, "EvidenceCollected")
+                if collected ~= nil then
+                    scoring_evidence_ok = true
+                    if last_scoring_evidence < 0 then
+                        last_scoring_evidence = collected
+                    elseif collected > last_scoring_evidence then
+                        local delta = collected - last_scoring_evidence
+                        last_scoring_evidence = collected
+                        local coop = is_coop_session()
+                        if (not coop) or near_new_bag_or_item or is_local_interacting(my_pawn) then
+                            my_evidence = my_evidence + (coop and 1 or delta)
+                        end
+                    end
+                end
+            end)
+        end
+        -- Co-op client fallback when ScoringManager is not replicated: count newly bagged evidence within melee reach
+        if (not scoring_evidence_ok) and near_new_bag_or_item then
+            my_evidence = my_evidence + 1
+        end
+
         -- 4. Mission Objectives Completed
+        -- Verified UE5 reflection: AReadyOrNotGameState.MissionObjectives -> AObjective.ObjectiveStatus (0=active, 1=done, 2=failed)
+        local obj_found_new = false
+        local function check_objective(o)
+            if not o or not o:IsValid() or is_cdo(o) then return end
+            local k = obj_key(o)
+            if seen_objectives[k] then return end
+            local done = false
+            pcall(function()
+                local st = tonumber(o.ObjectiveStatus)
+                if st == 1 then done = true end
+            end)
+            if not done then
+                pcall(function()
+                    if o.bComplete == true or o.bObjectiveComplete == true then done = true end
+                end)
+            end
+            if done then
+                seen_objectives[k] = true
+                obj_found_new = true
+                objectives_completed = objectives_completed + 1
+                local title = ""
+                pcall(function()
+                    if o.ObjectiveName then
+                        if type(o.ObjectiveName) == "userdata" and o.ObjectiveName.ToString then
+                            title = o.ObjectiveName:ToString()
+                        else
+                            title = tostring(o.ObjectiveName)
+                        end
+                    end
+                end)
+                if title ~= "" and title ~= "None" and not title:find("FText") and not title:find("FName") then
+                    last_objective_name = title
+                else
+                    last_objective_name = "Objective Completed"
+                end
+            end
+        end
+
+        if gs and gs:IsValid() then
+            pcall(function()
+                local arr = gs.MissionObjectives
+                if arr then
+                    if arr.ForEach then
+                        arr:ForEach(function(_, elem)
+                            local o = elem
+                            pcall(function()
+                                if elem and elem.get then o = elem:get() end
+                            end)
+                            check_objective(o)
+                        end)
+                    else
+                        for _, o in ipairs(arr) do
+                            check_objective(o)
+                        end
+                    end
+                end
+            end)
+        end
         pcall(function()
             local objs = FindAllOf("Objective")
             if objs then
                 for _, o in ipairs(objs) do
-                    if o and o:IsValid() then
-                        local k = obj_key(o)
-                        if not seen_objectives[k] then
-                            local done = false
-                            pcall(function()
-                                if o.bComplete == true or o.bObjectiveComplete == true then
-                                    done = true
-                                end
-                            end)
-                            if not done then
-                                pcall(function()
-                                    if o:IsComplete() == true then
-                                        done = true
-                                    end
-                                end)
-                            end
-                            if done then
-                                seen_objectives[k] = true
-                                objectives_completed = objectives_completed + 1
-                                local title = ""
-                                pcall(function()
-                                    if o.ObjectiveName then
-                                        title = tostring(o.ObjectiveName)
-                                    end
-                                end)
-                                if title ~= "" and not title:find("FText") then
-                                    last_objective_name = title
-                                else
-                                    last_objective_name = "Objective Completed"
-                                end
+                    check_objective(o)
+                end
+            end
+        end)
+
+        -- Fallback via AScoringManager::GetObjectiveCompletionStatus if TArray reflection missed an objective
+        if mgr and mgr:IsValid() then
+            pcall(function()
+                local a, b, c = {{}}, {{}}, {{}}
+                mgr:GetObjectiveCompletionStatus(a, b, c)
+                local done_cnt = read_out_param({{a, b, c}}, "ObjectivesComplete")
+                if done_cnt ~= nil then
+                    if last_scoring_objectives < 0 then
+                        last_scoring_objectives = done_cnt
+                    elseif done_cnt > last_scoring_objectives then
+                        local delta = done_cnt - last_scoring_objectives
+                        last_scoring_objectives = done_cnt
+                        if not obj_found_new then
+                            objectives_completed = objectives_completed + delta
+                            if last_objective_name == "" then
+                                last_objective_name = "Objective Completed"
                             end
                         end
                     end
                 end
-            end
-        end)
+            end)
+        end
 
         -- 5. Local Player Down
         if my_pawn and my_pawn:IsValid() then
@@ -825,7 +999,7 @@ local function schedule_next()
     end
 end
 
-print("[UpscaleBridge] Ready or Not telemetry bridge v2 loaded\n")
+print("[UpscaleBridge] Ready or Not telemetry bridge v3 loaded\n")
 schedule_next()
 "#,
         version = BRIDGE_SCRIPT_VERSION,

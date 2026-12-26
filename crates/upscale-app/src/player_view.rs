@@ -77,9 +77,69 @@ impl VideoPlayerView {
     }
 
     pub fn invalidate_cache_for(path: &Path) {
-        let preview_mkv = preview_cache_path(path);
-        let _ = std::fs::remove_file(&preview_mkv);
-        let _ = std::fs::remove_file(preview_mkv.with_extension("tmp.mkv"));
+        let stem = preview_cache_stem(path);
+        let prefix = format!("preview_v2_{}_", stem);
+        let cache_dir = app_config::app_data_dir().join("cache");
+        if let Ok(entries) = std::fs::read_dir(&cache_dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.starts_with(&prefix)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    /// Prunes orphaned `.tmp.mkv` files and evicts oldest preview MKVs exceeding `max_bytes` or `max_age_secs`.
+    pub fn prune_preview_cache(max_bytes: u64, max_age_secs: u64) {
+        let cache_dir = app_config::app_data_dir().join("cache");
+        let Ok(entries) = std::fs::read_dir(&cache_dir) else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("preview_") {
+                continue;
+            }
+            if name.ends_with(".tmp.mkv") {
+                let _ = std::fs::remove_file(&p);
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            let age_secs = now.duration_since(modified).map(|d| d.as_secs()).unwrap_or(0);
+            if age_secs > max_age_secs {
+                let _ = std::fs::remove_file(&p);
+                continue;
+            }
+            files.push((p, meta.len(), modified));
+        }
+
+        let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+        if total <= max_bytes {
+            return;
+        }
+        // Oldest modified first
+        files.sort_by_key(|(_, _, m)| *m);
+        for (p, len, _) in files {
+            if total <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&p).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
     }
 
     pub fn open(&mut self, path: &Path, autoplay: bool) -> Result<()> {
@@ -678,14 +738,17 @@ fn open_matroska_with_fallback(path: &Path, autoplay: bool) -> Result<(Player, b
     }
 }
 
-fn preview_cache_path(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
+fn preview_cache_stem(path: &Path) -> String {
+    path.file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip")
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect::<String>();
+        .collect()
+}
+
+fn preview_cache_path(path: &Path) -> PathBuf {
+    let stem = preview_cache_stem(path);
     let file_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     app_config::app_data_dir()
         .join("cache")
