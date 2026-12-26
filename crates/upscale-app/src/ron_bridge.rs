@@ -1,0 +1,542 @@
+use anyhow::{Context, Result, anyhow};
+use app_config::app_data_dir;
+use serde::{Deserialize, Serialize};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const UE4SS_RELEASE_API: &str =
+    "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest";
+
+/// Version marker embedded inside `main.lua` so Upscale can upgrade the Lua script automatically.
+const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V1";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RonBridgeStatus {
+    NotFound,
+    NotInstalled { win64_dir: PathBuf },
+    Installing,
+    Installed { win64_dir: PathBuf },
+    Error(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RonLiveState {
+    pub ts: i64,
+    pub phase: String, // "menu" | "lobby" | "mission"
+    #[serde(default)]
+    pub map_raw: String,
+    #[serde(default)]
+    pub map_name: String,
+    #[serde(default)]
+    pub mission_ended: bool,
+    #[serde(default)]
+    pub suspects_neutralized: i32,
+    #[serde(default)]
+    pub suspects_arrested: i32,
+    #[serde(default)]
+    pub player_dead: bool,
+}
+
+pub fn state_file_path() -> PathBuf {
+    app_data_dir().join("ron_state.json")
+}
+
+pub fn read_live_state() -> Option<RonLiveState> {
+    let path = state_file_path();
+    let content = std::fs::read_to_string(&path).ok()?;
+    let parsed: RonLiveState = serde_json::from_str(&content).ok()?;
+    let now = chrono::Utc::now().timestamp();
+    if (now - parsed.ts).abs() > 15 {
+        return None;
+    }
+    Some(parsed)
+}
+
+pub fn clear_stale_state_file() {
+    let _ = std::fs::remove_file(state_file_path());
+}
+
+/// Locates `...\Ready Or Not\ReadyOrNot\Binaries\Win64` by scanning Steam's `libraryfolders.vdf`
+/// and common drive paths.
+pub fn find_ron_win64_dir() -> Option<PathBuf> {
+    let mut steam_roots: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Program Files (x86)\Steam"),
+        PathBuf::from(r"C:\Program Files\Steam"),
+        PathBuf::from(r"D:\Steam"),
+        PathBuf::from(r"D:\SteamLibrary"),
+        PathBuf::from(r"E:\Steam"),
+        PathBuf::from(r"E:\SteamLibrary"),
+        PathBuf::from(r"F:\Steam"),
+        PathBuf::from(r"F:\SteamLibrary"),
+    ];
+
+    // Parse Steam's libraryfolders.vdf to discover custom drives/folders automatically.
+    let vdf_candidates = [
+        PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"),
+        PathBuf::from(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"),
+    ];
+    for vdf in vdf_candidates {
+        if let Ok(text) = std::fs::read_to_string(&vdf) {
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("\"path\"") {
+                    let val = rest.trim().trim_matches('"').replace("\\\\", "\\");
+                    if !val.is_empty() {
+                        let p = PathBuf::from(val);
+                        if !steam_roots.contains(&p) {
+                            steam_roots.push(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for root in steam_roots {
+        let win64 = root
+            .join("steamapps")
+            .join("common")
+            .join("Ready Or Not")
+            .join("ReadyOrNot")
+            .join("Binaries")
+            .join("Win64");
+        if is_valid_ron_win64(&win64) {
+            return Some(win64);
+        }
+    }
+    None
+}
+
+pub fn is_valid_ron_win64(dir: &Path) -> bool {
+    dir.join("ReadyOrNot-Win64-Shipping.exe").is_file()
+        || dir.join("ReadyOrNotSteam-Win64-Shipping.exe").is_file()
+}
+
+fn active_mods_dir(win64_dir: &Path) -> PathBuf {
+    let experimental = win64_dir.join("ue4ss").join("Mods");
+    if experimental.is_dir() || win64_dir.join("ue4ss").is_dir() {
+        experimental
+    } else if win64_dir.join("Mods").is_dir() {
+        win64_dir.join("Mods")
+    } else {
+        experimental
+    }
+}
+
+fn has_ue4ss_installed(win64_dir: &Path) -> bool {
+    let has_proxy = win64_dir.join("dwmapi.dll").is_file()
+        || win64_dir.join("xinput1_3.dll").is_file()
+        || win64_dir.join("UE4SS.dll").is_file();
+    let has_core = win64_dir.join("ue4ss").join("UE4SS.dll").is_file()
+        || win64_dir.join("UE4SS.dll").is_file();
+    has_proxy && has_core
+}
+
+pub fn detect_bridge_status() -> RonBridgeStatus {
+    let Some(win64_dir) = find_ron_win64_dir() else {
+        return RonBridgeStatus::NotFound;
+    };
+    let mods_dir = active_mods_dir(&win64_dir);
+    let main_lua = mods_dir.join("UpscaleBridge").join("Scripts").join("main.lua");
+    if has_ue4ss_installed(&win64_dir) && main_lua.is_file() {
+        if let Ok(text) = std::fs::read_to_string(&main_lua)
+            && text.contains(BRIDGE_SCRIPT_VERSION)
+        {
+            return RonBridgeStatus::Installed { win64_dir };
+        }
+    }
+    RonBridgeStatus::NotInstalled { win64_dir }
+}
+
+/// Downloads UE4SS `experimental-latest` (if not already present) and installs the
+/// read-only `UpscaleBridge` Lua mod into `ReadyOrNot\Binaries\Win64\`.
+/// Must only be called while Ready or Not is NOT running.
+pub fn install_or_update_bridge_blocking(win64_dir: &Path) -> Result<PathBuf> {
+    if !is_valid_ron_win64(win64_dir) {
+        return Err(anyhow!(
+            "Ready or Not Win64 directory not valid: {}",
+            win64_dir.display()
+        ));
+    }
+
+    let fresh_ue4ss = !has_ue4ss_installed(win64_dir);
+    if fresh_ue4ss {
+        log::info!(
+            "Installing UE4SS experimental-latest into {}",
+            win64_dir.display()
+        );
+        download_and_extract_ue4ss(win64_dir)?;
+        silence_ue4ss_console_ini(win64_dir);
+    }
+
+    let mods_dir = active_mods_dir(win64_dir);
+    let bridge_dir = mods_dir.join("UpscaleBridge");
+    let scripts_dir = bridge_dir.join("Scripts");
+    std::fs::create_dir_all(&scripts_dir)
+        .with_context(|| format!("Failed to create {}", scripts_dir.display()))?;
+
+    let state_path_lua = state_file_path()
+        .to_string_lossy()
+        .replace('\\', "\\\\");
+    let lua_source = build_upscale_bridge_lua(&state_path_lua);
+    std::fs::write(scripts_dir.join("main.lua"), lua_source)?;
+    std::fs::write(bridge_dir.join("enabled.txt"), "")?;
+
+    ensure_mod_enabled_in_mods_txt(&mods_dir.join("mods.txt"))?;
+    log::info!(
+        "UpscaleBridge installed successfully in {}",
+        bridge_dir.display()
+    );
+    Ok(win64_dir.to_path_buf())
+}
+
+pub fn uninstall_bridge(win64_dir: &Path) -> Result<()> {
+    let mods_dir = active_mods_dir(win64_dir);
+    let bridge_dir = mods_dir.join("UpscaleBridge");
+    if bridge_dir.exists() {
+        let _ = std::fs::remove_dir_all(&bridge_dir);
+    }
+    let mods_txt = mods_dir.join("mods.txt");
+    if let Ok(content) = std::fs::read_to_string(&mods_txt) {
+        let filtered: Vec<&str> = content
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("UpscaleBridge"))
+            .collect();
+        let _ = std::fs::write(&mods_txt, format!("{}\n", filtered.join("\n")));
+    }
+    clear_stale_state_file();
+    Ok(())
+}
+
+fn download_and_extract_ue4ss(win64_dir: &Path) -> Result<()> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("Upscale-App")
+        .timeout(std::time::Duration::from_secs(90))
+        .build()?;
+
+    let release: serde_json::Value = client
+        .get(UE4SS_RELEASE_API)
+        .send()
+        .context("Failed to query UE4SS GitHub release")?
+        .error_for_status()?
+        .json()?;
+
+    let download_url = release["assets"]
+        .as_array()
+        .and_then(|arr| {
+            arr.iter().find_map(|a| {
+                let name = a["name"].as_str()?;
+                if name.starts_with("UE4SS_v") && name.ends_with(".zip") {
+                    a["browser_download_url"].as_str().map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        })
+        .ok_or_else(|| anyhow!("Could not find UE4SS_v*.zip in experimental-latest release"))?;
+
+    let tmp_zip = app_data_dir().join("tools").join("ue4ss_latest.zip");
+    if let Some(parent) = tmp_zip.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let bytes = client
+        .get(&download_url)
+        .send()
+        .context("Failed to download UE4SS archive")?
+        .error_for_status()?
+        .bytes()?;
+    std::fs::write(&tmp_zip, &bytes)?;
+
+    // Use Windows built-in bsdtar (ships in System32 on Windows 10/11) to extract cleanly
+    let status = Command::new("tar.exe")
+        .args([
+            "-xf",
+            &tmp_zip.to_string_lossy(),
+            "-C",
+            &win64_dir.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .context("Failed to run tar.exe to extract UE4SS")?;
+
+    let _ = std::fs::remove_file(&tmp_zip);
+    if !status.success() {
+        return Err(anyhow!("tar.exe extraction failed with status {}", status));
+    }
+    Ok(())
+}
+
+fn silence_ue4ss_console_ini(win64_dir: &Path) {
+    for ini_path in [
+        win64_dir.join("ue4ss").join("UE4SS-settings.ini"),
+        win64_dir.join("UE4SS-settings.ini"),
+    ] {
+        if let Ok(content) = std::fs::read_to_string(&ini_path) {
+            let mut out = Vec::new();
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("ConsoleEnabled") {
+                    out.push("ConsoleEnabled = 0".to_string());
+                } else if trimmed.starts_with("GuiConsoleEnabled") {
+                    out.push("GuiConsoleEnabled = 0".to_string());
+                } else if trimmed.starts_with("GuiConsoleVisible") {
+                    out.push("GuiConsoleVisible = 0".to_string());
+                } else {
+                    out.push(line.to_string());
+                }
+            }
+            let _ = std::fs::write(&ini_path, format!("{}\n", out.join("\n")));
+        }
+    }
+}
+
+fn ensure_mod_enabled_in_mods_txt(mods_txt: &Path) -> Result<()> {
+    let existing = std::fs::read_to_string(mods_txt).unwrap_or_default();
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    let mut found = false;
+    for line in &mut lines {
+        if line.trim_start().starts_with("UpscaleBridge") {
+            *line = "UpscaleBridge : 1".to_string();
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        // Insert before Keybinds if present so UE4SS loads cleanly
+        if let Some(pos) = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("Keybinds"))
+        {
+            lines.insert(pos, "UpscaleBridge : 1".to_string());
+        } else {
+            lines.push("UpscaleBridge : 1".to_string());
+        }
+    }
+    std::fs::write(mods_txt, format!("{}\n", lines.join("\n")))?;
+    Ok(())
+}
+
+fn build_upscale_bridge_lua(state_path_escaped: &str) -> String {
+    format!(
+        r#"{version}
+-- Read-only Ready or Not mission telemetry bridge for Upscale.
+-- Runs strictly on Unreal's game thread so it is safe in Single Player & Co-op.
+
+local STATE_PATH = "{state_path}"
+local TMP_PATH = STATE_PATH .. ".tmp"
+
+local MAP_NAMES = {{
+    ["ron_gas"] = "Thank You, Come Again",
+    ["gas"] = "Thank You, Come Again",
+    ["ron_streamer"] = "23 Megabytes a Second",
+    ["streamer"] = "23 Megabytes a Second",
+    ["ron_meth"] = "Twisted Nerve",
+    ["meth"] = "Twisted Nerve",
+    ["ron_ridgeline"] = "A Lethal Obsession",
+    ["ridgeline"] = "A Lethal Obsession",
+    ["ron_penthouse"] = "Ides of March",
+    ["penthouse"] = "Ides of March",
+    ["ron_agency"] = "Sinuous Trail",
+    ["agency"] = "Sinuous Trail",
+    ["ron_fastfood"] = "Ends of the Earth",
+    ["fastfood"] = "Ends of the Earth",
+    ["ron_postoffice"] = "Greased Palms",
+    ["postoffice"] = "Greased Palms",
+    ["ron_valley"] = "Valley of the Dolls",
+    ["valley"] = "Valley of the Dolls",
+    ["ron_campus"] = "Elephant",
+    ["campus"] = "Elephant",
+    ["ron_importer"] = "Rust Belt",
+    ["importer"] = "Rust Belt",
+    ["ron_hotel"] = "Sins of the Father",
+    ["hotel"] = "Sins of the Father",
+    ["ron_club"] = "Neon Tomb",
+    ["club"] = "Neon Tomb",
+    ["ron_dealer"] = "Buy Cheap, Buy Twice",
+    ["dealer"] = "Buy Cheap, Buy Twice",
+    ["ron_farm"] = "Carriers of the Vine",
+    ["farm"] = "Carriers of the Vine",
+    ["ron_hospital"] = "Relapse",
+    ["hospital"] = "Relapse",
+    ["ron_port"] = "Hide and Seek",
+    ["port"] = "Hide and Seek",
+    ["ron_dorms"] = "Dormitory",
+    ["dorms"] = "Dormitory",
+    ["ron_narcos"] = "Narcos",
+    ["narcos"] = "Narcos",
+    ["ron_lawmaker"] = "Lawmaker",
+    ["lawmaker"] = "Lawmaker",
+    ["ron_oilrig"] = "Leviathan",
+    ["oilrig"] = "Leviathan",
+    ["ron_yacht"] = "Mirage at Sea",
+    ["yacht"] = "Mirage at Sea",
+    ["ron_datacenter"] = "Mindjot Data Center",
+    ["datacenter"] = "Mindjot Data Center",
+}}
+
+local function escape_json(s)
+    if not s then return "" end
+    return tostring(s):gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", " "):gsub("\r", "")
+end
+
+local function classify_map(raw_world_name)
+    if not raw_world_name or raw_world_name == "" then
+        return "menu", "", "Main Menu"
+    end
+    -- Extract short level name from e.g. "World /Game/ReadyOrNot/Maps/RoN_Gas.RoN_Gas"
+    local short = raw_world_name:match("%.([%w_%-]+)$")
+        or raw_world_name:match("/([%w_%-]+)$")
+        or raw_world_name
+    local lower = short:lower()
+
+    if lower:find("mainmenu") or lower:find("entry") or lower:find("splash")
+        or lower:find("frontend") or lower:find("transition") or lower:find("loading") then
+        return "menu", short, "Main Menu"
+    end
+    if lower:find("lobby") or lower:find("station") or lower:find("hq") or lower:find("tutorial_lobby") then
+        return "lobby", short, "Police Station"
+    end
+
+    for k, friendly in pairs(MAP_NAMES) do
+        if lower == k or lower:find(k, 1, true) then
+            return "mission", short, friendly
+        end
+    end
+
+    local pretty = short:gsub("^RoN_", ""):gsub("^RON_", ""):gsub("_", " ")
+    return "mission", short, pretty
+end
+
+local function write_state(phase, map_raw, map_name, mission_ended, neutralized, arrested, player_dead)
+    local payload = string.format(
+        '{{"ts":%d,"phase":"%s","map_raw":"%s","map_name":"%s","mission_ended":%s,"suspects_neutralized":%d,"suspects_arrested":%d,"player_dead":%s}}',
+        os.time(),
+        escape_json(phase),
+        escape_json(map_raw),
+        escape_json(map_name),
+        mission_ended and "true" or "false",
+        neutralized or 0,
+        arrested or 0,
+        player_dead and "true" or "false"
+    )
+    local f = io.open(TMP_PATH, "w")
+    if f then
+        f:write(payload)
+        f:close()
+        os.remove(STATE_PATH)
+        os.rename(TMP_PATH, STATE_PATH)
+    end
+end
+
+local function poll_on_game_thread()
+    local phase = "menu"
+    local map_raw = ""
+    local map_name = "Main Menu"
+    local mission_ended = false
+    local neutralized = 0
+    local arrested = 0
+    local player_dead = false
+
+    pcall(function()
+        local gs = FindFirstOf("ReadyOrNotGameState")
+        if gs and gs:IsValid() then
+            local world = gs:GetWorld()
+            if world and world:IsValid() then
+                phase, map_raw, map_name = classify_map(world:GetFullName())
+            end
+
+            if phase == "mission" then
+                pcall(function()
+                    if gs.bMissionEnded == true then
+                        mission_ended = true
+                    end
+                end)
+                pcall(function()
+                    local mstate = gs.MatchState
+                    if mstate then
+                        local ms = tostring(mstate):lower()
+                        if ms:find("waitingpostmatch") or ms:find("leavingmap") or ms:find("aborted") then
+                            mission_ended = true
+                        end
+                    end
+                end)
+                pcall(function()
+                    local suspects = FindAllOf("SuspectCharacter")
+                    if suspects then
+                        for _, s in ipairs(suspects) do
+                            if s and s:IsValid() then
+                                local is_arr = false
+                                pcall(function() is_arr = s:IsArrested() == true end)
+                                if is_arr then
+                                    arrested = arrested + 1
+                                else
+                                    local is_dead = false
+                                    pcall(function() is_dead = s:IsDeadOrUnconscious() == true end)
+                                    if not is_dead then
+                                        pcall(function() is_dead = s:IsDead() == true end)
+                                    end
+                                    if is_dead then
+                                        neutralized = neutralized + 1
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end)
+            end
+        else
+            local pc = FindFirstOf("PlayerController")
+            if pc and pc:IsValid() then
+                local world = pc:GetWorld()
+                if world and world:IsValid() then
+                    phase, map_raw, map_name = classify_map(world:GetFullName())
+                end
+            end
+        end
+
+        if phase == "mission" then
+            pcall(function()
+                local pc = FindFirstOf("ReadyOrNotPlayerController") or FindFirstOf("PlayerController")
+                if pc and pc:IsValid() then
+                    local pawn = pc.Pawn
+                    if pawn and pawn:IsValid() then
+                        pcall(function()
+                            if pawn:IsDeadOrUnconscious() == true or pawn:IsDead() == true then
+                                player_dead = true
+                            end
+                        end)
+                    end
+                end
+            end)
+        end
+    end)
+
+    write_state(phase, map_raw, map_name, mission_ended, neutralized, arrested, player_dead)
+end
+
+local function schedule_next()
+    if ExecuteInGameThreadWithDelay then
+        ExecuteInGameThreadWithDelay(1000, function()
+            poll_on_game_thread()
+            schedule_next()
+        end)
+    elseif ExecuteWithDelay and ExecuteInGameThread then
+        ExecuteWithDelay(1000, function()
+            ExecuteInGameThread(function()
+                poll_on_game_thread()
+            end)
+            schedule_next()
+        end)
+    end
+end
+
+print("[UpscaleBridge] Ready or Not telemetry bridge loaded\n")
+schedule_next()
+"#,
+        version = BRIDGE_SCRIPT_VERSION,
+        state_path = state_path_escaped
+    )
+}

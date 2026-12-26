@@ -344,9 +344,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Ready or Not & Multi-Game Auto-Capture: Upscale now automatically detects and records Ready or Not (plus 14+ built-in PC games like CS2, LoL, Apex, PUBG, GTA V) with isolated game audio, Discord voice, and mic tracks",
-                "Smart F10 Focus Capture & Custom Games: press F10 in any game to record its exact window & audio, or add any custom .exe in Settings → Games",
-                "Library Game Filter & Multi-Game Discord RPC: filter recordings by game in Library and display the active game automatically on Discord Rich Presence",
+                "Ready or Not Auto Per-Mission Bridge: Upscale automatically installs a lightweight read-only UE4SS Lua bridge into Ready or Not on startup (zero console popups, safe in Single Player & Co-op)",
+                "Records Only Live Missions: automatically starts recording when you load into a mission (naming the video after the real map like Thank You, Come Again / Valley of the Dolls) and auto-stops cleanly after the mission scoreboard—skipping HQ/lobby time",
+                "Live Ready or Not Highlights on APM Timeline: automatically pins Suspect Down, Suspect Arrested, and Officer Down markers while you play",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

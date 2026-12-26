@@ -64,13 +64,26 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 ui.add_space(12.0);
 
                 let (status_color, status_label) =
-                    if let Some((_, ref gname, _)) = coord.active_game {
+                    if let Some((ref gid, ref gname, _)) = coord.active_game {
                         let col = if coord.is_recording() {
                             SIGNAL_REC
                         } else {
                             SEMANTIC_POS
                         };
-                        (col, gname.clone())
+                        let label = if gid == "ready_or_not"
+                            && let Some(ref ron) = coord.ron_live_state
+                        {
+                            if ron.phase == "mission" && !ron.map_name.is_empty() {
+                                format!("RoN · {}", ron.map_name)
+                            } else if ron.phase == "lobby" {
+                                "RoN · Police Station".to_string()
+                            } else {
+                                gname.clone()
+                            }
+                        } else {
+                            gname.clone()
+                        };
+                        (col, label)
                     } else {
                         let col = match coord.riot_state {
                             SessionLoopState::InGame => SIGNAL_REC,

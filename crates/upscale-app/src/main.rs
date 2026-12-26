@@ -6,6 +6,7 @@ pub static NvOptimusEnablement: u32 = 1;
 mod coordinator;
 mod discord_rpc;
 mod player_view;
+mod ron_bridge;
 mod share;
 mod single_instance;
 mod theme;

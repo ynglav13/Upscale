@@ -276,6 +276,77 @@ fn draw_games_tab(
         );
     });
 
+    section_card(ui, "Ready or Not · Auto Per-Mission Bridge (UE4SS)", |ui| {
+        ui.label(
+            RichText::new(
+                "Automatically installs a lightweight read-only UE4SS Lua bridge into Ready or Not so Upscale records only live missions (skipping HQ/lobby), names videos by map, and pins Suspect Down / Arrested / Officer Down onto the APM timeline.",
+            )
+            .size(12.0)
+            .color(TEXT_SECONDARY),
+        );
+        ui.add_space(10.0);
+        let status = coord.ron_bridge_status.clone();
+        ui.horizontal(|ui| match status {
+            crate::ron_bridge::RonBridgeStatus::Installed { win64_dir } => {
+                ui.label(
+                    RichText::new("●  Installed & Active")
+                        .font(font_semibold(12.5))
+                        .color(SEMANTIC_POS),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, Some(Icon::Trash), "Uninstall").clicked() {
+                        coord.uninstall_ron_bridge();
+                    }
+                    ui.add_space(6.0);
+                    if secondary_button(ui, Some(Icon::Refresh), "Reinstall").clicked() {
+                        coord.install_ron_bridge_async(win64_dir);
+                    }
+                });
+            }
+            crate::ron_bridge::RonBridgeStatus::Installing => {
+                ui.add(egui::Spinner::new().size(14.0).color(PIN_GOLD));
+                ui.label(
+                    RichText::new("Installing UE4SS & UpscaleBridge into Ready or Not…")
+                        .size(12.5)
+                        .color(PIN_GOLD),
+                );
+            }
+            crate::ron_bridge::RonBridgeStatus::NotInstalled { win64_dir } => {
+                ui.label(
+                    RichText::new("Ready or Not detected · Bridge not installed yet")
+                        .size(12.5)
+                        .color(TEXT_SECONDARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, None, "Install Bridge").clicked() {
+                        coord.install_ron_bridge_async(win64_dir);
+                    }
+                });
+            }
+            crate::ron_bridge::RonBridgeStatus::NotFound => {
+                ui.label(
+                    RichText::new("Ready or Not installation not found in Steam libraries")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+            }
+            crate::ron_bridge::RonBridgeStatus::Error(err) => {
+                ui.label(
+                    RichText::new(format!("Install error: {}", err))
+                        .size(12.0)
+                        .color(SIGNAL_REC),
+                );
+                if let Some(dir) = crate::ron_bridge::find_ron_win64_dir() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if primary_button(ui, None, "Retry Install").clicked() {
+                            coord.install_ron_bridge_async(dir);
+                        }
+                    });
+                }
+            }
+        });
+    });
+
     section_card(ui, "Supported Games", |ui| {
         // Valorant is always integrated deeply via Riot Local API
         ui.horizontal(|ui| {
