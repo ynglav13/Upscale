@@ -11,6 +11,45 @@ use app_config::HighlightKind;
 use chrono::{Local, TimeZone};
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
+#[derive(Default, Clone)]
+struct LibraryMultiSelect {
+    active: bool,
+    match_ids: Vec<i64>,
+    clip_ids: Vec<i64>,
+    confirm_modal: bool,
+}
+
+impl LibraryMultiSelect {
+    fn total_selected(&self) -> usize {
+        self.match_ids.len() + self.clip_ids.len()
+    }
+    fn has_match(&self, id: i64) -> bool {
+        self.match_ids.contains(&id)
+    }
+    fn has_clip(&self, id: i64) -> bool {
+        self.clip_ids.contains(&id)
+    }
+    fn toggle_match(&mut self, id: i64) {
+        if let Some(pos) = self.match_ids.iter().position(|&x| x == id) {
+            self.match_ids.remove(pos);
+        } else {
+            self.match_ids.push(id);
+        }
+    }
+    fn toggle_clip(&mut self, id: i64) {
+        if let Some(pos) = self.clip_ids.iter().position(|&x| x == id) {
+            self.clip_ids.remove(pos);
+        } else {
+            self.clip_ids.push(id);
+        }
+    }
+    fn clear(&mut self) {
+        self.match_ids.clear();
+        self.clip_ids.clear();
+        self.confirm_modal = false;
+    }
+}
+
 pub fn draw_library_panel(
     ui: &mut Ui,
     coord: &mut Coordinator,
@@ -19,10 +58,70 @@ pub fn draw_library_panel(
     selected: &mut Option<SelectedMedia>,
     on_select_changed: &mut bool,
 ) {
+    let ms_id = egui::Id::unique("library_multi_select_state");
+    let mut ms: LibraryMultiSelect = ui
+        .ctx()
+        .data(|d| d.get_temp::<LibraryMultiSelect>(ms_id))
+        .unwrap_or_default();
+
     draw_segmented_filter(ui, filter);
     ui.add_space(8.0);
 
-    draw_search_box(ui, search);
+    // Search box + compact multi-select toggle on the same 4px-aligned row
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let search_w = (ui.available_width() - 40.0).max(120.0);
+        ui.allocate_ui_with_layout(
+            vec2(search_w, 32.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                draw_search_box(ui, search);
+            },
+        );
+        let (sel_rect, sel_resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+        if sel_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let sel_bg = if ms.active {
+            ACCENT_CRIMSON_SOFT
+        } else if sel_resp.hovered() {
+            BG_HOVER
+        } else {
+            BG_CARD
+        };
+        let sel_stroke = if ms.active {
+            ACCENT_CRIMSON_BORDER
+        } else {
+            HAIRLINE
+        };
+        let p = ui.painter();
+        p.rect_filled(sel_rect, CornerRadius::same(RADIUS_CONTROL), sel_bg);
+        p.rect_stroke(
+            sel_rect,
+            CornerRadius::same(RADIUS_CONTROL),
+            Stroke::new(1.0, sel_stroke),
+            egui::StrokeKind::Inside,
+        );
+        paint_icon(
+            p,
+            Rect::from_center_size(sel_rect.center(), vec2(15.0, 15.0)),
+            Icon::Trash,
+            if ms.active { ACCENT_CRIMSON } else { TEXT_SECONDARY },
+        );
+        if sel_resp
+            .on_hover_text(if ms.active {
+                "Exit multi-select"
+            } else {
+                "Select multiple to delete (or Ctrl+Click)"
+            })
+            .clicked()
+        {
+            ms.active = !ms.active;
+            if !ms.active {
+                ms.clear();
+            }
+        }
+    });
 
     // Dynamic Game Filter bar (shown automatically whenever recordings from >1 game exist)
     let mut distinct_games: Vec<(String, String)> = Vec::new();
@@ -43,7 +142,7 @@ pub fn draw_library_panel(
             .id_salt("library_game_filter_strip")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if game_filter_chip(ui, "All Games", selected_game.is_empty()) {
                         selected_game.clear();
                     }
@@ -58,9 +157,118 @@ pub fn draw_library_panel(
             d.insert_temp(game_filter_id, selected_game.clone());
         });
     }
-    ui.add_space(10.0);
 
     let q = search.trim().to_ascii_lowercase();
+
+    // Pre-collect visible IDs for "Select All"
+    let visible_match_ids: Vec<i64> = if *filter != LibraryFilter::Clips {
+        coord
+            .matches
+            .iter()
+            .filter(|m| {
+                if *filter == LibraryFilter::Starred && !m.starred {
+                    return false;
+                }
+                if !selected_game.is_empty() && m.game_id != selected_game {
+                    return false;
+                }
+                if !q.is_empty()
+                    && !m.map_name.to_ascii_lowercase().contains(&q)
+                    && !m.game_name.to_ascii_lowercase().contains(&q)
+                    && !m.game_mode.to_ascii_lowercase().contains(&q)
+                    && !m.agent_name.to_ascii_lowercase().contains(&q)
+                {
+                    return false;
+                }
+                true
+            })
+            .map(|m| m.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let visible_clip_ids: Vec<i64> = if *filter == LibraryFilter::Clips {
+        coord
+            .clips
+            .iter()
+            .filter(|c| q.is_empty() || c.title.to_ascii_lowercase().contains(&q))
+            .map(|c| c.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    // Compact Multi-Select Action Bar
+    if ms.active {
+        ui.add_space(8.0);
+        egui::Frame::NONE
+            .fill(BG_RAISED)
+            .stroke(Stroke::new(1.0, HAIRLINE))
+            .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let count = ms.total_selected();
+                    ui.label(
+                        RichText::new(format!("{} selected", count))
+                            .monospace()
+                            .size(12.0)
+                            .color(if count > 0 { TEXT_PRIMARY } else { TEXT_MUTED }),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let del_enabled = count > 0;
+                        if ui
+                            .add_enabled(
+                                del_enabled,
+                                egui::Button::new(
+                                    RichText::new("Delete").size(12.0).color(Color32::WHITE),
+                                )
+                                .fill(if del_enabled { ACCENT_CRIMSON } else { BG_CARD }),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            ms.confirm_modal = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("All").size(12.0).color(TEXT_SECONDARY),
+                                )
+                                .fill(BG_CARD),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            if *filter == LibraryFilter::Clips {
+                                ms.clip_ids = visible_clip_ids.clone();
+                            } else {
+                                ms.match_ids = visible_match_ids.clone();
+                            }
+                        }
+                        if count > 0
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Clear").size(12.0).color(TEXT_MUTED),
+                                    )
+                                    .fill(Color32::TRANSPARENT),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                        {
+                            ms.clear();
+                        }
+                    });
+                });
+            });
+    }
+
+    ui.add_space(10.0);
+
+    let ctrl_held = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -84,6 +292,7 @@ pub fn draw_library_panel(
                         continue;
                     }
                     shown += 1;
+                    let is_checked = ms.active && ms.has_match(m.id);
                     let is_selected = matches!(
                         selected,
                         Some(SelectedMedia::Match(id)) if *id == m.id
@@ -108,8 +317,12 @@ pub fn draw_library_panel(
                         .count();
 
                     let mut star_clicked = false;
-                    let fill = if is_selected { BG_RAISED } else { BG_CARD };
-                    let stroke = if is_selected {
+                    let fill = if is_checked || is_selected {
+                        BG_RAISED
+                    } else {
+                        BG_CARD
+                    };
+                    let stroke = if is_checked || is_selected {
                         Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
                     } else {
                         Stroke::new(1.0, HAIRLINE)
@@ -119,30 +332,52 @@ pub fn draw_library_panel(
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(14.0)
+                        .inner_margin(12.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
+
+                            // Row 1: Right-anchored Star & Status Pill + Left truncated title (zero overlap!)
+                            let total_w = ui.available_width();
+                            let has_pill = coord.converting_match_ids.contains(&m.id)
+                                || coord.compiling_reel_match_ids.contains(&m.id)
+                                || !m.score_display.is_empty()
+                                || (!m.is_manual && m.game_id == "valorant" && m.duration_ms > 0);
+                            let right_reserve = if has_pill { 112.0 } else { 30.0 };
+                            let left_icon_w = if ms.active { 24.0 } else { 14.0 };
+                            let title_max_w = (total_w - right_reserve - left_icon_w).max(80.0);
+
                             ui.horizontal(|ui| {
-                                let (dot_r, _) =
-                                    ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
-                                let dot_col = if m.game_id == "ready_or_not" {
-                                    Color32::from_rgb(96, 165, 250)
-                                } else if m.game_id != "valorant" {
-                                    PIN_GOLD
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if ms.active {
+                                    draw_checkbox(ui, is_checked);
                                 } else {
-                                    map_accent_color(&m.map_name)
-                                };
-                                ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
-                                ui.label(
-                                    RichText::new(&m.map_name)
-                                        .font(font_semibold(14.5))
-                                        .color(TEXT_PRIMARY),
+                                    let (dot_r, _) =
+                                        ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+                                    let dot_col = if m.game_id == "ready_or_not" {
+                                        Color32::from_rgb(96, 165, 250)
+                                    } else if m.game_id != "valorant" {
+                                        PIN_GOLD
+                                    } else {
+                                        map_accent_color(&m.map_name)
+                                    };
+                                    ui.painter().circle_filled(dot_r.center(), 3.5, dot_col);
+                                }
+
+                                ui.allocate_ui_with_layout(
+                                    vec2(title_max_w, 20.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&m.map_name)
+                                                    .font(font_semibold(14.0))
+                                                    .color(TEXT_PRIMARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                    },
                                 );
-                                ui.label(
-                                    RichText::new(&m.game_mode)
-                                        .size(12.5)
-                                        .color(TEXT_MUTED),
-                                );
+
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let (star_rect, s_resp) =
                                         ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
@@ -172,7 +407,7 @@ pub fn draw_library_panel(
                                     }
 
                                     if coord.converting_match_ids.contains(&m.id) {
-                                        status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Converting MP4…");
+                                        status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Converting…");
                                     } else if coord.compiling_reel_match_ids.contains(&m.id) {
                                         status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Compiling…");
                                     } else if !m.score_display.is_empty() {
@@ -184,9 +419,9 @@ pub fn draw_library_panel(
                                         status_pill(ui, None, bg_t, fg_t, &m.score_display);
                                     } else if !m.is_manual && m.game_id == "valorant" && m.duration_ms > 0 {
                                         let label = if coord.riot_state == riot_detector::SessionLoopState::Offline {
-                                            "Riot Offline"
+                                            "Offline"
                                         } else if coord.is_match_waiting_on_server(m.id) {
-                                            "Live on Server"
+                                            "Live"
                                         } else {
                                             "Syncing…"
                                         };
@@ -195,25 +430,31 @@ pub fn draw_library_panel(
                                 });
                             });
 
-                            ui.add_space(6.0);
+                            // Row 2: Mode · Encoder/Agent · K/D/A · Duration (clean single mono line)
+                            ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 let meta = if m.is_manual {
-                                    format!("{} · {}", m.agent_name, format_ms(m.duration_ms))
-                                } else if m.score_display.is_empty() && m.duration_ms > 0 {
-                                    let status = if coord.riot_state == riot_detector::SessionLoopState::Offline {
-                                        "Offline"
+                                    if m.game_mode.is_empty() {
+                                        format!("{} · {}", m.agent_name, format_ms(m.duration_ms))
                                     } else {
-                                        "Syncing"
-                                    };
+                                        format!(
+                                            "{} · {} · {}",
+                                            m.game_mode,
+                                            m.agent_name,
+                                            format_ms(m.duration_ms)
+                                        )
+                                    }
+                                } else if m.score_display.is_empty() && m.duration_ms > 0 {
                                     format!(
                                         "{} · {} · {}",
+                                        m.game_mode,
                                         m.agent_name,
-                                        status,
                                         format_ms(m.duration_ms)
                                     )
                                 } else {
                                     format!(
-                                        "{} · {}/{}/{} · {}",
+                                        "{} · {} · {}/{}/{} · {}",
+                                        m.game_mode,
                                         m.agent_name,
                                         m.kills,
                                         m.deaths,
@@ -221,20 +462,24 @@ pub fn draw_library_panel(
                                         format_ms(m.duration_ms)
                                     )
                                 };
-                                ui.label(
-                                    RichText::new(meta)
-                                        .monospace()
-                                        .size(12.5)
-                                        .color(TEXT_SECONDARY),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(meta)
+                                            .monospace()
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    )
+                                    .truncate(),
                                 );
                             });
 
-                            ui.add_space(6.0);
+                            // Row 3: Timestamp + Plays / Reel badge
+                            ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format_timestamp(m.started_at_ms))
                                         .monospace()
-                                        .size(12.0)
+                                        .size(11.5)
                                         .color(TEXT_MUTED),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -262,7 +507,7 @@ pub fn draw_library_panel(
                                     } else if highlight_count > 0 {
                                         ui.label(
                                             RichText::new(format!("{} plays", highlight_count))
-                                                .size(12.0)
+                                                .size(11.5)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     }
@@ -272,7 +517,7 @@ pub fn draw_library_panel(
                         .response;
 
                     let card_interact = frame_resp.interact(Sense::click());
-                    if card_interact.hovered() && !is_selected {
+                    if card_interact.hovered() && !is_selected && !is_checked {
                         ui.painter().rect_stroke(
                             frame_resp.rect,
                             CornerRadius::same(RADIUS_CARD),
@@ -284,7 +529,7 @@ pub fn draw_library_panel(
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
 
-                    if is_selected {
+                    if is_selected && !ms.active {
                         let r = frame_resp.rect;
                         ui.painter().line_segment(
                             [
@@ -299,10 +544,15 @@ pub fn draw_library_panel(
                         let _ = coord.db.set_starred(m.id, !m.starred);
                         coord.refresh_library();
                     } else if card_interact.clicked() {
-                        *selected = Some(SelectedMedia::Match(m.id));
-                        *on_select_changed = true;
+                        if ms.active || ctrl_held {
+                            ms.active = true;
+                            ms.toggle_match(m.id);
+                        } else {
+                            *selected = Some(SelectedMedia::Match(m.id));
+                            *on_select_changed = true;
+                        }
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                 }
 
                 if shown == 0 {
@@ -324,12 +574,17 @@ pub fn draw_library_panel(
                         continue;
                     }
                     shown += 1;
+                    let is_checked = ms.active && ms.has_clip(c.id);
                     let is_selected = matches!(
                         selected,
                         Some(SelectedMedia::Clip(id)) if *id == c.id
                     );
-                    let fill = if is_selected { BG_RAISED } else { BG_CARD };
-                    let stroke = if is_selected {
+                    let fill = if is_checked || is_selected {
+                        BG_RAISED
+                    } else {
+                        BG_CARD
+                    };
+                    let stroke = if is_checked || is_selected {
                         Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
                     } else {
                         Stroke::new(1.0, HAIRLINE)
@@ -339,30 +594,40 @@ pub fn draw_library_panel(
                         .fill(fill)
                         .stroke(stroke)
                         .corner_radius(CornerRadius::same(RADIUS_CARD))
-                        .inner_margin(14.0)
+                        .inner_margin(12.0)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new(&c.title)
-                                    .font(font_semibold(14.0))
-                                    .color(TEXT_PRIMARY),
-                            );
-                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if ms.active {
+                                    draw_checkbox(ui, is_checked);
+                                }
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&c.title)
+                                            .font(font_semibold(13.5))
+                                            .color(TEXT_PRIMARY),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+                            ui.add_space(4.0);
                             let len_ms = (c.end_ms - c.start_ms).max(0);
                             let mb = (c.file_size_bytes as f64) / (1024.0 * 1024.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("{} · {:.1} MB", format_ms(len_ms), mb))
                                         .monospace()
-                                        .size(12.5)
+                                        .size(12.0)
                                         .color(TEXT_SECONDARY),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .small_button("Copy")
-                                        .on_hover_text("Copy clip (Ctrl+V in Discord)")
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
+                                    if !ms.active
+                                        && ui
+                                            .small_button("Copy")
+                                            .on_hover_text("Copy clip (Ctrl+V in Discord)")
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
                                     {
                                         if let Err(e) = crate::share::copy_file_to_clipboard(
                                             std::path::Path::new(&c.file_path),
@@ -376,7 +641,7 @@ pub fn draw_library_panel(
                                     ui.label(
                                         RichText::new(format_timestamp(c.created_at_ms))
                                             .monospace()
-                                            .size(12.0)
+                                            .size(11.5)
                                             .color(TEXT_MUTED),
                                     );
                                 });
@@ -385,7 +650,7 @@ pub fn draw_library_panel(
                         .response;
 
                     let card_interact = frame_resp.interact(Sense::click());
-                    if card_interact.hovered() && !is_selected {
+                    if card_interact.hovered() && !is_selected && !is_checked {
                         ui.painter().rect_stroke(
                             frame_resp.rect,
                             CornerRadius::same(RADIUS_CARD),
@@ -397,7 +662,7 @@ pub fn draw_library_panel(
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
 
-                    if is_selected {
+                    if is_selected && !ms.active {
                         let r = frame_resp.rect;
                         ui.painter().line_segment(
                             [
@@ -409,10 +674,15 @@ pub fn draw_library_panel(
                     }
 
                     if card_interact.clicked() {
-                        *selected = Some(SelectedMedia::Clip(c.id));
-                        *on_select_changed = true;
+                        if ms.active || ctrl_held {
+                            ms.active = true;
+                            ms.toggle_clip(c.id);
+                        } else {
+                            *selected = Some(SelectedMedia::Clip(c.id));
+                            *on_select_changed = true;
+                        }
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                 }
 
                 if shown == 0 {
@@ -420,6 +690,137 @@ pub fn draw_library_panel(
                 }
             }
         });
+
+    // Clean, unslopped Bulk Delete Modal: Recycle Bin vs Delete Permanently
+    if ms.confirm_modal {
+        let count = ms.total_selected();
+        let noun = if count == 1 { "video" } else { "videos" };
+        let mut open = true;
+        let mut action: Option<bool> = None; // Some(true) = recycle bin, Some(false) = permanent
+        let mut cancel_clicked = false;
+
+        egui::Window::new(format!("Delete {} {}", count, noun))
+            .id(egui::Id::unique("bulk_delete_confirm_modal"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .fixed_size(vec2(380.0, 0.0))
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(32)))
+                    .corner_radius(CornerRadius::same(RADIUS_CARD))
+                    .inner_margin(20.0),
+            )
+            .show(ui.ctx(), |ui| {
+                ui.label(
+                    RichText::new(
+                        "Choose whether to move selected files to the Windows Recycle Bin or permanently remove them from disk.",
+                    )
+                    .size(13.0)
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Cancel").size(12.5).color(TEXT_SECONDARY),
+                            )
+                            .fill(BG_RAISED),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        cancel_clicked = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Delete Permanently")
+                                        .size(12.5)
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(ACCENT_CRIMSON),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action = Some(false);
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Recycle Bin")
+                                        .size(12.5)
+                                        .color(TEXT_PRIMARY),
+                                )
+                                .fill(BG_RAISED)
+                                .stroke(Stroke::new(1.0, Color32::from_white_alpha(38))),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            action = Some(true);
+                        }
+                    });
+                });
+            });
+
+        if let Some(use_recycle) = action {
+            // Unload currently open player if its video is in the batch
+            let clear_active = match selected {
+                Some(SelectedMedia::Match(id)) => ms.has_match(*id),
+                Some(SelectedMedia::Clip(id)) => ms.has_clip(*id),
+                None => false,
+            };
+            if clear_active {
+                *selected = None;
+                *on_select_changed = true;
+            }
+            coord.delete_media_batch(&ms.match_ids, &ms.clip_ids, use_recycle);
+            ms.clear();
+            ms.active = false;
+        } else if cancel_clicked || !open {
+            ms.confirm_modal = false;
+        }
+    }
+
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(ms_id, ms);
+    });
+}
+
+fn draw_checkbox(ui: &mut Ui, checked: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+    let p = ui.painter();
+    let bg = if checked { ACCENT_CRIMSON } else { BG_SIDEBAR };
+    let border = if checked {
+        ACCENT_CRIMSON
+    } else {
+        Color32::from_white_alpha(52)
+    };
+    p.rect_filled(rect, CornerRadius::same(4), bg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.2, border),
+        egui::StrokeKind::Inside,
+    );
+    if checked {
+        let c = rect.center();
+        p.line_segment(
+            [Pos2::new(c.x - 3.5, c.y + 0.2), Pos2::new(c.x - 1.0, c.y + 2.8)],
+            Stroke::new(1.8, Color32::WHITE),
+        );
+        p.line_segment(
+            [Pos2::new(c.x - 1.0, c.y + 2.8), Pos2::new(c.x + 3.8, c.y - 2.6)],
+            Stroke::new(1.8, Color32::WHITE),
+        );
+    }
 }
 
 fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {

@@ -650,7 +650,7 @@ fn draw_media_header(
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Cancel").size(12.5).color(TEXT_SECONDARY),
+                            RichText::new("Cancel").size(12.0).color(TEXT_SECONDARY),
                         )
                         .fill(BG_RAISED),
                     )
@@ -659,39 +659,38 @@ fn draw_media_header(
                 {
                     tl.pending_delete = None;
                 }
-                if ui
+                let recycle_clicked = ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Confirm Delete").size(12.5).color(Color32::WHITE),
+                            RichText::new("Recycle Bin").size(12.0).color(TEXT_PRIMARY),
+                        )
+                        .fill(BG_RAISED)
+                        .stroke(Stroke::new(1.0, HAIRLINE_STRONG)),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+                let perm_clicked = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Delete Permanently").size(12.0).color(Color32::WHITE),
                         )
                         .fill(ACCENT_CRIMSON),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
+                    .clicked();
+                if recycle_clicked || perm_clicked {
                     player.unload();
-                    let del_path = path.to_path_buf();
-                    std::thread::spawn(move || {
-                        for attempt in 0..6 {
-                            if !del_path.exists() || std::fs::remove_file(&del_path).is_ok() {
-                                break;
-                            }
-                            if attempt < 5 {
-                                std::thread::sleep(Duration::from_millis(60));
-                            }
-                        }
-                    });
+                    let use_recycle = recycle_clicked;
                     match sel {
                         SelectedMedia::Match(id) => {
-                            let _ = coord.db.delete_match(*id);
+                            coord.delete_media_batch(&[*id], &[], use_recycle);
                         }
                         SelectedMedia::Clip(id) => {
-                            let _ = coord.db.delete_clip(*id);
+                            coord.delete_media_batch(&[], &[*id], use_recycle);
                         }
                     }
                     tl.pending_delete = None;
                     *selected = None;
-                    coord.refresh_library();
                     return;
                 }
             } else {

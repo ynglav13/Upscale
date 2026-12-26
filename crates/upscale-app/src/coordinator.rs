@@ -111,6 +111,8 @@ pub struct Coordinator {
     ron_mission_end_since: Option<Instant>,
     ron_last_neutralized: i32,
     ron_last_arrested: i32,
+    ron_last_evidence: i32,
+    ron_last_objectives: i32,
     ron_last_dead: bool,
     ron_recording_mission: bool,
     ron_pending_install_dir: Option<PathBuf>,
@@ -209,6 +211,8 @@ impl Coordinator {
             ron_mission_end_since: None,
             ron_last_neutralized: 0,
             ron_last_arrested: 0,
+            ron_last_evidence: 0,
+            ron_last_objectives: 0,
             ron_last_dead: false,
             ron_recording_mission: false,
             ron_pending_install_dir: None,
@@ -317,6 +321,63 @@ impl Coordinator {
                 .insert(m.id, self.db.list_highlights(m.id).unwrap_or_default());
         }
         self.used_storage_bytes = total_recordings_bytes(&self.settings.storage.recordings_dir);
+    }
+
+    pub fn delete_media_batch(
+        &mut self,
+        match_ids: &[i64],
+        clip_ids: &[i64],
+        move_to_recycle_bin: bool,
+    ) {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let mut deleted_count = 0usize;
+
+        for &id in match_ids {
+            if self.converting_match_ids.contains(&id) || self.compiling_reel_match_ids.contains(&id) {
+                continue;
+            }
+            if let Some(m) = self.matches.iter().find(|m| m.id == id) {
+                paths.push(PathBuf::from(&m.video_path));
+                if self.db.delete_match(id).is_ok() {
+                    deleted_count += 1;
+                }
+            }
+        }
+        for &id in clip_ids {
+            if let Some(c) = self.clips.iter().find(|c| c.id == id) {
+                paths.push(PathBuf::from(&c.file_path));
+                if self.db.delete_clip(id).is_ok() {
+                    deleted_count += 1;
+                }
+            }
+        }
+
+        if !paths.is_empty() {
+            std::thread::spawn(move || {
+                for p in paths {
+                    for attempt in 0..6 {
+                        if delete_file_with_mode(&p, move_to_recycle_bin) {
+                            break;
+                        }
+                        if attempt < 5 {
+                            std::thread::sleep(Duration::from_millis(75));
+                        }
+                    }
+                }
+            });
+        }
+
+        if deleted_count > 0 {
+            let noun = if deleted_count == 1 { "video" } else { "videos" };
+            let msg = if move_to_recycle_bin {
+                format!("Moved {} {} to Recycle Bin", deleted_count, noun)
+            } else {
+                format!("Deleted {} {} permanently", deleted_count, noun)
+            };
+            self.banner_message = Some(msg.clone());
+            self.show_toast(ToastKind::Bookmark, "Library Updated", msg);
+        }
+        self.refresh_library();
     }
 
     pub fn highlights_for(&self, match_db_id: i64) -> &[HighlightEventRecord] {
@@ -1884,6 +1945,8 @@ impl Coordinator {
                                 self.ron_recording_mission = true;
                                 self.ron_last_neutralized = state.suspects_neutralized;
                                 self.ron_last_arrested = state.suspects_arrested;
+                                self.ron_last_evidence = state.evidence_collected;
+                                self.ron_last_objectives = state.objectives_completed;
                                 self.ron_last_dead = state.player_dead;
                                 self.show_toast(
                                     ToastKind::RecordingStarted,
@@ -1912,14 +1975,14 @@ impl Coordinator {
                     }
                 }
             } else if self.ron_recording_mission && self.is_recording() {
-                // Live highlight pinning during an active Ready or Not mission
+                // Live highlight pinning during an active Ready or Not mission (self-attributed)
                 if state.suspects_neutralized > self.ron_last_neutralized {
                     let delta = (state.suspects_neutralized - self.ron_last_neutralized).min(5);
                     for _ in 0..delta {
                         self.pin_live_highlight(
                             HighlightKind::Kill,
                             "Suspect Down",
-                            &format!("{} · Suspect neutralized", state.map_name),
+                            &format!("{} · Neutralized by you", state.map_name),
                         );
                     }
                     self.ron_last_neutralized = state.suspects_neutralized;
@@ -1929,11 +1992,38 @@ impl Coordinator {
                     for _ in 0..delta {
                         self.pin_live_highlight(
                             HighlightKind::Bookmark,
-                            "Suspect Arrested",
-                            &format!("{} · Suspect secured", state.map_name),
+                            "Arrested",
+                            &format!("{} · Cuffed by you", state.map_name),
                         );
                     }
                     self.ron_last_arrested = state.suspects_arrested;
+                }
+                if state.evidence_collected > self.ron_last_evidence {
+                    let delta = (state.evidence_collected - self.ron_last_evidence).min(5);
+                    for _ in 0..delta {
+                        self.pin_live_highlight(
+                            HighlightKind::Bookmark,
+                            "Evidence",
+                            &format!("{} · Evidence bagged by you", state.map_name),
+                        );
+                    }
+                    self.ron_last_evidence = state.evidence_collected;
+                }
+                if state.objectives_completed > self.ron_last_objectives {
+                    let delta = (state.objectives_completed - self.ron_last_objectives).min(3);
+                    let obj_detail = if state.last_objective_name.is_empty() {
+                        format!("{} · Objective completed", state.map_name)
+                    } else {
+                        format!("{} · {}", state.map_name, state.last_objective_name)
+                    };
+                    for _ in 0..delta {
+                        self.pin_live_highlight(
+                            HighlightKind::Clutch,
+                            "Objective",
+                            &obj_detail,
+                        );
+                    }
+                    self.ron_last_objectives = state.objectives_completed;
                 }
                 if state.player_dead && !self.ron_last_dead {
                     self.pin_live_highlight(
@@ -2183,7 +2273,12 @@ impl Coordinator {
         if let Some((db_id, map_name, is_manual, duration_ms, out_path)) = toast_summary {
             let subtitle = if is_manual {
                 manual_convert_target = Some((db_id, out_path));
-                format!("Manual Capture · {}", format_ms(duration_ms))
+                let label = if map_name.is_empty() {
+                    "Recording".to_string()
+                } else {
+                    map_name
+                };
+                format!("{} · {}", label, format_ms(duration_ms))
             } else {
                 auto_sync_id = Some(db_id);
                 format!(
@@ -2590,6 +2685,8 @@ impl Coordinator {
             ron_mission_end_since: None,
             ron_last_neutralized: 0,
             ron_last_arrested: 0,
+            ron_last_evidence: 0,
+            ron_last_objectives: 0,
             ron_last_dead: false,
             ron_recording_mission: false,
             ron_pending_install_dir: None,
@@ -2623,6 +2720,63 @@ pub fn open_in_explorer(path: &Path) {
             .args(["/select,", path.to_string_lossy().as_ref()])
             .spawn()
     };
+}
+
+/// Deletes a file either by moving it to the Windows Recycle Bin (`move_to_recycle_bin = true`)
+/// or removing it permanently from disk (`move_to_recycle_bin = false`).
+pub fn delete_file_with_mode(path: &Path, move_to_recycle_bin: bool) -> bool {
+    if !path.exists() {
+        return true;
+    }
+    if move_to_recycle_bin {
+        return move_to_windows_recycle_bin(path);
+    }
+    std::fs::remove_file(path).is_ok()
+}
+
+fn move_to_windows_recycle_bin(path: &Path) -> bool {
+    #[repr(C)]
+    struct ShFileOpStructW {
+        hwnd: *mut core::ffi::c_void,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut core::ffi::c_void,
+        lpsz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFileOperationW(lp_file_op: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 0x0003;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let wide: Vec<u16> = path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain([0u16, 0u16])
+        .collect();
+
+    let mut op = ShFileOpStructW {
+        hwnd: std::ptr::null_mut(),
+        w_func: FO_DELETE,
+        p_from: wide.as_ptr(),
+        p_to: std::ptr::null(),
+        f_flags: FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI,
+        f_any_operations_aborted: 0,
+        h_name_mappings: std::ptr::null_mut(),
+        lpsz_progress_title: std::ptr::null(),
+    };
+
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    rc == 0 && op.f_any_operations_aborted == 0 && !path.exists()
 }
 
 fn parse_hotkey_or(spec: &str, fallback_mods: Option<Modifiers>, fallback: Code) -> HotKey {
