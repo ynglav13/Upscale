@@ -397,14 +397,14 @@ pub fn draw_player_and_timeline(
 
     let has_rounds = highlights.iter().any(|h| h.kind == HighlightKind::RoundStart);
     let avail = ui.available_size();
-    let mut reserve_h = if highlights.is_empty() { 184.0 } else { 248.0 };
+    let mut reserve_h = if highlights.is_empty() { 196.0 } else { 276.0 };
     if has_rounds {
-        reserve_h += 32.0;
+        reserve_h += 40.0;
     }
     if tl.export_options_open {
-        reserve_h += 76.0;
+        reserve_h += 82.0;
     }
-    let video_h = (avail.y - reserve_h).clamp(220.0, 620.0);
+    let video_h = (avail.y - reserve_h).clamp(180.0, 620.0);
     let video_w = avail.x.max(320.0);
     let ppp = ui.ctx().pixels_per_point();
     player.set_target_display_size((video_w * ppp) as u32, (video_h * ppp) as u32);
@@ -2062,9 +2062,12 @@ fn draw_highlight_jump_strip(
                         tl.trim_out_ms = trim_end.max(trim_start + 500).min(duration_ms);
                         tl.clip_title = format!("{} - {}", title, ev.title);
                     }
-                    if !ev.detail.is_empty() {
-                        resp.on_hover_text(&ev.detail);
-                    }
+                    let tip = if ev.detail.is_empty() {
+                        "Click to jump & auto-select clip range".to_string()
+                    } else {
+                        format!("{}\nClick to jump & auto-select clip range", ev.detail)
+                    };
+                    resp.on_hover_text(tip);
                 }
             });
         });

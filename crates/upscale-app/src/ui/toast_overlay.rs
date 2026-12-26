@@ -20,9 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-const TOAST_MAX_W: i32 = 540;
+const TOAST_MAX_W: i32 = 420;
 const TOAST_MIN_W: i32 = 240;
-const TOAST_H: i32 = 42;
+const TOAST_H: i32 = 56;
 const HUD_W: i32 = 138;
 const HUD_H: i32 = 28;
 
@@ -243,7 +243,8 @@ fn paint_toast_bitmap(
     out_bits: *mut u8,
     text_bits: *mut u8,
     text_dc: HDC,
-    font: HFONT,
+    title_font: HFONT,
+    sub_font: HFONT,
     kind: ToastKind,
     title: &str,
     subtitle: &str,
@@ -252,12 +253,7 @@ fn paint_toast_bitmap(
     let h = TOAST_H as usize;
     let len = stride * h * 4;
     let (ar, ag, ab) = kind_color(kind);
-
-    let line = if subtitle.trim().is_empty() {
-        title.to_string()
-    } else {
-        format!("{}  ·  {}", title, subtitle)
-    };
+    let has_sub = !subtitle.trim().is_empty();
 
     let actual_w = unsafe {
         std::ptr::write_bytes(text_bits, 0, len);
@@ -265,42 +261,87 @@ fn paint_toast_bitmap(
         let _ = SetBkMode(text_dc, TRANSPARENT);
         let _ = SetTextColor(text_dc, COLORREF(0x00FF_FFFF));
 
-        let mut text_u16: Vec<u16> = line.encode_utf16().collect();
-        let old_f = SelectObject(text_dc, font.into());
+        let mut title_u16: Vec<u16> = title.encode_utf16().collect();
+        let mut sub_u16: Vec<u16> = subtitle.encode_utf16().collect();
+        let old_f = SelectObject(text_dc, title_font.into());
 
-        let mut measure_rc = RECT {
+        let mut title_m = RECT {
             left: 0,
             top: 0,
-            right: TOAST_MAX_W - 56,
-            bottom: TOAST_H,
+            right: TOAST_MAX_W - 64,
+            bottom: 24,
         };
-        if !text_u16.is_empty() {
+        if !title_u16.is_empty() {
             let _ = DrawTextW(
                 text_dc,
-                &mut text_u16,
-                &mut measure_rc,
+                &mut title_u16,
+                &mut title_m,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT,
             );
         }
-        let measured_w = (measure_rc.right - measure_rc.left).max(0);
-        let pill_w = (measured_w + 56).clamp(TOAST_MIN_W, TOAST_MAX_W);
+        let mut max_text_w = (title_m.right - title_m.left).max(0);
 
-        let mut draw_rc = RECT {
-            left: 36,
-            top: 0,
-            right: pill_w - 16,
-            bottom: TOAST_H,
-        };
-        if !text_u16.is_empty() {
+        if has_sub {
+            SelectObject(text_dc, sub_font.into());
+            let mut sub_m = RECT {
+                left: 0,
+                top: 0,
+                right: TOAST_MAX_W - 64,
+                bottom: 20,
+            };
             let _ = DrawTextW(
                 text_dc,
-                &mut text_u16,
-                &mut draw_rc,
+                &mut sub_u16,
+                &mut sub_m,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT,
+            );
+            max_text_w = max_text_w.max((sub_m.right - sub_m.left).max(0));
+        }
+
+        let card_w = (max_text_w + 64).clamp(TOAST_MIN_W, TOAST_MAX_W);
+
+        SelectObject(text_dc, title_font.into());
+        let mut title_rc = if has_sub {
+            RECT {
+                left: 48,
+                top: 9,
+                right: card_w - 14,
+                bottom: 29,
+            }
+        } else {
+            RECT {
+                left: 48,
+                top: 0,
+                right: card_w - 14,
+                bottom: TOAST_H,
+            }
+        };
+        if !title_u16.is_empty() {
+            let _ = DrawTextW(
+                text_dc,
+                &mut title_u16,
+                &mut title_rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+        }
+
+        if has_sub {
+            SelectObject(text_dc, sub_font.into());
+            let mut sub_rc = RECT {
+                left: 48,
+                top: 29,
+                right: card_w - 14,
+                bottom: 47,
+            };
+            let _ = DrawTextW(
+                text_dc,
+                &mut sub_u16,
+                &mut sub_rc,
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
         }
         SelectObject(text_dc, old_f);
-        pill_w
+        card_w
     };
 
     let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
@@ -309,8 +350,8 @@ fn paint_toast_bitmap(
     let w = actual_w as usize;
     let wf = actual_w as f32;
     let hf = TOAST_H as f32;
-    let radius = hf * 0.5;
-    let icon_cx = 20.0f32;
+    let radius = 10.0f32;
+    let icon_cx = 28.0f32;
     let icon_cy = hf * 0.5;
 
     for y in 0..h {
@@ -324,33 +365,48 @@ fn paint_toast_bitmap(
                 continue;
             }
 
-            let mut r = 14.0f32;
-            let mut g = 16.0f32;
-            let mut b = 22.0f32;
+            let mut r = 17.0f32;
+            let mut g = 19.0f32;
+            let mut b = 25.0f32;
+            let card_alpha = (cov * 244.0).clamp(0.0, 255.0);
 
             let inner = pill_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, radius - 1.0);
             let border = (cov - inner).clamp(0.0, 1.0);
             if border > 0.02 {
-                let mix = border * 0.16;
+                let mix = border * 0.14;
                 r += (255.0 - r) * mix;
                 g += (255.0 - g) * mix;
                 b += (255.0 - b) * mix;
             }
 
-            // Minimal status glyph on the left
+            // Classic left vertical accent bar
+            if (8.0..=10.6).contains(&xf) && (12.0..=44.0).contains(&yf) {
+                let bar_a = ((xf - 8.0).min(10.6 - xf).clamp(0.0, 1.0) * 1.6).clamp(0.0, 1.0);
+                r += (ar as f32 - r) * bar_a;
+                g += (ag as f32 - g) * bar_a;
+                b += (ab as f32 - b) * bar_a;
+            }
+
+            // Classic circular icon disc with subtle colored rim
             let dx = xf - icon_cx;
             let dy = yf - icon_cy;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 8.5 {
-                let glow = ((8.5 - dist) / 8.5).powi(2) * 0.24;
-                r += (ar as f32 - r) * glow;
-                g += (ag as f32 - g) * glow;
-                b += (ab as f32 - b) * glow;
+            if dist <= 11.0 {
+                let disc_a = (11.0 - dist).clamp(0.0, 1.0);
+                r += (27.0 - r) * disc_a;
+                g += (31.0 - g) * disc_a;
+                b += (43.0 - b) * disc_a;
+                if dist >= 9.8 {
+                    r += (ar as f32 - r) * 0.34;
+                    g += (ag as f32 - g) * 0.34;
+                    b += (ab as f32 - b) * 0.34;
+                }
             }
+
             match kind {
                 ToastKind::Bookmark => {
                     let manh = dx.abs() + dy.abs();
-                    let a = (4.6 - manh).clamp(0.0, 1.0);
+                    let a = (4.8 - manh).clamp(0.0, 1.0);
                     if a > 0.0 {
                         r += (ar as f32 - r) * a;
                         g += (ag as f32 - g) * a;
@@ -360,8 +416,8 @@ fn paint_toast_bitmap(
                 ToastKind::RecordingSaved => {
                     let c1 = ((dx + 1.8) + (dy - 1.8)).abs();
                     let c2 = ((dx - 1.2) - (dy + 1.2)).abs();
-                    let left = dx >= -4.2 && dx <= -0.3 && dy >= -1.2 && dy <= 3.0 && c1 <= 2.0;
-                    let right = dx >= -1.0 && dx <= 4.6 && dy >= -3.8 && dy <= 3.0 && c2 <= 2.0;
+                    let left = dx >= -4.2 && dx <= -0.3 && dy >= -1.2 && dy <= 3.0 && c1 <= 2.1;
+                    let right = dx >= -1.0 && dx <= 4.6 && dy >= -3.8 && dy <= 3.0 && c2 <= 2.1;
                     if left || right {
                         r = ar as f32;
                         g = ag as f32;
@@ -369,7 +425,7 @@ fn paint_toast_bitmap(
                     }
                 }
                 ToastKind::RecordingStarted | ToastKind::Warning => {
-                    let a = (4.0 - dist).clamp(0.0, 1.0);
+                    let a = (4.2 - dist).clamp(0.0, 1.0);
                     if a > 0.0 {
                         r += (ar as f32 - r) * a;
                         g += (ag as f32 - g) * a;
@@ -383,12 +439,16 @@ fn paint_toast_bitmap(
                 .max(text_slice[idx + 2]) as f32
                 / 255.0;
             if mask > 0.0 {
-                r += (242.0 - r) * mask;
-                g += (245.0 - g) * mask;
-                b += (250.0 - b) * mask;
+                let (tr, tg, tb) = if !has_sub || y < 29 {
+                    (245.0f32, 247.0f32, 250.0f32)
+                } else {
+                    (158.0f32, 167.0f32, 184.0f32)
+                };
+                r += (tr - r) * mask;
+                g += (tg - g) * mask;
+                b += (tb - b) * mask;
             }
 
-            let card_alpha = (cov * 232.0).clamp(0.0, 255.0);
             let a_norm = card_alpha / 255.0;
             out_slice[idx] = (b * a_norm).clamp(0.0, 255.0) as u8;
             out_slice[idx + 1] = (g * a_norm).clamp(0.0, 255.0) as u8;
@@ -551,7 +611,8 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     };
     let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
     let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
-    let font = create_font("Segoe UI Semibold", -14, 600);
+    let title_font = create_font("Segoe UI Semibold", -14, 600);
+    let sub_font = create_font("Segoe UI", -12, 400);
 
     let mut active_wav: Vec<u8>;
 
@@ -586,16 +647,17 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 out_bits,
                 text_bits,
                 text_dc,
-                font,
+                title_font,
+                sub_font,
                 current.0,
                 &current.1,
                 &current.2,
             );
 
-            // Dock top-center of active viewport (never overlaps Valorant killfeed or minimap)
+            // Dock top-right of active viewport, sliding in cleanly from the right
             let (vp_x, vp_y, vp_w, _) = active_viewport_rect();
-            let x = vp_x + ((vp_w - toast_w) / 2).max(12);
-            let base_y = vp_y + 14;
+            let base_x = vp_x + (vp_w - toast_w - 18).max(12);
+            let y = vp_y + 18;
             let started = Instant::now();
             let mut first_frame = true;
             let mut last_pushed: Option<(i32, u8)> = None;
@@ -622,27 +684,27 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
                 }
 
                 let ms = started.elapsed().as_millis() as f32;
-                if ms >= 2420.0 {
+                if ms >= 2850.0 {
                     break;
                 }
 
-                let (y, alpha) = if ms < 110.0 {
-                    let t = ms / 110.0;
+                let (x, alpha) = if ms < 130.0 {
+                    let t = ms / 130.0;
                     let ease = 1.0 - (1.0 - t).powi(3);
-                    (base_y - ((1.0 - ease) * 8.0) as i32, (ease * 255.0) as u8)
-                } else if ms < 2200.0 {
-                    (base_y, 255)
+                    (base_x + ((1.0 - ease) * 14.0) as i32, (ease * 255.0) as u8)
+                } else if ms < 2580.0 {
+                    (base_x, 255)
                 } else {
-                    let t = ((ms - 2200.0) / 220.0).clamp(0.0, 1.0);
-                    (base_y - (t * 4.0) as i32, ((1.0 - t) * 255.0) as u8)
+                    let t = ((ms - 2580.0) / 270.0).clamp(0.0, 1.0);
+                    (base_x, ((1.0 - t) * 255.0) as u8)
                 };
 
-                if last_pushed != Some((y, alpha)) {
+                if last_pushed != Some((x, alpha)) {
                     push_layered(hwnd, mem_dc, x, y, toast_w, TOAST_H, alpha, first_frame);
-                    last_pushed = Some((y, alpha));
+                    last_pushed = Some((x, alpha));
                     first_frame = false;
                 }
-                std::thread::sleep(Duration::from_millis(if ms < 110.0 || ms >= 2200.0 {
+                std::thread::sleep(Duration::from_millis(if ms < 130.0 || ms >= 2580.0 {
                     16
                 } else {
                     60
@@ -659,7 +721,8 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     unsafe {
         SelectObject(mem_dc, old_out);
         SelectObject(text_dc, old_text);
-        let _ = DeleteObject(font.into());
+        let _ = DeleteObject(title_font.into());
+        let _ = DeleteObject(sub_font.into());
         let _ = DeleteObject(out_bmp.into());
         let _ = DeleteObject(text_bmp.into());
         let _ = DeleteDC(mem_dc);
