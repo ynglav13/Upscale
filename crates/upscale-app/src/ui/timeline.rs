@@ -61,6 +61,8 @@ pub struct TimelineState {
     pub show_clutch: bool,
     pub show_deaths: bool,
     pub show_bookmarks: bool,
+    pub show_arrests: bool,
+    pub show_evidence: bool,
     pub sidebar_collapsed: bool,
     pub skip_dead_time: bool,
     pub zoom_level: f32,
@@ -86,6 +88,7 @@ pub struct TimelineState {
     pub export_vertical_9_16: bool,
     pub export_vertical_mode: media_manager::VerticalMode,
     pub highlight_modal_match_id: Option<i64>,
+    pub editing_highlight: Option<(i64, i64, String)>,
     apm_cache_key: (Option<SelectedMedia>, usize, i64, i64),
     apm_cache_vals: Vec<f32>,
     apm_cache_peak: f32,
@@ -99,6 +102,8 @@ impl Default for TimelineState {
             show_clutch: true,
             show_deaths: true,
             show_bookmarks: true,
+            show_arrests: true,
+            show_evidence: true,
             sidebar_collapsed: false,
             skip_dead_time: false,
             zoom_level: 1.0,
@@ -124,6 +129,7 @@ impl Default for TimelineState {
             export_vertical_9_16: false,
             export_vertical_mode: media_manager::VerticalMode::BlurBackground,
             highlight_modal_match_id: None,
+            editing_highlight: None,
             apm_cache_key: (None, 0, 0, 0),
             apm_cache_vals: Vec::new(),
             apm_cache_peak: 0.0,
@@ -178,12 +184,16 @@ pub fn draw_player_and_timeline(
             let sub = if m.is_manual {
                 format!("{} · {}", m.agent_name, format_ms(m.duration_ms))
             } else if m.score_display.is_empty() {
-                let wait_text = if coord.riot_state == riot_detector::SessionLoopState::Offline {
-                    "Open Riot Client to sync K/D/A & Build Reel"
+                if m.game_id == "valorant" {
+                    let wait_text = if coord.riot_state == riot_detector::SessionLoopState::Offline {
+                        "Open Riot Client to sync K/D/A & Build Reel"
+                    } else {
+                        "Waiting for Riot server to finish match…"
+                    };
+                    format!("{} · {} · {}", m.game_mode, m.agent_name, wait_text)
                 } else {
-                    "Waiting for Riot server to finish match…"
-                };
-                format!("{} · {} · {}", m.game_mode, m.agent_name, wait_text)
+                    format!("{} · {} · {}", m.game_name, m.game_mode, format_ms(m.duration_ms))
+                }
             } else {
                 format!(
                     "{} · {} · K/D/A {}/{}/{}",
@@ -191,6 +201,7 @@ pub fn draw_player_and_timeline(
                 )
             };
             (
+                m.game_id.clone(),
                 m.map_name.clone(),
                 sub,
                 m.score_display.clone(),
@@ -211,6 +222,7 @@ pub fn draw_player_and_timeline(
             let dur = (c.end_ms - c.start_ms).max(0);
             let mb = (c.file_size_bytes as f64) / (1024.0 * 1024.0);
             (
+                "clip".to_string(),
                 c.title.clone(),
                 format!("MP4 Clip · {} · {:.1} MB", format_ms(dur), mb),
                 String::new(),
@@ -226,6 +238,7 @@ pub fn draw_player_and_timeline(
     };
 
     let (
+        game_id,
         title,
         subtitle,
         score,
@@ -241,6 +254,7 @@ pub fn draw_player_and_timeline(
     if tl.initialized_for.as_ref() != Some(&sel) {
         tl.initialized_for = Some(sel.clone());
         tl.pending_delete = None;
+        tl.editing_highlight = None;
         tl.drag_target = DragTarget::None;
         tl.previewing_trim = false;
         tl.last_drag_seek = None;
@@ -256,6 +270,7 @@ pub fn draw_player_and_timeline(
         ui,
         coord,
         &sel,
+        &game_id,
         &title,
         &subtitle,
         &score,
@@ -552,7 +567,7 @@ pub fn draw_player_and_timeline(
     }
 
     ui.add_space(10.0);
-    draw_custom_scrubber(ui, player, tl, &highlights, pos_ms, duration_ms);
+    draw_custom_scrubber(ui, player, tl, &game_id, &highlights, pos_ms, duration_ms);
 
     if has_rounds {
         ui.add_space(6.0);
@@ -565,6 +580,7 @@ pub fn draw_player_and_timeline(
         coord,
         player,
         tl,
+        &game_id,
         &highlights,
         match_db_id,
         &path,
@@ -574,10 +590,11 @@ pub fn draw_player_and_timeline(
 
     if !highlights.is_empty() {
         ui.add_space(8.0);
-        draw_highlight_jump_strip(ui, coord, player, tl, &highlights, &title, duration_ms);
+        draw_highlight_jump_strip(ui, coord, player, tl, &game_id, &highlights, &title, duration_ms);
     }
 
     draw_highlight_confirm_modal(ui, coord, tl);
+    draw_rename_highlight_modal(ui, coord, tl);
 }
 
 fn find_dead_time_skip_target(highlights: &[HighlightEventRecord], pos_ms: i64) -> Option<i64> {
@@ -606,6 +623,7 @@ fn draw_media_header(
     ui: &mut Ui,
     coord: &mut Coordinator,
     sel: &SelectedMedia,
+    game_id: &str,
     title: &str,
     subtitle: &str,
     score: &str,
@@ -739,26 +757,31 @@ fn draw_media_header(
                 open_in_explorer(path);
             }
 
-            if matches!(sel, SelectedMedia::Clip(_)) {
-                if secondary_button(ui, Some(Icon::Share), "Discord")
-                    .on_hover_text("Upload to Discord Webhook")
-                    .clicked()
-                {
-                    coord.share_clip_to_discord_async(path.to_path_buf(), title.to_string());
-                }
-                if secondary_button(ui, Some(Icon::Copy), "Copy")
-                    .on_hover_text("Copy file (Ctrl+V in Discord)")
-                    .clicked()
-                {
-                    match crate::share::copy_file_to_clipboard(path) {
-                        Ok(()) => {
-                            coord.banner_message = Some("Copied to clipboard".to_string());
-                        }
-                        Err(e) => {
-                            coord.banner_message = Some(format!("Copy failed: {}", e));
-                        }
+            if icon_square_button(
+                ui,
+                Icon::Copy,
+                TEXT_SECONDARY,
+                "Copy video file to clipboard (Ctrl+V in Discord / Zalo / Messenger)",
+            )
+            .clicked()
+            {
+                match crate::coordinator::copy_file_to_clipboard(path) {
+                    Ok(()) => {
+                        coord.banner_message =
+                            Some("Copied video file — press Ctrl+V in Discord, Zalo, or Messenger".to_string());
+                    }
+                    Err(e) => {
+                        coord.banner_message = Some(format!("Copy failed: {}", e));
                     }
                 }
+            }
+
+            if matches!(sel, SelectedMedia::Clip(_))
+                && secondary_button(ui, Some(Icon::Share), "Discord")
+                    .on_hover_text("Upload to Discord Webhook")
+                    .clicked()
+            {
+                coord.share_clip_to_discord_async(path.to_path_buf(), title.to_string());
             }
 
             if let SelectedMedia::Match(id) = sel {
@@ -773,6 +796,7 @@ fn draw_media_header(
                 }
 
                 if !is_manual
+                    && game_id == "valorant"
                     && icon_square_button(
                         ui,
                         Icon::Refresh,
@@ -1184,6 +1208,7 @@ fn draw_custom_scrubber(
     ui: &mut Ui,
     player: &VideoPlayerView,
     tl: &mut TimelineState,
+    game_id: &str,
     highlights: &[HighlightEventRecord],
     pos_ms: i64,
     duration_ms: i64,
@@ -1371,7 +1396,7 @@ fn draw_custom_scrubber(
             .iter()
             .filter(|e| {
                 e.kind != HighlightKind::RoundStart
-                    && should_show_event(e.kind, tl)
+                    && should_show_event(e, game_id, tl)
                     && e.video_offset_ms >= view_start_ms
                     && e.video_offset_ms <= view_end_ms
             })
@@ -1409,7 +1434,7 @@ fn draw_custom_scrubber(
 
     let ordered_events = highlights.iter().filter(|e| {
         e.kind != HighlightKind::RoundStart
-            && should_show_event(e.kind, tl)
+            && should_show_event(e, game_id, tl)
             && e.video_offset_ms >= view_start_ms
             && e.video_offset_ms <= view_end_ms
     });
@@ -1427,8 +1452,8 @@ fn draw_custom_scrubber(
                 continue;
             }
             let px = ms_to_x(ev.video_offset_ms);
-            let color = event_color(ev.kind);
-            let icon = event_icon(ev.kind);
+            let color = event_color_for(ev, game_id);
+            let icon = event_icon_for(ev, game_id);
             let is_hovered = hovered_marker
                 .is_some_and(|h| h.video_offset_ms == ev.video_offset_ms && h.kind == ev.kind);
 
@@ -1766,6 +1791,7 @@ fn draw_transport_and_export_bar(
     coord: &mut Coordinator,
     player: &mut VideoPlayerView,
     tl: &mut TimelineState,
+    game_id: &str,
     highlights: &[HighlightEventRecord],
     match_db_id: Option<i64>,
     path: &PathBuf,
@@ -1894,23 +1920,68 @@ fn draw_transport_and_export_bar(
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
-                    filter_pill(ui, &mut tl.show_clutch, Icon::Shield, "Clutch", PIN_CYAN);
-                    filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
-                    filter_pill(
-                        ui,
-                        &mut tl.show_bookmarks,
-                        Icon::BookmarkPin,
-                        "Marks",
-                        TEXT_PRIMARY,
-                    );
-                    filter_pill(
-                        ui,
-                        &mut tl.show_deaths,
-                        Icon::DeathX,
-                        "Deaths",
-                        Color32::from_rgb(138, 146, 166),
-                    );
+                    if game_id == "ready_or_not" {
+                        filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Suspect Down", SEMANTIC_POS);
+                        filter_pill(ui, &mut tl.show_arrests, Icon::Shield, "Arrested", PIN_GOLD);
+                        filter_pill(ui, &mut tl.show_evidence, Icon::StarFilled, "Evidence", PIN_CYAN);
+                        filter_pill(
+                            ui,
+                            &mut tl.show_clutch,
+                            Icon::Crown,
+                            "Objectives",
+                            Color32::from_rgb(168, 130, 255),
+                        );
+                        filter_pill(
+                            ui,
+                            &mut tl.show_bookmarks,
+                            Icon::BookmarkPin,
+                            "Marks",
+                            TEXT_PRIMARY,
+                        );
+                        filter_pill(
+                            ui,
+                            &mut tl.show_deaths,
+                            Icon::DeathX,
+                            "Officer Down",
+                            Color32::from_rgb(138, 146, 166),
+                        );
+                    } else if game_id == "league_of_legends" || game_id == "dota2" {
+                        filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
+                        filter_pill(ui, &mut tl.show_clutch, Icon::Crown, "Objectives", PIN_CYAN);
+                        filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
+                        filter_pill(
+                            ui,
+                            &mut tl.show_bookmarks,
+                            Icon::BookmarkPin,
+                            "Marks",
+                            TEXT_PRIMARY,
+                        );
+                        filter_pill(
+                            ui,
+                            &mut tl.show_deaths,
+                            Icon::DeathX,
+                            "Deaths",
+                            Color32::from_rgb(138, 146, 166),
+                        );
+                    } else {
+                        filter_pill(ui, &mut tl.show_multi, Icon::MultiBolt, "Multi", PIN_GOLD);
+                        filter_pill(ui, &mut tl.show_clutch, Icon::Shield, "Clutch", PIN_CYAN);
+                        filter_pill(ui, &mut tl.show_kills, Icon::Crosshair, "Kills", SEMANTIC_POS);
+                        filter_pill(
+                            ui,
+                            &mut tl.show_bookmarks,
+                            Icon::BookmarkPin,
+                            "Marks",
+                            TEXT_PRIMARY,
+                        );
+                        filter_pill(
+                            ui,
+                            &mut tl.show_deaths,
+                            Icon::DeathX,
+                            "Deaths",
+                            Color32::from_rgb(138, 146, 166),
+                        );
+                    }
                 });
             }
 
@@ -2123,26 +2194,29 @@ fn format_ms_tenths(ms: i64) -> String {
     format!("{:02}:{:02}.{}", mins, secs, tenths)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_highlight_jump_strip(
     ui: &mut Ui,
     coord: &Coordinator,
     player: &mut VideoPlayerView,
     tl: &mut TimelineState,
+    game_id: &str,
     highlights: &[HighlightEventRecord],
     title: &str,
     duration_ms: i64,
 ) {
-    egui::ScrollArea::horizontal()
+    let scroll_out = egui::ScrollArea::horizontal()
         .id_salt("highlight_jump_chips")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for ev in highlights {
-                    if !should_show_event(ev.kind, tl) || ev.kind == HighlightKind::RoundStart {
+                    if !should_show_event(ev, game_id, tl) || ev.kind == HighlightKind::RoundStart {
                         continue;
                     }
-                    let color = event_color(ev.kind);
-                    let ev_icon = event_icon(ev.kind);
+                    let color = event_color_for(ev, game_id);
+                    let ev_icon = event_icon_for(ev, game_id);
                     let title_galley = ui.painter().layout_no_wrap(
                         ev.title.clone(),
                         font_semibold(12.5),
@@ -2185,7 +2259,16 @@ fn draw_highlight_jump_strip(
                         TEXT_MUTED,
                     );
 
-                    if resp.clicked() {
+                    let tip = if ev.detail.is_empty() {
+                        format!("{} · {} (Double-click to rename)", ev.title, format_ms(ev.video_offset_ms))
+                    } else {
+                        format!("{}\nClick to jump · Double-click to rename", ev.detail)
+                    };
+                    let resp = resp.on_hover_text(tip);
+
+                    if resp.double_clicked() && ev.id > 0 {
+                        tl.editing_highlight = Some((ev.match_db_id, ev.id, ev.title.clone()));
+                    } else if resp.clicked() {
                         let lead =
                             (coord.settings.storage.highlight_lead_in_sec * 1000.0) as i64;
                         let out_lead =
@@ -2226,15 +2309,26 @@ fn draw_highlight_jump_strip(
                         tl.trim_out_ms = trim_end.max(trim_start + 500).min(duration_ms);
                         tl.clip_title = format!("{} - {}", title, ev.title);
                     }
-                    let tip = if ev.detail.is_empty() {
-                        "Click to jump & auto-select clip range".to_string()
-                    } else {
-                        format!("{}\nClick to jump & auto-select clip range", ev.detail)
-                    };
-                    resp.on_hover_text(tip);
                 }
             });
         });
+
+    let max_scroll = (scroll_out.content_size.x - scroll_out.inner_rect.width()).max(0.0);
+    if max_scroll > 4.0 && scroll_out.state.clamped_offset().x < max_scroll - 2.0 {
+        let fade_w = 34.0;
+        let r = scroll_out.inner_rect;
+        let fade_rect = Rect::from_min_max(Pos2::new(r.right() - fade_w, r.top()), r.max);
+        let mut mesh = Mesh::default();
+        let c_trans = Color32::from_rgba_unmultiplied(BG_SIDEBAR.r(), BG_SIDEBAR.g(), BG_SIDEBAR.b(), 0);
+        let c_solid = Color32::from_rgba_unmultiplied(BG_SIDEBAR.r(), BG_SIDEBAR.g(), BG_SIDEBAR.b(), 235);
+        mesh.colored_vertex(fade_rect.left_top(), c_trans);
+        mesh.colored_vertex(fade_rect.right_top(), c_solid);
+        mesh.colored_vertex(fade_rect.right_bottom(), c_solid);
+        mesh.colored_vertex(fade_rect.left_bottom(), c_trans);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
 }
 
 fn filter_pill(ui: &mut Ui, enabled: &mut bool, icon: Icon, label: &str, accent: Color32) {
@@ -2442,8 +2536,16 @@ fn readiness_stat(ui: &mut Ui, icon: Icon, label: &str, value: &str) {
         });
 }
 
-fn should_show_event(kind: HighlightKind, tl: &TimelineState) -> bool {
-    match kind {
+fn should_show_event(ev: &HighlightEventRecord, game_id: &str, tl: &TimelineState) -> bool {
+    if game_id == "ready_or_not" && ev.kind == HighlightKind::Bookmark {
+        if ev.title.eq_ignore_ascii_case("Arrested") {
+            return tl.show_arrests;
+        }
+        if ev.title.eq_ignore_ascii_case("Evidence") {
+            return tl.show_evidence;
+        }
+    }
+    match ev.kind {
         HighlightKind::Kill => tl.show_kills,
         HighlightKind::MultiKill2
         | HighlightKind::MultiKill3
@@ -2453,6 +2555,67 @@ fn should_show_event(kind: HighlightKind, tl: &TimelineState) -> bool {
         HighlightKind::Death => tl.show_deaths,
         HighlightKind::Bookmark => tl.show_bookmarks,
         HighlightKind::RoundStart => true,
+    }
+}
+
+fn draw_rename_highlight_modal(ui: &mut Ui, coord: &mut Coordinator, tl: &mut TimelineState) {
+    let Some((match_db_id, highlight_id, mut draft)) = tl.editing_highlight.clone() else {
+        return;
+    };
+    let mut open = true;
+    let mut save = false;
+    let mut cancel = false;
+
+    egui::Window::new("Rename Bookmark")
+        .id(egui::Id::unique("rename_highlight_modal"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(340.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                .corner_radius(CornerRadius::same(RADIUS_CARD))
+                .inner_margin(20.0),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                RichText::new("Label shown on timeline and highlight chips")
+                    .size(12.0)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(8.0);
+            let te = ui.add(
+                egui::TextEdit::singleline(&mut draft)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("e.g. Insane 1v3 clutch"),
+            );
+            if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                save = true;
+            }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, None, "Save").clicked() {
+                        save = true;
+                    }
+                    ui.add_space(6.0);
+                    if secondary_button(ui, None, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+
+    if save {
+        coord.rename_highlight(match_db_id, highlight_id, draft);
+        tl.editing_highlight = None;
+    } else if cancel || !open {
+        tl.editing_highlight = None;
+    } else {
+        tl.editing_highlight = Some((match_db_id, highlight_id, draft));
     }
 }
 
@@ -2611,8 +2774,25 @@ fn icon_toggle_button(
     resp
 }
 
-fn event_icon(kind: HighlightKind) -> Icon {
-    match kind {
+fn event_icon_for(ev: &HighlightEventRecord, game_id: &str) -> Icon {
+    if game_id == "ready_or_not" {
+        if ev.kind == HighlightKind::Bookmark {
+            if ev.title.eq_ignore_ascii_case("Arrested") {
+                return Icon::Shield;
+            }
+            if ev.title.eq_ignore_ascii_case("Evidence") {
+                return Icon::StarFilled;
+            }
+        }
+        if ev.kind == HighlightKind::Clutch {
+            return Icon::Crown;
+        }
+    } else if (game_id == "league_of_legends" || game_id == "dota2")
+        && ev.kind == HighlightKind::Clutch
+    {
+        return Icon::Crown;
+    }
+    match ev.kind {
         HighlightKind::Ace => Icon::Crown,
         HighlightKind::MultiKill2 | HighlightKind::MultiKill3 | HighlightKind::MultiKill4 => {
             Icon::MultiBolt
@@ -2625,8 +2805,21 @@ fn event_icon(kind: HighlightKind) -> Icon {
     }
 }
 
-fn event_color(kind: HighlightKind) -> Color32 {
-    match kind {
+fn event_color_for(ev: &HighlightEventRecord, game_id: &str) -> Color32 {
+    if game_id == "ready_or_not" {
+        if ev.kind == HighlightKind::Bookmark {
+            if ev.title.eq_ignore_ascii_case("Arrested") {
+                return PIN_GOLD;
+            }
+            if ev.title.eq_ignore_ascii_case("Evidence") {
+                return PIN_CYAN;
+            }
+        }
+        if ev.kind == HighlightKind::Clutch {
+            return Color32::from_rgb(168, 130, 255);
+        }
+    }
+    match ev.kind {
         HighlightKind::Ace => PIN_GOLD,
         HighlightKind::MultiKill2 | HighlightKind::MultiKill3 | HighlightKind::MultiKill4 => {
             ACCENT_CRIMSON

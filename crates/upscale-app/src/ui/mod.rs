@@ -76,6 +76,7 @@ pub struct UpscaleApp {
 impl UpscaleApp {
     pub fn new(cc: &eframe::CreationContext<'_>, single_instance: SingleInstanceGuard) -> Self {
         install_theme(&cc.egui_ctx);
+        std::thread::spawn(game_emblems::cleanup_legacy_icon_caches);
         let waker_ctx = cc.egui_ctx.clone();
         let waker: std::sync::Arc<dyn Fn() + Send + Sync> =
             std::sync::Arc::new(move || waker_ctx.request_repaint());
@@ -356,10 +357,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Complete Square Game Icons for All 16 Games: added multi-tier unblocked icon fetching (local Steam librarycache, official publisher & Google 128px icon CDN, and Valve CDN fallback) so every game loads a crisp square icon even when Steam Community is ISP-blocked",
-                "Per-Game Custom Profile Editor: turn off 'Use Global Settings' inside any game's Configure page to customize Capture, Video & NVENC, and Audio independently",
-                "Cleaner Top Bar: renamed 'Auto' to 'Auto Record' next to the Record button and removed the duplicate Ready status pill",
-                "Valorant Live Tracker Toggle & Wider Sidebar: turn off Valorant Tracker completely from Valorant's profile, and read full video titles cleanly",
+                "Game-Aware Timeline & Editable Bookmarks: filter pills, colors, and icons now adapt automatically per game (Ready or Not: Suspect Down / Arrested / Evidence / Objectives / Officer Down; LoL & Dota 2: Multi / Objectives / Kills / Deaths); hover chips for full details or double-click any bookmark to rename it",
+                "Smart Game Library & Real .exe Icons: installed Steam/Riot/Epic games are auto-detected and sorted to the top of Settings -> Games with an Installed badge, and custom games extract their real Windows .exe icon automatically",
+                "Dota 2 Live GSI Integration: auto-installs Valve GSI config to track Hero, K/D/A, Double/Triple/Ultra/Rampage streaks, Aegis Secured, and Win/Loss on the timeline",
+                "1-Click Copy File (Ctrl+V) & Disk Space Guard: copy any match or clip file straight to the Windows clipboard for instant pasting into Discord/Zalo/Messenger, while Disk Space Guard safely stops recording if free space drops below 2 GB",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

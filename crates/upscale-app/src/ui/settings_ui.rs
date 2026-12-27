@@ -4,7 +4,7 @@ use crate::theme::{
     HAIRLINE, PIN_GOLD, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
-use crate::ui::game_emblems::paint_game_emblem;
+use crate::ui::game_emblems::{detected_installed_games, paint_game_emblem, try_cache_exe_icon};
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
     icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
@@ -312,12 +312,28 @@ fn draw_games_tab(
         let global_capture = coord.settings.capture_mode;
         let global_video = coord.settings.video.clone();
         let global_audio = coord.settings.audio.clone();
+        let installed = detected_installed_games();
+
+        // Display custom and locally installed games first while preserving relative order
+        let mut ordered_indices: Vec<usize> = (0..coord.settings.game_profiles.len()).collect();
+        ordered_indices.sort_by_key(|&i| {
+            let p = &coord.settings.game_profiles[i];
+            if p.is_custom {
+                0u8
+            } else if installed.contains(&p.id) {
+                1u8
+            } else {
+                2u8
+            }
+        });
 
         let mut remove_idx: Option<usize> = None;
-        for (idx, profile) in coord.settings.game_profiles.iter_mut().enumerate() {
-            if idx > 0 {
+        for (render_idx, idx) in ordered_indices.into_iter().enumerate() {
+            if render_idx > 0 {
                 divider(ui);
             }
+            let profile = &mut coord.settings.game_profiles[idx];
+            let is_installed = installed.contains(&profile.id);
 
             // Live effective summary (always reflects current Global settings immediately when use_global_settings=true)
             let eff_capture = if profile.use_global_settings {
@@ -375,6 +391,13 @@ fn draw_games_tab(
                                 .font(font_semibold(13.5))
                                 .color(TEXT_PRIMARY),
                         );
+                        if is_installed {
+                            ui.label(
+                                RichText::new("Installed")
+                                    .size(10.5)
+                                    .color(SEMANTIC_POS),
+                            );
+                        }
                         if profile.has_custom_profile() {
                             ui.label(
                                 RichText::new("Custom Profile")
@@ -385,7 +408,7 @@ fn draw_games_tab(
                             ui.label(
                                 RichText::new("Global")
                                     .size(11.0)
-                                    .color(SEMANTIC_POS),
+                                    .color(TEXT_MUTED),
                             );
                         }
                     });
@@ -432,25 +455,34 @@ fn draw_games_tab(
             );
             ui.add(
                 egui::TextEdit::singleline(&mut state.custom_game_exe)
-                    .hint_text("Executable (e.g. EscapeFromTarkov.exe)")
+                    .hint_text("Executable or full .exe path")
                     .desired_width(240.0),
             );
             if primary_button(ui, None, "Add").clicked() {
                 let name = state.custom_game_name.trim().to_string();
-                let exe = state.custom_game_exe.trim().to_string();
-                if !name.is_empty() && !exe.is_empty() {
+                let raw_exe = state.custom_game_exe.trim().to_string();
+                if !name.is_empty() && !raw_exe.is_empty() {
+                    let exe_path = std::path::Path::new(&raw_exe);
+                    let exe_name = exe_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&raw_exe)
+                        .to_string();
                     let id = name
                         .to_ascii_lowercase()
                         .chars()
                         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                         .collect::<String>();
                     if !coord.settings.game_profiles.iter().any(|p| p.id == id) {
+                        if exe_path.is_file() {
+                            let _ = try_cache_exe_icon(&id, exe_path);
+                        }
                         coord.settings.game_profiles.insert(
                             0,
                             GameProfile {
                                 id,
                                 name,
-                                exe_names: vec![exe],
+                                exe_names: vec![exe_name],
                                 title_keywords: Vec::new(),
                                 auto_record: true,
                                 is_custom: true,

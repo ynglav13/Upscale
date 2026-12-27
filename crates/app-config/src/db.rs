@@ -384,6 +384,14 @@ impl Database {
         Ok(out)
     }
 
+    pub fn update_highlight_title(&self, highlight_id: i64, title: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE highlight_events SET title = ?1 WHERE id = ?2",
+            params![title, highlight_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_starred(&self, match_db_id: i64, starred: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE matches SET starred = ?1 WHERE id = ?2",

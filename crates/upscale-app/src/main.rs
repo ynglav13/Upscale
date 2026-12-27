@@ -5,6 +5,7 @@ pub static NvOptimusEnablement: u32 = 1;
 
 mod coordinator;
 mod cs2_gsi;
+mod dota2_gsi;
 mod discord_rpc;
 mod lol_bridge;
 mod player_view;

@@ -169,14 +169,29 @@ impl Coordinator {
             title: "Bookmark".to_string(),
             detail: format!("Bookmark at {}", format_ms(offset)),
         };
-        if self.db.add_highlight(&ev).is_ok() {
-            self.highlights_cache.entry(match_db_id).or_default().push(ev);
+        if let Ok(new_id) = self.db.add_highlight(&ev) {
+            let mut stored = ev;
+            stored.id = new_id;
+            self.highlights_cache.entry(match_db_id).or_default().push(stored);
             self.banner_message = Some(format!("Bookmark added at {}", format_ms(offset)));
             self.show_toast(
                 ToastKind::Bookmark,
                 "Bookmark Pinned",
                 format!("Marked highlight at {}", format_ms(offset)),
             );
+        }
+    }
+
+    pub fn rename_highlight(&mut self, match_db_id: i64, highlight_id: i64, new_title: String) {
+        let trimmed = new_title.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.db.update_highlight_title(highlight_id, &trimmed).is_ok()
+            && let Some(list) = self.highlights_cache.get_mut(&match_db_id)
+            && let Some(ev) = list.iter_mut().find(|e| e.id == highlight_id)
+        {
+            ev.title = trimmed;
         }
     }
 
@@ -233,6 +248,106 @@ impl Coordinator {
         }
     }
 
+
+    pub(super) fn poll_dota2_gsi_state(&mut self) {
+        let state = match self.dota2_gsi_state.lock() {
+            Ok(g) => g.clone(),
+            Err(_) => None,
+        };
+        let Some(st) = state else {
+            return;
+        };
+        if st.updated_at.elapsed() > Duration::from_secs(20) {
+            return;
+        }
+        let Some(db_id) = self.active_match_db_id else {
+            return;
+        };
+        if self.dota2_last_match_id != Some(db_id) {
+            self.dota2_last_match_id = Some(db_id);
+            self.dota2_last_kills = st.kills;
+            self.dota2_last_deaths = st.deaths;
+            self.dota2_last_aegis = st.has_aegis;
+            self.dota2_recent_kill_times.clear();
+        }
+
+        if let Some(mut m) = self.matches.iter().find(|m| m.id == db_id).cloned() {
+            let score = format!("{}-{}", st.radiant_score, st.dire_score);
+            let mut changed = false;
+            if !st.hero_name.is_empty() && m.agent_name != st.hero_name {
+                m.agent_name = st.hero_name.clone();
+                changed = true;
+            }
+            if m.map_name == "Dota 2" && !st.hero_name.is_empty() {
+                m.map_name = format!("Dota 2 · {}", st.hero_name);
+                changed = true;
+            }
+            if m.score_display != score && (st.radiant_score > 0 || st.dire_score > 0) {
+                m.score_display = score;
+                changed = true;
+            }
+            if m.kills != st.kills || m.deaths != st.deaths || m.assists != st.assists {
+                m.kills = st.kills;
+                m.deaths = st.deaths;
+                m.assists = st.assists;
+                changed = true;
+            }
+            if (st.win_team == "radiant" || st.win_team == "dire")
+                && !st.player_team.is_empty()
+                && m.won.is_none()
+            {
+                m.won = Some(st.win_team == st.player_team);
+                changed = true;
+            }
+            if changed {
+                let _ = self.db.update_match_summary(&m);
+                if let Some(slot) = self.matches.iter_mut().find(|x| x.id == db_id) {
+                    *slot = m;
+                }
+            }
+        }
+
+        if st.kills > self.dota2_last_kills {
+            let now = Instant::now();
+            self.dota2_recent_kill_times
+                .retain(|t| now.duration_since(*t) <= Duration::from_secs(18));
+            let delta = (st.kills - self.dota2_last_kills).min(5);
+            for _ in 0..delta {
+                self.dota2_recent_kill_times.push(now);
+            }
+            self.dota2_last_kills = st.kills;
+            let streak = self.dota2_recent_kill_times.len();
+            let (kind, title) = match streak {
+                5.. => (HighlightKind::Ace, "Rampage!"),
+                4 => (HighlightKind::MultiKill4, "Ultra Kill"),
+                3 => (HighlightKind::MultiKill3, "Triple Kill"),
+                2 => (HighlightKind::MultiKill2, "Double Kill"),
+                _ => (HighlightKind::Kill, "Kill"),
+            };
+            let detail = if st.hero_name.is_empty() {
+                format!("Dota 2 · {}", title)
+            } else {
+                format!("{} · {}", st.hero_name, title)
+            };
+            self.pin_live_highlight(kind, title, &detail);
+        }
+
+        if st.has_aegis && !self.dota2_last_aegis {
+            let detail = if st.hero_name.is_empty() {
+                "Roshan defeated · Aegis of the Immortal".to_string()
+            } else {
+                format!("{} · Aegis of the Immortal", st.hero_name)
+            };
+            self.pin_live_highlight(HighlightKind::Clutch, "Aegis Secured", &detail);
+        }
+        self.dota2_last_aegis = st.has_aegis;
+
+        if st.deaths > self.dota2_last_deaths {
+            self.dota2_last_deaths = st.deaths;
+            self.dota2_recent_kill_times.clear();
+            self.pin_live_highlight(HighlightKind::Death, "Death", "Dota 2 · Hero slain");
+        }
+    }
 
     pub(super) fn poll_cs2_gsi_state(&mut self) {
         let state = match self.cs2_gsi_state.lock() {
