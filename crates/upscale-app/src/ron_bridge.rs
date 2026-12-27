@@ -10,7 +10,7 @@ const UE4SS_RELEASE_API: &str =
     "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest";
 
 /// Version marker embedded inside `main.lua` so Upscale can upgrade the Lua script automatically.
-const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V3";
+const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V4";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RonBridgeStatus {
@@ -397,6 +397,7 @@ local seen_arrested = {{}}
 local seen_evidence = {{}}
 local seen_evidence_bags = {{}}
 local seen_objectives = {{}}
+local collecting_by_me = {{}}
 local my_neutralized = 0
 local my_arrested = 0
 local my_evidence = 0
@@ -404,8 +405,11 @@ local objectives_completed = 0
 local last_objective_name = ""
 local last_ammo_count = -1
 local last_shot_time = 0
+local last_collect_time = 0
+local last_comp_evidence_time = 0
 local last_scoring_evidence = -1
 local last_scoring_objectives = -1
+local mission_ticks = 0
 
 local function reset_mission_counters(map_key)
     current_map_key = map_key
@@ -414,6 +418,7 @@ local function reset_mission_counters(map_key)
     seen_evidence = {{}}
     seen_evidence_bags = {{}}
     seen_objectives = {{}}
+    collecting_by_me = {{}}
     my_neutralized = 0
     my_arrested = 0
     my_evidence = 0
@@ -421,8 +426,11 @@ local function reset_mission_counters(map_key)
     last_objective_name = ""
     last_ammo_count = -1
     last_shot_time = 0
+    last_collect_time = 0
+    last_comp_evidence_time = 0
     last_scoring_evidence = -1
     last_scoring_objectives = -1
+    mission_ticks = 0
 end
 
 local function escape_json(s)
@@ -736,7 +744,11 @@ local function poll_on_game_thread()
             reset_mission_counters(map_raw)
         end
 
+        mission_ticks = mission_ticks + 1
         update_local_ammo(my_pawn, now_sec)
+        if is_local_interacting(my_pawn) then
+            last_collect_time = now_sec
+        end
 
         if gs and gs:IsValid() then
             pcall(function()
@@ -810,40 +822,74 @@ local function poll_on_game_thread()
         end)
 
         -- 3. Self-only Evidence Collected
-        -- Uses verified AScoringManager::GetEvidenceCount(EvidenceCollected, TotalEvidence)
-        -- plus proximity check on EvidenceBag / EvidenceActor / BaseItem so teammates' bags in Co-op are excluded.
-        local near_new_bag_or_item = false
+        -- Verified UE5 Ready or Not reflection:
+        --   * Weapons (BaseWeapon/BaseItem) and EvidenceActor carry EvidenceComponent
+        --   * EEvidenceActorState: 0=Unclaimed, 1=Collected, 2=Extraction, 3=Dropped
+        --   * Bagged evidence spawns CollectedEvidenceActor (BP_CollectedEvidenceActor_C) ~1m from collector
+        local coop = is_coop_session()
+        local comp_collected_by_me = 0
+        local near_new_bag = false
+
         pcall(function()
-            for _, cls in ipairs({{"EvidenceBag", "EvidenceActor", "BaseItem"}}) do
-                local list = FindAllOf(cls)
-                if list then
-                    for _, it in ipairs(list) do
-                        if it and it:IsValid() and not is_cdo(it) then
-                            local k = obj_key(it)
-                            if cls == "EvidenceBag" then
-                                if not seen_evidence_bags[k] then
-                                    seen_evidence_bags[k] = true
-                                    if actor_distance(my_pawn, it) <= 340.0 then
-                                        near_new_bag_or_item = true
-                                    end
-                                end
-                            elseif not seen_evidence[k] then
-                                local collected = false
+            local comps = FindAllOf("EvidenceComponent")
+            if comps then
+                for _, c in ipairs(comps) do
+                    if c and c:IsValid() and not is_cdo(c) then
+                        local k = obj_key(c)
+                        local owner = nil
+                        pcall(function()
+                            local o = c:GetOwner()
+                            if o and o:IsValid() and not is_cdo(o) then owner = o end
+                        end)
+                        local being_collected = false
+                        pcall(function() being_collected = c.bIsBeingCollected == true end)
+                        if being_collected then
+                            local col_char = nil
+                            pcall(function() col_char = c.CollectingCharacter end)
+                            if (col_char and col_char:IsValid() and same_uobj(col_char, my_pawn))
+                                or (owner and actor_distance(my_pawn, owner) <= 320.0)
+                            then
+                                collecting_by_me[k] = now_sec
+                                last_collect_time = now_sec
+                            end
+                        end
+
+                        if not seen_evidence[k] then
+                            local collected = false
+                            pcall(function()
+                                if c:IsEvidenceCollected() == true then collected = true end
+                            end)
+                            if not collected then
                                 pcall(function()
-                                    if it.bEvidenceCollected == true or it.bCollectedAsEvidence == true or it.bHasBeenCollected == true then
-                                        collected = true
-                                    end
+                                    local st = tonumber(c.EvidenceState)
+                                    if st == 1 or st == 2 then collected = true end
                                 end)
-                                if not collected then
-                                    pcall(function()
-                                        local st = tonumber(it.EvidenceState)
-                                        if st and st >= 2 then collected = true end
-                                    end)
-                                end
-                                if collected then
-                                    seen_evidence[k] = true
-                                    if is_attributed_to_me_interact(it, my_pawn, 340.0) then
-                                        near_new_bag_or_item = true
+                            end
+                            if not collected then
+                                pcall(function()
+                                    if c.bEvidenceExtracted == true then collected = true end
+                                end)
+                            end
+                            if collected then
+                                seen_evidence[k] = true
+                                if mission_ticks > 2 then
+                                    local by_me = false
+                                    if collecting_by_me[k] and (now_sec - collecting_by_me[k]) <= 6.0 then
+                                        by_me = true
+                                    else
+                                        local col_char = nil
+                                        pcall(function() col_char = c.CollectingCharacter end)
+                                        if col_char and col_char:IsValid() then
+                                            by_me = same_uobj(col_char, my_pawn)
+                                        elseif owner then
+                                            local d = actor_distance(my_pawn, owner)
+                                            if d <= 320.0 and ((not coop) or (now_sec - last_collect_time) <= 4.0 or d <= 220.0) then
+                                                by_me = true
+                                            end
+                                        end
+                                    end
+                                    if by_me then
+                                        comp_collected_by_me = comp_collected_by_me + 1
                                     end
                                 end
                             end
@@ -853,30 +899,101 @@ local function poll_on_game_thread()
             end
         end)
 
-        local scoring_evidence_ok = false
+        -- Standalone EvidenceActor fallback (if an EvidenceActor tracks EvidenceState directly without EvidenceComponent)
+        pcall(function()
+            local actors = FindAllOf("EvidenceActor")
+            if actors then
+                for _, ea in ipairs(actors) do
+                    if ea and ea:IsValid() and not is_cdo(ea) then
+                        local has_comp = false
+                        pcall(function()
+                            if ea.EvidenceComponent and ea.EvidenceComponent:IsValid() then
+                                has_comp = true
+                            end
+                        end)
+                        if not has_comp then
+                            local k = obj_key(ea)
+                            local being_collected = false
+                            pcall(function() being_collected = ea.bIsBeingCollected == true end)
+                            if being_collected and actor_distance(my_pawn, ea) <= 320.0 then
+                                collecting_by_me[k] = now_sec
+                                last_collect_time = now_sec
+                            end
+                            if not seen_evidence[k] then
+                                local collected = false
+                                pcall(function()
+                                    local st = tonumber(ea.EvidenceState)
+                                    if st == 1 or st == 2 then collected = true end
+                                end)
+                                if not collected then
+                                    pcall(function()
+                                        if ea.bEvidenceExtracted == true then collected = true end
+                                    end)
+                                end
+                                if collected then
+                                    seen_evidence[k] = true
+                                    if mission_ticks > 2 then
+                                        local d = actor_distance(my_pawn, ea)
+                                        if (collecting_by_me[k] and (now_sec - collecting_by_me[k]) <= 6.0)
+                                            or (d <= 320.0 and ((not coop) or (now_sec - last_collect_time) <= 4.0 or d <= 220.0))
+                                        then
+                                            comp_collected_by_me = comp_collected_by_me + 1
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        -- Newly spawned CollectedEvidenceActor bags (~1m from the collecting officer)
+        pcall(function()
+            local bags = FindAllOf("CollectedEvidenceActor")
+            if bags then
+                for _, bag in ipairs(bags) do
+                    if bag and bag:IsValid() and not is_cdo(bag) then
+                        local k = obj_key(bag)
+                        if not seen_evidence_bags[k] then
+                            seen_evidence_bags[k] = true
+                            if mission_ticks > 2 and actor_distance(my_pawn, bag) <= 320.0 then
+                                near_new_bag = true
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        local scoring_delta = 0
         if mgr and mgr:IsValid() then
             pcall(function()
                 local a, b = {{}}, {{}}
                 mgr:GetEvidenceCount(a, b)
                 local collected = read_out_param({{a, b}}, "EvidenceCollected")
                 if collected ~= nil then
-                    scoring_evidence_ok = true
                     if last_scoring_evidence < 0 then
                         last_scoring_evidence = collected
                     elseif collected > last_scoring_evidence then
-                        local delta = collected - last_scoring_evidence
+                        scoring_delta = collected - last_scoring_evidence
                         last_scoring_evidence = collected
-                        local coop = is_coop_session()
-                        if (not coop) or near_new_bag_or_item or is_local_interacting(my_pawn) then
-                            my_evidence = my_evidence + (coop and 1 or delta)
-                        end
                     end
                 end
             end)
         end
-        -- Co-op client fallback when ScoringManager is not replicated: count newly bagged evidence within melee reach
-        if (not scoring_evidence_ok) and near_new_bag_or_item then
-            my_evidence = my_evidence + 1
+
+        if comp_collected_by_me > 0 then
+            my_evidence = my_evidence + comp_collected_by_me
+            last_comp_evidence_time = now_sec
+        elseif (now_sec - last_comp_evidence_time) > 1.5 then
+            if scoring_delta > 0 then
+                if (not coop) or near_new_bag or (now_sec - last_collect_time) <= 4.0 then
+                    my_evidence = my_evidence + (coop and 1 or scoring_delta)
+                end
+            elseif near_new_bag and ((not coop) or (now_sec - last_collect_time) <= 4.0) then
+                my_evidence = my_evidence + 1
+            end
         end
 
         -- 4. Mission Objectives Completed
