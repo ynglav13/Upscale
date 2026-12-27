@@ -356,10 +356,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Fixed Per-Game Custom Profile Toggle: turning off 'Use Global Settings' inside any game's Configure page now persists immediately so you can customize Capture, Video & NVENC, and Audio per game",
-                "Real Square Game Icons: replaced wide banners with official square 1:1 game icons (fetched from Steam apphub icons / local Steam librarycache and official publisher icons)",
-                "Cleaner Top Bar: renamed 'Auto' to 'Auto Record' next to the Record button and removed the duplicate Ready status pill so only one live status badge is shown",
-                "Global-Identical Game Profile Editor & Valorant Tracker Toggle: configure every game with the full Global Settings UI or reset to Global in 1 click",
+                "Complete Square Game Icons for All 16 Games: added multi-tier unblocked icon fetching (local Steam librarycache, official publisher & Google 128px icon CDN, and Valve CDN fallback) so every game loads a crisp square icon even when Steam Community is ISP-blocked",
+                "Per-Game Custom Profile Editor: turn off 'Use Global Settings' inside any game's Configure page to customize Capture, Video & NVENC, and Audio independently",
+                "Cleaner Top Bar: renamed 'Auto' to 'Auto Record' next to the Record button and removed the duplicate Ready status pill",
+                "Valorant Live Tracker Toggle & Wider Sidebar: turn off Valorant Tracker completely from Valorant's profile, and read full video titles cleanly",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
