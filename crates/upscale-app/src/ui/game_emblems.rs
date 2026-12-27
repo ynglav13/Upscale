@@ -97,8 +97,23 @@ pub fn detected_installed_games() -> &'static HashSet<String> {
             }
         }
 
-        // 2. Riot Games (Valorant & League of Legends)
-        for drive in ["C:", "D:", "E:"] {
+        // 2. Riot Games (Valorant & League of Legends) — check official Riot Metadata first
+        // so custom install drives/folders are always detected reliably.
+        if let Ok(prog_data) = std::env::var("PROGRAMDATA") {
+            let meta = Path::new(&prog_data).join("Riot Games").join("Metadata");
+            if meta.join("valorant.live").is_dir() {
+                found.insert("valorant".to_string());
+            }
+            if meta.join("league_of_legends.live").is_dir() {
+                found.insert("league_of_legends".to_string());
+            }
+        }
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA")
+            && Path::new(&local_app).join("VALORANT").join("Saved").is_dir()
+        {
+            found.insert("valorant".to_string());
+        }
+        for drive in ["C:", "D:", "E:", "F:"] {
             if Path::new(&format!(r"{}\Riot Games\VALORANT\live", drive)).is_dir() {
                 found.insert("valorant".to_string());
             }

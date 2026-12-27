@@ -312,13 +312,13 @@ fn render_main_layout(
         AppTab::Library => {
             if !timeline.sidebar_collapsed {
                 egui::Panel::left("library_sidebar")
-                    .exact_size(348.0)
+                    .exact_size(308.0)
                     .resizable(false)
                     .frame(
                         egui::Frame::NONE
                             .fill(BG_SIDEBAR)
                             .stroke(Stroke::new(1.0, HAIRLINE))
-                            .inner_margin(14.0),
+                            .inner_margin(12.0),
                     )
                     .show(ui, |ui| {
                         let mut changed = false;
@@ -330,7 +330,7 @@ fn render_main_layout(
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(20.0))
+                .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(16.0))
                 .show(ui, |ui| {
                     draw_player_and_timeline(
                         ui,
@@ -504,10 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Manual Screen Recording: toggle the Monitor button right next to Record (or in Auto Capture) to record your entire desktop screen with 1 click",
-                "Live Microphone Voice Test: test your microphone directly inside Settings -> Audio Tracks with a live dB meter and real-time voice monitor",
-                "Cleaner Settings & Installed Games Only: moved Valorant Game Modes into Valorant's profile, filtered Game Profiles to installed games only (fixed Minecraft false positive), removed Filter Engine Status, FFmpeg Clipper, and About tab, and added a First-Run Quick Setup wizard for new users",
-                "Crisper Fonts, Cleaner Top Bar & Ready or Not RPC: enabled 4x MSAA + Segoe UI Variable integer sizing, removed the idle Ready pill from the Top Bar, and fixed Ready or Not Discord RPC to show both the game name and mission map",
+                "Valorant & LoL Auto-Detection Fix: detects Riot Games installs anywhere on your PC via Riot Client Metadata (%PROGRAMDATA%\\Riot Games\\Metadata) and %LOCALAPPDATA%\\VALORANT\\Saved",
+                "Crisp Studio Toast Overlay: redesigned in-game notifications with a solid Studio Graphite card, single status dot, larger Semibold typography, and gamma-boosted text compositing",
+                "Studio Graphite Redesign: pure neutral darkroom surface ramp, strict 4px spacing grid, narrower Library sidebar for a larger video player, uncluttered Top Bar, and clean Sentence-case Settings sections",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
