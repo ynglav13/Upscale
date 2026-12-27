@@ -4,30 +4,31 @@ use egui::{
 };
 use std::sync::Arc;
 
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(11, 13, 18);
-pub const BG_PAGE: Color32 = Color32::from_rgb(16, 19, 26);
-pub const BG_CARD: Color32 = Color32::from_rgb(23, 27, 36);
-pub const BG_RAISED: Color32 = Color32::from_rgb(32, 38, 52);
-pub const BG_HOVER: Color32 = Color32::from_rgb(41, 49, 67);
+// Pure neutral Studio Graphite ramp — quiet chrome so video & timeline carry the color.
+pub const BG_SIDEBAR: Color32 = Color32::from_rgb(13, 13, 15);
+pub const BG_PAGE: Color32 = Color32::from_rgb(18, 18, 21);
+pub const BG_CARD: Color32 = Color32::from_rgb(24, 24, 28);
+pub const BG_RAISED: Color32 = Color32::from_rgb(33, 33, 38);
+pub const BG_HOVER: Color32 = Color32::from_rgb(42, 42, 49);
 
-pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
-pub const HAIRLINE_STRONG: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+pub const HAIRLINE_STRONG: Color32 = Color32::from_rgba_premultiplied(33, 33, 33, 33);
 
-pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(255, 70, 85);
-pub const ACCENT_CRIMSON_HOVER: Color32 = Color32::from_rgb(255, 96, 109);
-pub const ACCENT_CRIMSON_SOFT: Color32 = Color32::from_rgba_premultiplied(34, 9, 11, 34);
-pub const ACCENT_CRIMSON_BORDER: Color32 = Color32::from_rgba_premultiplied(135, 37, 45, 135);
+pub const ACCENT_CRIMSON: Color32 = Color32::from_rgb(229, 72, 77);
+pub const ACCENT_CRIMSON_HOVER: Color32 = Color32::from_rgb(236, 93, 98);
+pub const ACCENT_CRIMSON_SOFT: Color32 = Color32::from_rgba_premultiplied(32, 10, 11, 32);
+pub const ACCENT_CRIMSON_BORDER: Color32 = Color32::from_rgba_premultiplied(125, 39, 42, 125);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 245, 249);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(178, 189, 206);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(125, 138, 163);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(237, 237, 239);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(158, 158, 168);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(110, 110, 120);
 
 pub const SIGNAL_REC: Color32 = ACCENT_CRIMSON;
-pub const SEMANTIC_POS: Color32 = Color32::from_rgb(46, 222, 142);
-pub const SEMANTIC_POS_SOFT: Color32 = Color32::from_rgba_premultiplied(5, 26, 17, 30);
-pub const PIN_GOLD: Color32 = Color32::from_rgb(245, 187, 68);
-pub const PIN_GOLD_SOFT: Color32 = Color32::from_rgba_premultiplied(29, 22, 8, 30);
-pub const PIN_CYAN: Color32 = Color32::from_rgb(56, 189, 248);
+pub const SEMANTIC_POS: Color32 = Color32::from_rgb(48, 209, 132);
+pub const SEMANTIC_POS_SOFT: Color32 = Color32::from_rgba_premultiplied(6, 26, 16, 30);
+pub const PIN_GOLD: Color32 = Color32::from_rgb(235, 179, 64);
+pub const PIN_GOLD_SOFT: Color32 = Color32::from_rgba_premultiplied(28, 21, 8, 30);
+pub const PIN_CYAN: Color32 = Color32::from_rgb(64, 180, 235);
 
 pub const RADIUS_TAG: u8 = 6;
 pub const RADIUS_CONTROL: u8 = 8;
@@ -57,7 +58,7 @@ pub fn install_theme(ctx: &egui::Context) {
         r"C:\Windows\Fonts\SegUIVar.ttf",
         r"C:\Windows\Fonts\segoeui.ttf",
     ]) {
-        data.tweak.scale = 1.02;
+        data.tweak.scale = 1.04;
         fonts.font_data.insert("segoe_ui".to_owned(), Arc::new(data));
         true
     } else {
@@ -65,7 +66,7 @@ pub fn install_theme(ctx: &egui::Context) {
     };
 
     let has_segoe_sb = if let Some(mut data) = load_first_font(&[r"C:\Windows\Fonts\seguisb.ttf"]) {
-        data.tweak.scale = 1.02;
+        data.tweak.scale = 1.04;
         fonts.font_data.insert("segoe_sb".to_owned(), Arc::new(data));
         true
     } else {
@@ -79,18 +80,18 @@ pub fn install_theme(ctx: &egui::Context) {
         false
     };
 
-    let has_mono = if let Some(data) = load_first_font(&[
+    let has_mono = if let Some(mut data) = load_first_font(&[
         r"C:\Windows\Fonts\CascadiaMono.ttf",
         r"C:\Windows\Fonts\CascadiaCode.ttf",
         r"C:\Windows\Fonts\consola.ttf",
     ]) {
+        data.tweak.scale = 1.02;
         fonts.font_data.insert("app_mono".to_owned(), Arc::new(data));
         true
     } else {
         false
     };
 
-    // Proportional: Segoe UI -> Segoe UI Symbol -> default egui fallback
     let prop_defaults = fonts
         .families
         .get(&FontFamily::Proportional)
@@ -106,7 +107,6 @@ pub fn install_theme(ctx: &egui::Context) {
     prop_chain.extend(prop_defaults.clone());
     fonts.families.insert(FontFamily::Proportional, prop_chain.clone());
 
-    // Semibold: Segoe UI Semibold -> Segoe UI -> Segoe UI Symbol -> default fallback
     let mut sb_chain = Vec::new();
     if has_segoe_sb {
         sb_chain.push("segoe_sb".to_owned());
@@ -114,7 +114,6 @@ pub fn install_theme(ctx: &egui::Context) {
     sb_chain.extend(prop_chain);
     fonts.families.insert(semibold_family(), sb_chain);
 
-    // Monospace: Cascadia Mono (or Consolas) -> Segoe UI -> default mono fallback
     let mono_defaults = fonts
         .families
         .get(&FontFamily::Monospace)
@@ -164,7 +163,7 @@ pub fn install_theme(ctx: &egui::Context) {
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(RADIUS_CONTROL);
 
-    visuals.widgets.active.bg_fill = Color32::from_rgb(49, 58, 78);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(48, 48, 56);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_CRIMSON_BORDER);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
     visuals.widgets.active.corner_radius = CornerRadius::same(RADIUS_CONTROL);
@@ -181,8 +180,8 @@ pub fn install_theme(ctx: &egui::Context) {
         (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(10.0, 9.0);
-    style.spacing.button_padding = egui::vec2(14.0, 7.0);
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.interact_size.y = 32.0;
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_style_of(egui::Theme::Dark, style);

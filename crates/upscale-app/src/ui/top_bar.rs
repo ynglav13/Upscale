@@ -13,32 +13,31 @@ use chrono::Utc;
 use egui::{CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTab) {
-    let avail_w = ui.available_width();
     let frame_resp = egui::Frame::NONE
         .fill(BG_SIDEBAR)
-        .inner_margin(egui::Margin::symmetric(20, 12))
+        .inner_margin(egui::Margin::symmetric(16, 10))
         .show(ui, |ui| {
-            ui.set_min_height(34.0);
+            ui.set_min_height(32.0);
             ui.horizontal(|ui| {
                 draw_brand_mark(ui);
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.label(
                     RichText::new("Upscale")
-                        .font(font_semibold(17.5))
+                        .font(font_semibold(16.0))
                         .color(TEXT_PRIMARY),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(format!("v{}", APP_VERSION))
                         .monospace()
-                        .size(11.5)
+                        .size(11.0)
                         .color(TEXT_MUTED),
                 );
-                ui.add_space(18.0);
+                ui.add_space(16.0);
 
                 draw_nav_tab(ui, active_tab, AppTab::Library, Icon::Library, "Library", false);
                 if coord.settings.valorant_tracker_enabled {
-                    ui.add_space(2.0);
+                    ui.add_space(4.0);
                     draw_nav_tab(
                         ui,
                         active_tab,
@@ -48,7 +47,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         coord.live_tracker.is_some(),
                     );
                 }
-                ui.add_space(2.0);
+                ui.add_space(4.0);
                 draw_nav_tab(
                     ui,
                     active_tab,
@@ -76,7 +75,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         {
                             coord.banner_message = Some(format!("Record error: {}", err));
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         let screen_on = coord.settings.manual_capture_screen;
                         let screen_tip = if screen_on {
                             "Manual mode: Full Screen · Click to switch to Active Game / Window"
@@ -96,8 +95,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         }
                     }
 
-                    // Clean Settings-style Auto-Record toggle switch right next to the Record controls
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     let tip = if coord.settings.auto_record_enabled {
                         "Auto-Record is ON · Toggle to pause automatic recording"
                     } else {
@@ -109,7 +107,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         let _ = coord.settings.save();
                         coord.sync_discord_rpc_now();
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.label(
                         RichText::new("Auto Record")
                             .font(font_semibold(12.0))
@@ -121,9 +119,9 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     )
                     .on_hover_text(tip);
 
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
 
                     if let Some(session) = coord.active_session() {
                         let elapsed =
@@ -142,18 +140,6 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             BG_CARD,
                             PIN_GOLD,
                             "Replay Ready",
-                        );
-                    } else if avail_w >= 1120.0 {
-                        let used_gb =
-                            (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "{:.1} / {:.0} GB",
-                                used_gb, coord.settings.storage.max_storage_gb
-                            ))
-                            .monospace()
-                            .size(12.0)
-                            .color(TEXT_MUTED),
                         );
                     }
                 });

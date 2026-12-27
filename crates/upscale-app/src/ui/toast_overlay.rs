@@ -19,9 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-const TOAST_MAX_W: i32 = 420;
-const TOAST_MIN_W: i32 = 240;
-const TOAST_H: i32 = 56;
+const TOAST_MAX_W: i32 = 440;
+const TOAST_MIN_W: i32 = 248;
+const TOAST_H: i32 = 60;
 const HUD_W: i32 = 138;
 const HUD_H: i32 = 28;
 
@@ -283,21 +283,21 @@ fn paint_toast_bitmap(
             max_text_w = max_text_w.max((sub_m.right - sub_m.left).max(0));
         }
 
-        let card_w = (max_text_w + 64).clamp(TOAST_MIN_W, TOAST_MAX_W);
+        let card_w = (max_text_w + 56).clamp(TOAST_MIN_W, TOAST_MAX_W);
 
         SelectObject(text_dc, title_font.into());
         let mut title_rc = if has_sub {
             RECT {
-                left: 48,
+                left: 38,
                 top: 9,
-                right: card_w - 14,
-                bottom: 29,
+                right: card_w - 16,
+                bottom: 31,
             }
         } else {
             RECT {
-                left: 48,
+                left: 38,
                 top: 0,
-                right: card_w - 14,
+                right: card_w - 16,
                 bottom: TOAST_H,
             }
         };
@@ -313,10 +313,10 @@ fn paint_toast_bitmap(
         if has_sub {
             SelectObject(text_dc, sub_font.into());
             let mut sub_rc = RECT {
-                left: 48,
-                top: 29,
-                right: card_w - 14,
-                bottom: 47,
+                left: 38,
+                top: 31,
+                right: card_w - 16,
+                bottom: 51,
             };
             let _ = DrawTextW(
                 text_dc,
@@ -336,8 +336,8 @@ fn paint_toast_bitmap(
     let wf = actual_w as f32;
     let hf = TOAST_H as f32;
     let radius = 10.0f32;
-    let icon_cx = 28.0f32;
-    let icon_cy = hf * 0.5;
+    let dot_cx = 20.0f32;
+    let dot_cy = hf * 0.5;
 
     for y in 0..h {
         let yf = y as f32 + 0.5;
@@ -350,11 +350,13 @@ fn paint_toast_bitmap(
                 continue;
             }
 
-            let mut r = 17.0f32;
-            let mut g = 19.0f32;
+            // Pure Studio Graphite card surface (#161619)
+            let mut r = 22.0f32;
+            let mut g = 22.0f32;
             let mut b = 25.0f32;
-            let card_alpha = (cov * 244.0).clamp(0.0, 255.0);
+            let card_alpha = (cov * 248.0).clamp(0.0, 255.0);
 
+            // Quiet 1px hairline border
             let inner = pill_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, radius - 1.0);
             let border = (cov - inner).clamp(0.0, 1.0);
             if border > 0.02 {
@@ -364,70 +366,28 @@ fn paint_toast_bitmap(
                 b += (255.0 - b) * mix;
             }
 
-            // Classic left vertical accent bar
-            if (8.0..=10.6).contains(&xf) && (12.0..=44.0).contains(&yf) {
-                let bar_a = ((xf - 8.0).min(10.6 - xf).clamp(0.0, 1.0) * 1.6).clamp(0.0, 1.0);
-                r += (ar as f32 - r) * bar_a;
-                g += (ag as f32 - g) * bar_a;
-                b += (ab as f32 - b) * bar_a;
-            }
-
-            // Classic circular icon disc with subtle colored rim
-            let dx = xf - icon_cx;
-            let dy = yf - icon_cy;
+            // Single crisp 8px live status dot (no double vertical bar + circle rim)
+            let dx = xf - dot_cx;
+            let dy = yf - dot_cy;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 11.0 {
-                let disc_a = (11.0 - dist).clamp(0.0, 1.0);
-                r += (27.0 - r) * disc_a;
-                g += (31.0 - g) * disc_a;
-                b += (43.0 - b) * disc_a;
-                if dist >= 9.8 {
-                    r += (ar as f32 - r) * 0.34;
-                    g += (ag as f32 - g) * 0.34;
-                    b += (ab as f32 - b) * 0.34;
-                }
+            if dist <= 4.5 {
+                let dot_a = (4.5 - dist).clamp(0.0, 1.0);
+                r += (ar as f32 - r) * dot_a;
+                g += (ag as f32 - g) * dot_a;
+                b += (ab as f32 - b) * dot_a;
             }
 
-            match kind {
-                ToastKind::Bookmark => {
-                    let manh = dx.abs() + dy.abs();
-                    let a = (4.8 - manh).clamp(0.0, 1.0);
-                    if a > 0.0 {
-                        r += (ar as f32 - r) * a;
-                        g += (ag as f32 - g) * a;
-                        b += (ab as f32 - b) * a;
-                    }
-                }
-                ToastKind::RecordingSaved => {
-                    let c1 = ((dx + 1.8) + (dy - 1.8)).abs();
-                    let c2 = ((dx - 1.2) - (dy + 1.2)).abs();
-                    let left = dx >= -4.2 && dx <= -0.3 && dy >= -1.2 && dy <= 3.0 && c1 <= 2.1;
-                    let right = dx >= -1.0 && dx <= 4.6 && dy >= -3.8 && dy <= 3.0 && c2 <= 2.1;
-                    if left || right {
-                        r = ar as f32;
-                        g = ag as f32;
-                        b = ab as f32;
-                    }
-                }
-                ToastKind::RecordingStarted | ToastKind::Warning => {
-                    let a = (4.2 - dist).clamp(0.0, 1.0);
-                    if a > 0.0 {
-                        r += (ar as f32 - r) * a;
-                        g += (ag as f32 - g) * a;
-                        b += (ab as f32 - b) * a;
-                    }
-                }
-            }
-
-            let mask = text_slice[idx]
+            // Gamma-boosted text compositing so white/light glyphs on dark graphite stay crisp and bold
+            let raw_mask = text_slice[idx]
                 .max(text_slice[idx + 1])
                 .max(text_slice[idx + 2]) as f32
                 / 255.0;
-            if mask > 0.0 {
-                let (tr, tg, tb) = if !has_sub || y < 29 {
-                    (245.0f32, 247.0f32, 250.0f32)
+            if raw_mask > 0.0 {
+                let mask = raw_mask.powf(0.52);
+                let (tr, tg, tb) = if !has_sub || y < 31 {
+                    (246.0f32, 246.0f32, 248.0f32)
                 } else {
-                    (158.0f32, 167.0f32, 184.0f32)
+                    (184.0f32, 184.0f32, 196.0f32)
                 };
                 r += (tr - r) * mask;
                 g += (tg - g) * mask;
@@ -596,8 +556,8 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
     };
     let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
     let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
-    let title_font = create_font("Segoe UI Semibold", -14, 600);
-    let sub_font = create_font("Segoe UI", -12, 400);
+    let title_font = create_font("Segoe UI Semibold", -16, 600);
+    let sub_font = create_font("Segoe UI", -13, 500);
 
     let mut active_wav: Vec<u8>;
 

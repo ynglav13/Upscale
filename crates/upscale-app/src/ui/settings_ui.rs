@@ -80,21 +80,21 @@ pub fn draw_settings_panel(
     }
 
     egui::Panel::left("settings_nav_rail")
-        .exact_size(232.0)
+        .exact_size(216.0)
         .resizable(false)
         .frame(
             egui::Frame::NONE
                 .fill(BG_SIDEBAR)
                 .stroke(Stroke::new(1.0, HAIRLINE))
-                .inner_margin(18.0),
+                .inner_margin(16.0),
         )
         .show(ui, |ui| {
             ui.label(
                 RichText::new("Settings")
-                    .font(font_semibold(17.0))
+                    .font(font_semibold(16.0))
                     .color(TEXT_PRIMARY),
             );
-            ui.add_space(16.0);
+            ui.add_space(12.0);
 
             settings_nav_item(ui, &mut state.tab, SettingsTab::AutoCapture, Icon::Crosshair, "Auto Capture");
             ui.add_space(4.0);
@@ -108,12 +108,12 @@ pub fn draw_settings_panel(
         });
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(28.0))
+        .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(24.0))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.set_max_width(740.0);
+                    ui.set_max_width(720.0);
                     match state.tab {
                         SettingsTab::AutoCapture => {
                             draw_auto_capture_tab(ui, coord, &mut changed);
@@ -1708,7 +1708,7 @@ fn settings_nav_item(
 ) {
     let active = *current == target;
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1731,7 +1731,7 @@ fn settings_nav_item(
         p.rect_stroke(
             rect,
             CornerRadius::same(RADIUS_CONTROL),
-            Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
+            Stroke::new(1.0, HAIRLINE),
             egui::StrokeKind::Inside,
         );
         p.line_segment(
@@ -1739,7 +1739,7 @@ fn settings_nav_item(
                 Pos2::new(rect.left() + 1.5, rect.top() + 8.0),
                 Pos2::new(rect.left() + 1.5, rect.bottom() - 8.0),
             ],
-            Stroke::new(3.0, ACCENT_CRIMSON),
+            Stroke::new(2.0, ACCENT_CRIMSON),
         );
     }
 
@@ -1750,12 +1750,12 @@ fn settings_nav_item(
         TEXT_SECONDARY
     };
     let icon_rect =
-        Rect::from_center_size(Pos2::new(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0));
+        Rect::from_center_size(Pos2::new(rect.left() + 16.0, rect.center().y), vec2(15.0, 15.0));
     paint_icon(p, icon_rect, icon, icon_col);
 
-    let galley = p.layout_no_wrap(label.to_string(), font_semibold(14.0), text_col);
+    let galley = p.layout_no_wrap(label.to_string(), font_semibold(13.5), text_col);
     p.galley(
-        Pos2::new(rect.left() + 38.0, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(rect.left() + 34.0, rect.center().y - galley.size().y * 0.5),
         galley,
         text_col,
     );
@@ -1767,13 +1767,13 @@ fn mode_toggle_tile(ui: &mut Ui, label: &str, val: &mut bool) -> bool {
         .fill(BG_SIDEBAR)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::symmetric(14, 10))
+        .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(label)
-                        .font(font_semibold(13.5))
+                        .font(font_semibold(13.0))
                         .color(TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1789,33 +1789,33 @@ fn mode_toggle_tile(ui: &mut Ui, label: &str, val: &mut bool) -> bool {
 fn page_heading(ui: &mut Ui, title: &str, subtitle: &str) {
     ui.label(
         RichText::new(title)
-            .font(font_semibold(22.0))
+            .font(font_semibold(20.0))
             .color(TEXT_PRIMARY),
     );
     if !subtitle.is_empty() {
         ui.add_space(4.0);
         ui.label(RichText::new(subtitle).size(13.0).color(TEXT_MUTED));
     }
-    ui.add_space(22.0);
+    ui.add_space(16.0);
 }
 
 fn section_card(ui: &mut Ui, title: &str, add_contents: impl FnOnce(&mut Ui)) {
     ui.label(
-        RichText::new(title.to_ascii_uppercase())
-            .font(font_semibold(11.5))
-            .color(TEXT_MUTED),
+        RichText::new(title)
+            .font(font_semibold(13.0))
+            .color(TEXT_SECONDARY),
     );
     ui.add_space(8.0);
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CARD))
-        .inner_margin(egui::Margin::symmetric(20, 16))
+        .inner_margin(egui::Margin::symmetric(16, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add_contents(ui);
         });
-    ui.add_space(20.0);
+    ui.add_space(16.0);
 }
 
 fn divider(ui: &mut Ui) {
