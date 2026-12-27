@@ -1,6 +1,6 @@
 use crate::theme::{BG_SIDEBAR, TEXT_MUTED, font_semibold};
 use egui::{Color32, ColorImage, Context, CornerRadius, Pos2, Rect, Stroke, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -17,6 +17,7 @@ struct IconCache {
 }
 
 static ICON_CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
+static INSTALLED_GAMES: OnceLock<HashSet<String>> = OnceLock::new();
 
 fn cache() -> &'static Mutex<IconCache> {
     ICON_CACHE.get_or_init(|| {
@@ -25,6 +26,242 @@ fn cache() -> &'static Mutex<IconCache> {
             completed: std::sync::Arc::new(Mutex::new(Vec::new())),
         })
     })
+}
+
+/// Removes legacy icon cache folders (`game_icons`, `game_icons_square`) from older releases.
+pub fn cleanup_legacy_icon_caches() {
+    let cache_root = app_config::app_data_dir().join("cache");
+    for old_dir in ["game_icons", "game_icons_square"] {
+        let p = cache_root.join(old_dir);
+        if p.is_dir() {
+            let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+}
+
+/// Scans Steam `libraryfolders.vdf` and common Riot/Epic/Mojang/HoYoverse install paths once
+/// so `Settings -> Games` can surface installed games first with an `Installed` badge.
+pub fn detected_installed_games() -> &'static HashSet<String> {
+    INSTALLED_GAMES.get_or_init(|| {
+        let mut found = HashSet::new();
+
+        // 1. Collect Steam library roots from default roots + libraryfolders.vdf
+        let mut steam_libs: Vec<PathBuf> = Vec::new();
+        let steam_roots = [
+            Path::new(r"C:\Program Files (x86)\Steam"),
+            Path::new(r"C:\Program Files\Steam"),
+            Path::new(r"D:\Steam"),
+            Path::new(r"E:\Steam"),
+            Path::new(r"C:\Steam"),
+        ];
+        for root in steam_roots {
+            if root.is_dir() {
+                steam_libs.push(root.to_path_buf());
+                let vdf = root.join("steamapps").join("libraryfolders.vdf");
+                if let Ok(text) = std::fs::read_to_string(&vdf) {
+                    for line in text.lines() {
+                        let trimmed = line.trim();
+                        if trimmed.starts_with("\"path\"") {
+                            let parts: Vec<&str> = trimmed.split('"').collect();
+                            if parts.len() >= 4 {
+                                let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
+                                if p.is_dir() && !steam_libs.contains(&p) {
+                                    steam_libs.push(p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const STEAM_GAMES: &[(&str, u32)] = &[
+            ("ready_or_not", 1144200),
+            ("cs2", 730),
+            ("dota2", 570),
+            ("apex_legends", 1172470),
+            ("pubg", 578080),
+            ("overwatch2", 2357570),
+            ("marvel_rivals", 2767030),
+            ("delta_force", 2507950),
+            ("r6_siege", 359550),
+            ("gta5", 271590),
+            ("elden_ring", 1245620),
+        ];
+        for lib in &steam_libs {
+            let apps = lib.join("steamapps");
+            for (gid, appid) in STEAM_GAMES {
+                if apps.join(format!("appmanifest_{}.acf", appid)).is_file() {
+                    found.insert((*gid).to_string());
+                }
+            }
+        }
+
+        // 2. Riot Games (Valorant & League of Legends)
+        for drive in ["C:", "D:", "E:"] {
+            if Path::new(&format!(r"{}\Riot Games\VALORANT\live", drive)).is_dir() {
+                found.insert("valorant".to_string());
+            }
+            if Path::new(&format!(r"{}\Riot Games\League of Legends", drive)).is_dir() {
+                found.insert("league_of_legends".to_string());
+            }
+            if Path::new(&format!(r"{}\Program Files\Epic Games\Fortnite", drive)).is_dir()
+                || Path::new(&format!(r"{}\Epic Games\Fortnite", drive)).is_dir()
+            {
+                found.insert("fortnite".to_string());
+            }
+            if Path::new(&format!(r"{}\Program Files\Genshin Impact", drive)).is_dir()
+                || Path::new(&format!(r"{}\Genshin Impact", drive)).is_dir()
+            {
+                found.insert("genshin_impact".to_string());
+            }
+        }
+        if let Ok(appdata) = std::env::var("APPDATA")
+            && Path::new(&appdata).join(".minecraft").is_dir()
+        {
+            found.insert("minecraft".to_string());
+        }
+
+        found
+    })
+}
+
+/// Extracts a 32x32 RGBA icon directly from a Windows `.exe` file (for custom user-added games).
+#[cfg(windows)]
+fn extract_exe_icon_rgba(exe_path: &Path) -> Option<ColorImage> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ExtractIconExW(
+            lpszfile: *const u16,
+            niconindex: i32,
+            phiconlarge: *mut HICON,
+            phiconsmall: *mut HICON,
+            nicons: u32,
+        ) -> u32;
+    }
+
+    let wide: Vec<u16> = exe_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut large = HICON::default();
+    let count = unsafe { ExtractIconExW(wide.as_ptr(), 0, &mut large, std::ptr::null_mut(), 1) };
+    if count == 0 || large.is_invalid() {
+        return None;
+    }
+
+    let mut info = ICONINFO::default();
+    let ok = unsafe { GetIconInfo(large, &mut info).is_ok() };
+    let _ = unsafe { DestroyIcon(large) };
+    if !ok || info.hbmColor.is_invalid() {
+        if !info.hbmMask.is_invalid() {
+            let _ = unsafe { DeleteObject(info.hbmMask.into()) };
+        }
+        return None;
+    }
+
+    let mut bmp = BITMAP::default();
+    let got_bmp = unsafe {
+        GetObjectW(
+            info.hbmColor.into(),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bmp as *mut _ as *mut _),
+        )
+    };
+    let w = bmp.bmWidth.max(0) as usize;
+    let h = bmp.bmHeight.max(0) as usize;
+    let mut result = None;
+
+    if got_bmp > 0 && w > 0 && h > 0 && w <= 256 && h <= 256 {
+        let screen_dc = unsafe { GetDC(None) };
+        let mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; w * h * 4];
+        let lines = unsafe {
+            GetDIBits(
+                mem_dc,
+                info.hbmColor,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr() as *mut _),
+                &mut bi,
+                DIB_RGB_COLORS,
+            )
+        };
+        let _ = unsafe { DeleteDC(mem_dc) };
+        let _ = unsafe { ReleaseDC(None, screen_dc) };
+        if lines > 0 {
+            // Convert BGRA -> RGBA
+            for px in pixels.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            result = Some(ColorImage::from_rgba_unmultiplied([w, h], &pixels));
+        }
+    }
+
+    let _ = unsafe { DeleteObject(info.hbmColor.into()) };
+    if !info.hbmMask.is_invalid() {
+        let _ = unsafe { DeleteObject(info.hbmMask.into()) };
+    }
+    result
+}
+
+#[cfg(not(windows))]
+fn extract_exe_icon_rgba(_exe_path: &Path) -> Option<ColorImage> {
+    None
+}
+
+/// Attempts to locate an installed executable by filename and extract its real icon.
+pub fn try_cache_exe_icon(game_id: &str, exe_path: &Path) -> bool {
+    if !exe_path.is_file() {
+        return false;
+    }
+    let Some(ci) = extract_exe_icon_rgba(exe_path) else {
+        return false;
+    };
+    let [w, h] = ci.resolution();
+    let mut raw = Vec::with_capacity(w * h * 4);
+    for c in ci.pixels() {
+        raw.extend_from_slice(&c.to_array());
+    }
+    if let Some(rgba) = image::RgbaImage::from_raw(w as u32, h as u32, raw) {
+        let mut png_bytes = Vec::new();
+        if image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .is_ok()
+        {
+            let cache_path = game_icon_cache_path(game_id);
+            if let Some(parent) = cache_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::write(&cache_path, &png_bytes).is_ok() {
+                if let Ok(mut guard) = cache().lock() {
+                    guard.slots.remove(game_id);
+                }
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Steam AppIDs for built-in Steam games.

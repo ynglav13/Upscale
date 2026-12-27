@@ -115,6 +115,14 @@ pub struct Coordinator {
     cs2_last_round: i32,
     cs2_last_round_kills: i32,
     cs2_last_match_id: Option<i64>,
+    dota2_gsi_state: std::sync::Arc<std::sync::Mutex<Option<crate::dota2_gsi::Dota2LiveState>>>,
+    last_dota2_poll: Option<Instant>,
+    dota2_last_match_id: Option<i64>,
+    dota2_last_kills: i32,
+    dota2_last_deaths: i32,
+    dota2_last_aegis: bool,
+    dota2_recent_kill_times: Vec<Instant>,
+    last_disk_check: Option<Instant>,
     last_lol_poll: Option<Instant>,
     lol_poll_in_flight: bool,
     lol_last_event_id: i64,
@@ -224,6 +232,14 @@ impl Coordinator {
             cs2_last_round: -1,
             cs2_last_round_kills: 0,
             cs2_last_match_id: None,
+            dota2_gsi_state: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_dota2_poll: None,
+            dota2_last_match_id: None,
+            dota2_last_kills: 0,
+            dota2_last_deaths: 0,
+            dota2_last_aegis: false,
+            dota2_recent_kill_times: Vec::new(),
+            last_disk_check: None,
             last_lol_poll: None,
             lol_poll_in_flight: false,
             lol_last_event_id: -1,
@@ -262,8 +278,11 @@ impl Coordinator {
         if with_desktop_integrations {
             let cs2_shared = std::sync::Arc::clone(&coord.cs2_gsi_state);
             crate::cs2_gsi::spawn_cs2_gsi_server(cs2_shared);
+            let dota2_shared = std::sync::Arc::clone(&coord.dota2_gsi_state);
+            crate::dota2_gsi::spawn_dota2_gsi_server(dota2_shared);
             std::thread::spawn(|| {
                 let _ = crate::cs2_gsi::ensure_cs2_gsi_config_installed();
+                let _ = crate::dota2_gsi::ensure_dota2_gsi_config_installed();
                 crate::player_view::VideoPlayerView::prune_preview_cache(
                     1_500_000_000,
                     7 * 86_400,
@@ -976,6 +995,48 @@ impl Coordinator {
             self.poll_cs2_gsi_state();
         }
 
+        // 1.0s Dota 2 Valve GSI live telemetry poll (0% CPU when not playing Dota 2)
+        if self
+            .active_game
+            .as_ref()
+            .is_some_and(|(gid, _, _)| gid == "dota2")
+            && self.is_recording()
+            && self
+                .last_dota2_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1000))
+        {
+            self.last_dota2_poll = Some(Instant::now());
+            self.poll_dota2_gsi_state();
+        }
+
+        // Disk Space Guard: check every 15s while recording and cleanly stop if < 2 GB free
+        if self.is_recording()
+            && self
+                .last_disk_check
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(15))
+        {
+            self.last_disk_check = Some(Instant::now());
+            if let Some(free_bytes) = free_disk_space_bytes(&self.settings.storage.recordings_dir)
+                && free_bytes < 2 * 1024 * 1024 * 1024
+            {
+                let free_mb = free_bytes / (1024 * 1024);
+                log::warn!(
+                    "Disk Space Guard triggered: only {} MB free — stopping recording safely",
+                    free_mb
+                );
+                let _ = self.stop_active_recording(None);
+                self.banner_message = Some(format!(
+                    "Recording stopped safely: drive has only {} MB free (< 2 GB)",
+                    free_mb
+                ));
+                self.show_toast(
+                    ToastKind::Warning,
+                    "Low Disk Space",
+                    format!("Stopped recording safely ({} MB free) to prevent file corruption", free_mb),
+                );
+            }
+        }
+
         if self.is_recording() {
             if self
                 .last_hud_update
@@ -1069,6 +1130,14 @@ impl Coordinator {
             cs2_last_round: -1,
             cs2_last_round_kills: 0,
             cs2_last_match_id: None,
+            dota2_gsi_state: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_dota2_poll: None,
+            dota2_last_match_id: None,
+            dota2_last_kills: 0,
+            dota2_last_deaths: 0,
+            dota2_last_aegis: false,
+            dota2_recent_kill_times: Vec::new(),
+            last_disk_check: None,
             last_lol_poll: None,
             lol_poll_in_flight: false,
             lol_last_event_id: -1,
@@ -1087,4 +1156,124 @@ impl Coordinator {
         }
     }
 }
+
+/// Returns available free bytes on the volume containing `dir` (Windows `GetDiskFreeSpaceExW`).
+#[cfg(windows)]
+pub fn free_disk_space_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpdirectoryname: *const u16,
+            lpfreebytesavailabletocaller: *mut u64,
+            lptotalnumberofbytes: *mut u64,
+            lptotalnumberoffreebytes: *mut u64,
+        ) -> i32;
+    }
+    let check_path = if dir.exists() {
+        dir
+    } else {
+        dir.parent().unwrap_or(dir)
+    };
+    let wide: Vec<u16> = check_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut free_avail: u64 = 0;
+    let mut total: u64 = 0;
+    let mut total_free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free_avail,
+            &mut total,
+            &mut total_free,
+        )
+    };
+    if ok != 0 { Some(free_avail) } else { None }
+}
+
+#[cfg(not(windows))]
+pub fn free_disk_space_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// Copies a local video file onto the Windows clipboard as `CF_HDROP` so the user can
+/// press `Ctrl+V` directly into Discord, Messenger, Zalo, or Explorer.
+#[cfg(windows)]
+pub fn copy_file_to_clipboard(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+
+    const CF_HDROP: u32 = 15;
+
+    #[repr(C)]
+    struct DropFiles {
+        p_files: u32,
+        pt_x: i32,
+        pt_y: i32,
+        f_nc: i32,
+        f_wide: i32,
+    }
+
+    if !path.is_file() {
+        anyhow::bail!("Video file does not exist on disk");
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .chain(std::iter::once(0)) // double-null terminator for DROPFILES
+        .collect();
+    let header_size = std::mem::size_of::<DropFiles>();
+    let total_bytes = header_size + wide.len() * 2;
+
+    unsafe {
+        let hmem: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, total_bytes)?;
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(hmem));
+            anyhow::bail!("GlobalLock failed");
+        }
+        let header = DropFiles {
+            p_files: header_size as u32,
+            pt_x: 0,
+            pt_y: 0,
+            f_nc: 0,
+            f_wide: 1,
+        };
+        std::ptr::copy_nonoverlapping(&header as *const DropFiles as *const u8, ptr, header_size);
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr() as *const u8,
+            ptr.add(header_size),
+            wide.len() * 2,
+        );
+        let _ = GlobalUnlock(hmem);
+
+        if OpenClipboard(None).is_err() {
+            let _ = GlobalFree(Some(hmem));
+            anyhow::bail!("Could not open Windows clipboard");
+        }
+        let _ = EmptyClipboard();
+        let res = SetClipboardData(CF_HDROP, Some(HANDLE(hmem.0)));
+        let _ = CloseClipboard();
+        if res.is_err() {
+            let _ = GlobalFree(Some(hmem));
+            anyhow::bail!("SetClipboardData(CF_HDROP) failed");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn copy_file_to_clipboard(_path: &Path) -> Result<()> {
+    anyhow::bail!("Clipboard file copy is only supported on Windows")
+}
+
 
