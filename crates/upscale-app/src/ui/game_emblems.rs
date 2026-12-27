@@ -116,10 +116,17 @@ pub fn detected_installed_games() -> &'static HashSet<String> {
                 found.insert("genshin_impact".to_string());
             }
         }
-        if let Ok(appdata) = std::env::var("APPDATA")
-            && Path::new(&appdata).join(".minecraft").is_dir()
-        {
-            found.insert("minecraft".to_string());
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let mc = Path::new(&appdata).join(".minecraft");
+            let has_profiles = mc.join("launcher_profiles.json").is_file();
+            let has_versions = mc
+                .join("versions")
+                .read_dir()
+                .ok()
+                .is_some_and(|mut it| it.next().is_some());
+            if has_profiles && has_versions {
+                found.insert("minecraft".to_string());
+            }
         }
 
         found

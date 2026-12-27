@@ -140,7 +140,7 @@ impl Coordinator {
                 let d = if m.map_name.is_empty() {
                     format!("{} · Valorant", prefix)
                 } else {
-                    format!("{} · {}", prefix, m.map_name)
+                    format!("{} Valorant · {}", prefix, m.map_name)
                 };
                 let s = if m.agent_name.is_empty() || m.agent_name == "Unknown" {
                     format!("{} · {}", m.queue_mode.display_name(), spec_state)
@@ -148,19 +148,57 @@ impl Coordinator {
                     format!("{} · {}", m.queue_mode.display_name(), m.agent_name)
                 };
                 (d, s, Some(start))
+            } else if self
+                .active_game
+                .as_ref()
+                .is_some_and(|(gid, _, _)| gid == "ready_or_not")
+                || self.ron_recording_mission
+            {
+                let d = format!("{} · Ready or Not", prefix);
+                let s = if let Some(ref ron) = self.ron_live_state {
+                    if ron.phase == "mission" && !ron.map_name.is_empty() {
+                        format!("Mission · {}", ron.map_name)
+                    } else if ron.phase == "lobby" {
+                        "Police Station (HQ)".to_string()
+                    } else {
+                        spec_state
+                    }
+                } else {
+                    spec_state
+                };
+                (d, s, Some(start))
             } else if let Some(game_name) = self.recording_game_name.as_ref() {
                 (format!("{} · {}", prefix, game_name), spec_state, Some(start))
             } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
                 (format!("{} · {}", prefix, game_name), spec_state, Some(start))
             } else {
-                (format!("{} · Manual", prefix), spec_state, Some(start))
+                (format!("{} · Screen", prefix), spec_state, Some(start))
             }
-        } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
-            (
-                format!("Playing · {}", game_name),
-                spec_state,
-                Some(self.started_epoch_secs),
-            )
+        } else if let Some((gid, game_name, _)) = self.active_game.as_ref() {
+            if gid == "ready_or_not" {
+                let s = if let Some(ref ron) = self.ron_live_state {
+                    if ron.phase == "mission" && !ron.map_name.is_empty() {
+                        format!("Mission · {}", ron.map_name)
+                    } else if ron.phase == "lobby" {
+                        "Police Station (HQ)".to_string()
+                    } else {
+                        spec_state
+                    }
+                } else {
+                    spec_state
+                };
+                (
+                    "Playing Ready or Not".to_string(),
+                    s,
+                    Some(self.started_epoch_secs),
+                )
+            } else {
+                (
+                    format!("Playing {}", game_name),
+                    spec_state,
+                    Some(self.started_epoch_secs),
+                )
+            }
         } else {
             match self.riot_state {
                 SessionLoopState::InGame => {

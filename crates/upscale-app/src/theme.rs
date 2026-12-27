@@ -53,17 +53,19 @@ fn load_first_font(paths: &[&str]) -> Option<FontData> {
 pub fn install_theme(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
-    let has_segoe = if let Some(data) = load_first_font(&[
-        r"C:\Windows\Fonts\segoeui.ttf",
+    let has_segoe = if let Some(mut data) = load_first_font(&[
         r"C:\Windows\Fonts\SegUIVar.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
     ]) {
+        data.tweak.scale = 1.02;
         fonts.font_data.insert("segoe_ui".to_owned(), Arc::new(data));
         true
     } else {
         false
     };
 
-    let has_segoe_sb = if let Some(data) = load_first_font(&[r"C:\Windows\Fonts\seguisb.ttf"]) {
+    let has_segoe_sb = if let Some(mut data) = load_first_font(&[r"C:\Windows\Fonts\seguisb.ttf"]) {
+        data.tweak.scale = 1.02;
         fonts.font_data.insert("segoe_sb".to_owned(), Arc::new(data));
         true
     } else {
@@ -105,7 +107,6 @@ pub fn install_theme(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Proportional, prop_chain.clone());
 
     // Semibold: Segoe UI Semibold -> Segoe UI -> Segoe UI Symbol -> default fallback
-    // Ensures symbols (↗, ↻, ★) and Vietnamese diacritics never render as missing-glyph boxes.
     let mut sb_chain = Vec::new();
     if has_segoe_sb {
         sb_chain.push("segoe_sb".to_owned());
@@ -133,6 +134,10 @@ pub fn install_theme(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Monospace, mono_chain);
 
     ctx.set_fonts(fonts);
+    ctx.options_mut(|opts| {
+        opts.tessellation_options.feathering = true;
+        opts.tessellation_options.feathering_size_in_pixels = 1.0;
+    });
 
     let mut style = Style::default();
     let mut visuals = Visuals::dark();
@@ -169,9 +174,9 @@ pub fn install_theme(ctx: &egui::Context) {
 
     style.visuals = visuals;
     style.text_styles = [
-        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Body, FontId::new(14.5, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(12.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
         (TextStyle::Heading, FontId::new(20.0, semibold_family())),
         (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
     ]

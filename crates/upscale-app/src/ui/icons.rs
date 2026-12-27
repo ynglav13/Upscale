@@ -19,6 +19,7 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Refresh,
+    #[allow(dead_code)]
     Download,
     RecordDot,
     StopSquare,

@@ -1,4 +1,5 @@
 use crate::coordinator::{Coordinator, open_in_explorer};
+use crate::mic_test::MicTester;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_PAGE, BG_RAISED, BG_SIDEBAR,
     HAIRLINE, PIN_GOLD, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
@@ -10,7 +11,6 @@ use crate::ui::widgets::{
     icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
     toggle_switch,
 };
-use crate::updater::APP_VERSION;
 use app_config::{
     AudioCaptureMode, AudioSettings, CaptureMode, GameProfile, MicFilterMode, QualityPreset,
     RateControlMode, ResolutionOption, VideoCodec, VideoSettings,
@@ -25,7 +25,6 @@ pub enum SettingsTab {
     VideoQuality,
     Audio,
     StorageAndKeys,
-    About,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +42,8 @@ pub struct SettingsUiState {
     pub scanned_windows: Vec<(String, String)>,
     pub expanded_game_id: Option<String>,
     pub profile_sub_tab: ProfileSubTab,
+    pub show_all_games: bool,
+    pub mic_tester: MicTester,
 }
 
 impl Default for SettingsUiState {
@@ -55,6 +56,8 @@ impl Default for SettingsUiState {
             scanned_windows: Vec::new(),
             expanded_game_id: None,
             profile_sub_tab: ProfileSubTab::Video,
+            show_all_games: false,
+            mic_tester: MicTester::new(),
         }
     }
 }
@@ -66,6 +69,15 @@ pub fn draw_settings_panel(
 ) {
     let mut changed = false;
     let mut hotkeys_changed = false;
+
+    // Stop live mic loopback automatically if user navigates away from Audio settings
+    let on_audio_view = state.tab == SettingsTab::Audio
+        || (state.tab == SettingsTab::Games
+            && state.expanded_game_id.is_some()
+            && state.profile_sub_tab == ProfileSubTab::Audio);
+    if !on_audio_view && state.mic_tester.is_running() {
+        state.mic_tester.stop();
+    }
 
     egui::Panel::left("settings_nav_rail")
         .exact_size(232.0)
@@ -93,8 +105,6 @@ pub fn draw_settings_panel(
             settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
             ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::StorageAndKeys, Icon::HardDrive, "Storage & Hotkeys");
-            ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::About, Icon::StarOutline, "About");
         });
 
     egui::CentralPanel::default()
@@ -115,7 +125,7 @@ pub fn draw_settings_panel(
                             draw_video_quality_tab(ui, coord, state, &mut changed);
                         }
                         SettingsTab::Audio => {
-                            draw_audio_tab(ui, coord, &mut changed);
+                            draw_audio_tab(ui, coord, &state.mic_tester, &mut changed);
                         }
                         SettingsTab::StorageAndKeys => {
                             draw_storage_and_keys_tab(
@@ -124,9 +134,6 @@ pub fn draw_settings_panel(
                                 &mut changed,
                                 &mut hotkeys_changed,
                             );
-                        }
-                        SettingsTab::About => {
-                            draw_about_tab(ui, coord);
                         }
                     }
                 });
@@ -144,12 +151,19 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
     page_heading(
         ui,
         "Auto Capture",
-        "Choose how Upscale responds when you load into a Valorant match",
+        "Choose how Upscale records your matches and manual screen sessions",
     );
 
     draw_capture_mode_section(ui, &mut coord.settings.capture_mode, &mut coord.settings.storage.replay_buffer_sec, changed);
 
-    section_card(ui, "In-Game Behavior", |ui| {
+    section_card(ui, "Recording Behavior", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Manual Mode: Record Full Screen",
+            "When clicking Record or pressing F10, capture your entire desktop display instead of the active game window",
+            &mut coord.settings.manual_capture_screen,
+        );
+        divider(ui);
         *changed |= setting_toggle_row(
             ui,
             "In-Game Stealth Mode",
@@ -177,28 +191,6 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             "Closing the window keeps Upscale running quietly in the Windows tray",
             &mut coord.settings.minimize_to_tray_on_close,
         );
-    });
-
-    section_card(ui, "Valorant Game Modes", |ui| {
-        ui.columns(2, |cols| {
-            *changed |= mode_toggle_tile(&mut cols[0], "Competitive", &mut coord.settings.modes.competitive);
-            cols[0].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[0], "Premier", &mut coord.settings.modes.premier);
-            cols[0].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[0], "Unrated", &mut coord.settings.modes.unrated);
-            cols[0].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[0], "Swiftplay", &mut coord.settings.modes.swiftplay);
-            cols[0].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[0], "Spike Rush", &mut coord.settings.modes.spike_rush);
-
-            *changed |= mode_toggle_tile(&mut cols[1], "Team Deathmatch", &mut coord.settings.modes.team_deathmatch);
-            cols[1].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[1], "Deathmatch", &mut coord.settings.modes.deathmatch);
-            cols[1].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[1], "Custom Game", &mut coord.settings.modes.custom);
-            cols[1].add_space(6.0);
-            *changed |= mode_toggle_tile(&mut cols[1], "Practice Range", &mut coord.settings.modes.shooting_range);
-        });
     });
 }
 
@@ -314,8 +306,18 @@ fn draw_games_tab(
         let global_audio = coord.settings.audio.clone();
         let installed = detected_installed_games();
 
-        // Display custom and locally installed games first while preserving relative order
-        let mut ordered_indices: Vec<usize> = (0..coord.settings.game_profiles.len()).collect();
+        // Only show installed & custom games by default (unless user expands all supported games)
+        let mut ordered_indices: Vec<usize> = (0..coord.settings.game_profiles.len())
+            .filter(|&i| {
+                let p = &coord.settings.game_profiles[i];
+                state.show_all_games || p.is_custom || installed.contains(&p.id)
+            })
+            .collect();
+        let hidden_count = coord
+            .settings
+            .game_profiles
+            .len()
+            .saturating_sub(ordered_indices.len());
         ordered_indices.sort_by_key(|&i| {
             let p = &coord.settings.game_profiles[i];
             if p.is_custom {
@@ -326,6 +328,14 @@ fn draw_games_tab(
                 2u8
             }
         });
+
+        if ordered_indices.is_empty() {
+            ui.label(
+                RichText::new("No installed games detected yet. Add a custom game below or expand all supported games.")
+                    .size(12.5)
+                    .color(TEXT_MUTED),
+            );
+        }
 
         let mut remove_idx: Option<usize> = None;
         for (render_idx, idx) in ordered_indices.into_iter().enumerate() {
@@ -443,6 +453,17 @@ fn draw_games_tab(
         if let Some(idx) = remove_idx {
             coord.settings.game_profiles.remove(idx);
             *changed = true;
+        }
+        if hidden_count > 0 || state.show_all_games {
+            ui.add_space(10.0);
+            let toggle_txt = if state.show_all_games {
+                "Show installed games only".to_string()
+            } else {
+                format!("Show all supported games ({} more)", hidden_count)
+            };
+            if secondary_button(ui, None, &toggle_txt).clicked() {
+                state.show_all_games = !state.show_all_games;
+            }
         }
     });
 
@@ -753,6 +774,7 @@ fn draw_game_profile_editor(
                     ui,
                     &mut tmp_audio,
                     &coord.capabilities,
+                    &state.mic_tester,
                     &mut refresh_caps,
                     &mut ignored,
                 );
@@ -795,12 +817,37 @@ fn draw_game_profile_editor(
                         ui,
                         audio,
                         &capabilities,
+                        &state.mic_tester,
                         &mut refresh_caps,
                         changed,
                     );
                 }
             }
         }
+    }
+
+    if profile_id == "valorant" && state.profile_sub_tab == ProfileSubTab::Capture {
+        section_card(ui, "Valorant Game Modes", |ui| {
+            ui.columns(2, |cols| {
+                *changed |= mode_toggle_tile(&mut cols[0], "Competitive", &mut coord.settings.modes.competitive);
+                cols[0].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[0], "Premier", &mut coord.settings.modes.premier);
+                cols[0].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[0], "Unrated", &mut coord.settings.modes.unrated);
+                cols[0].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[0], "Swiftplay", &mut coord.settings.modes.swiftplay);
+                cols[0].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[0], "Spike Rush", &mut coord.settings.modes.spike_rush);
+
+                *changed |= mode_toggle_tile(&mut cols[1], "Team Deathmatch", &mut coord.settings.modes.team_deathmatch);
+                cols[1].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[1], "Deathmatch", &mut coord.settings.modes.deathmatch);
+                cols[1].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[1], "Custom Game", &mut coord.settings.modes.custom);
+                cols[1].add_space(6.0);
+                *changed |= mode_toggle_tile(&mut cols[1], "Practice Range", &mut coord.settings.modes.shooting_range);
+            });
+        });
     }
 
     if refresh_caps {
@@ -1164,7 +1211,7 @@ fn draw_video_settings_sections(
         });
 }
 
-fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
+fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, mic_tester: &MicTester, changed: &mut bool) {
     page_heading(
         ui,
         "Audio Tracks",
@@ -1175,6 +1222,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
         ui,
         &mut coord.settings.audio,
         &coord.capabilities,
+        mic_tester,
         &mut refresh_caps,
         changed,
     );
@@ -1187,6 +1235,7 @@ fn draw_audio_settings_sections(
     ui: &mut Ui,
     audio: &mut AudioSettings,
     capabilities: &SystemCapabilities,
+    mic_tester: &MicTester,
     refresh_caps: &mut bool,
     changed: &mut bool,
 ) {
@@ -1195,12 +1244,12 @@ fn draw_audio_settings_sections(
             (
                 AudioCaptureMode::GameOnly,
                 "Game Audio Only",
-                "Captures only Valorant process audio; excludes Discord, browsers, and music",
+                "Captures only game process audio; excludes Discord, browsers, and music",
             ),
             (
                 AudioCaptureMode::GameAndDiscord,
                 "Game + Discord",
-                "Captures Valorant and Discord voice chat without browser or music audio",
+                "Captures game and Discord voice chat without browser or music audio",
             ),
             (
                 AudioCaptureMode::AllDesktop,
@@ -1274,6 +1323,56 @@ fn draw_audio_settings_sections(
                     });
             });
             divider(ui);
+            let testing = mic_tester.is_running();
+            setting_row(
+                ui,
+                "Voice Test",
+                "Hear your microphone live and check input level before recording",
+                |ui| {
+                    if testing {
+                        if primary_button(ui, Some(Icon::Mic), "Stop Test").clicked() {
+                            mic_tester.stop();
+                        }
+                    } else if secondary_button(ui, Some(Icon::Mic), "Test Voice").clicked() {
+                        mic_tester.start(audio.mic_volume_pct);
+                    }
+                },
+            );
+            if testing {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+                ui.add_space(6.0);
+                let level = mic_tester.level();
+                let db = mic_tester.db();
+                ui.horizontal(|ui| {
+                    let bar_w = (ui.available_width() - 68.0).max(120.0);
+                    let (bar_rect, _) = ui.allocate_exact_size(vec2(bar_w, 10.0), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(bar_rect, 5.0, BG_RAISED);
+                    let fill_w = (bar_w * level).clamp(0.0, bar_w);
+                    if fill_w > 1.0 {
+                        let fill_col = if level > 0.85 {
+                            SIGNAL_REC
+                        } else if level > 0.62 {
+                            PIN_GOLD
+                        } else {
+                            SEMANTIC_POS
+                        };
+                        let fill_rect = Rect::from_min_max(
+                            bar_rect.min,
+                            Pos2::new(bar_rect.left() + fill_w, bar_rect.bottom()),
+                        );
+                        p.rect_filled(fill_rect, 5.0, fill_col);
+                    }
+                    ui.label(
+                        RichText::new(format!("{:.0} dB", db))
+                            .monospace()
+                            .size(11.5)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+            }
+            divider(ui);
             setting_row(
                 ui,
                 "Mic Noise Filter",
@@ -1320,40 +1419,6 @@ fn draw_audio_settings_sections(
                             .changed();
                     },
                 );
-                divider(ui);
-                let mf = &capabilities.mic_filters;
-                let (status_label, status_color, status_desc) = if mf.nvafx_available {
-                    (
-                        "RTX AI + RNNoise Ready",
-                        SEMANTIC_POS,
-                        "OBS obs-filters plugin & NVIDIA Broadcast RTX Audio Effects detected",
-                    )
-                } else if mf.rnnoise_available {
-                    (
-                        "RNNoise AI + Expander Ready",
-                        SEMANTIC_POS,
-                        "OBS obs-filters plugin loaded with RNNoise AI & Expander/Gate",
-                    )
-                } else if mf.obs_filters_loaded {
-                    (
-                        "Expander / Gate Ready",
-                        PIN_GOLD,
-                        "OBS obs-filters loaded (RNNoise unavailable on this build)",
-                    )
-                } else {
-                    (
-                        "OBS Filter Plugin Missing",
-                        SIGNAL_REC,
-                        "obs-filters.dll not found — reinstall or update via Upscale-Setup.exe to enable AI noise suppression",
-                    )
-                };
-                setting_row(ui, "Filter Engine Status", status_desc, |ui| {
-                    ui.label(
-                        RichText::new(status_label)
-                            .font(font_semibold(12.0))
-                            .color(status_color),
-                    );
-                });
             }
         }
     });
@@ -1631,108 +1696,6 @@ fn draw_storage_and_keys_tab(
                 );
             }
         }
-    });
-
-    section_card(ui, "FFmpeg Clipper", |ui| {
-        ui.horizontal(|ui| {
-            if let Some(p) = &coord.ffmpeg_path {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("FFmpeg Ready")
-                            .font(font_semibold(13.5))
-                            .color(SEMANTIC_POS),
-                    );
-                    ui.label(
-                        RichText::new(p.to_string_lossy().as_ref())
-                            .monospace()
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                    );
-                });
-            } else {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("FFmpeg Not Installed")
-                            .font(font_semibold(13.5))
-                            .color(SIGNAL_REC),
-                    );
-                    ui.label(
-                        RichText::new("Required for lossless MP4 clip export and auto-remuxing")
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                    );
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if coord.ffmpeg_downloading {
-                        ui.label(
-                            RichText::new("Downloading...")
-                                .size(13.0)
-                                .color(TEXT_SECONDARY),
-                        );
-                    } else if primary_button(ui, Some(Icon::Download), "Install FFmpeg").clicked() {
-                        coord.start_ffmpeg_download();
-                    }
-                });
-            }
-        });
-    });
-}
-
-fn draw_about_tab(ui: &mut Ui, coord: &Coordinator) {
-    page_heading(ui, "About", "Upscale desktop recorder & tracker");
-
-    section_card(ui, "Application", |ui| {
-        setting_row(ui, "Version", "Auto-updates via GitHub Releases", |ui| {
-            let status_txt = match &coord.update_state {
-                crate::updater::UpdateState::Error(err) => {
-                    format!("v{} · Update error: {}", APP_VERSION, err)
-                }
-                crate::updater::UpdateState::UpToDate => format!("v{} · Up to date", APP_VERSION),
-                _ => format!("v{}", APP_VERSION),
-            };
-            let status_col = if matches!(coord.update_state, crate::updater::UpdateState::Error(_))
-            {
-                SIGNAL_REC
-            } else {
-                SEMANTIC_POS
-            };
-            ui.label(RichText::new(status_txt).monospace().size(13.0).color(status_col));
-        });
-        divider(ui);
-        setting_row(ui, "Encoders & Tools", "Detected hardware & media tools", |ui| {
-            let nvenc_count = coord
-                .capabilities
-                .video_encoders
-                .iter()
-                .filter(|e| e.hardware)
-                .count();
-            let ffmpeg_state = if coord.ffmpeg_path.is_some() {
-                "FFmpeg Ready"
-            } else {
-                "FFmpeg Missing"
-            };
-            ui.label(
-                RichText::new(format!("{} HW encoders · {}", nvenc_count, ffmpeg_state))
-                    .monospace()
-                    .size(12.0)
-                    .color(TEXT_SECONDARY),
-            );
-        });
-        divider(ui);
-        setting_row(ui, "Repository", "Source code & releases", |ui| {
-            ui.hyperlink_to(
-                RichText::new("ynglav13/Upscale")
-                    .size(13.0)
-                    .color(ACCENT_CRIMSON),
-                "https://github.com/ynglav13/Upscale",
-            );
-        });
-        divider(ui);
-        setting_row(ui, "App Data", "Database, settings.toml, logs", |ui| {
-            if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
-                open_in_explorer(&app_config::app_data_dir());
-            }
-        });
     });
 }
 
