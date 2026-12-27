@@ -131,7 +131,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     }
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Auto")
+                        RichText::new("Auto Record")
                             .font(font_semibold(12.0))
                             .color(if coord.settings.auto_record_enabled {
                                 TEXT_PRIMARY
@@ -163,39 +163,18 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             PIN_GOLD,
                             "Replay Ready",
                         );
-                    } else {
-                        if avail_w >= 1120.0 {
-                            let used_gb =
-                                (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "{:.1} / {:.0} GB",
-                                    used_gb, coord.settings.storage.max_storage_gb
-                                ))
-                                .monospace()
-                                .size(12.0)
-                                .color(TEXT_MUTED),
-                            );
-                            ui.add_space(8.0);
-                        }
-                        if avail_w >= 960.0 {
-                            let (dot_col, state_txt) = if !coord.settings.auto_record_enabled {
-                                (TEXT_MUTED, "Auto Paused")
-                            } else if coord.active_game.is_some()
-                                || coord.riot_state != SessionLoopState::Offline
-                            {
-                                (SEMANTIC_POS, "Ready")
-                            } else {
-                                (SEMANTIC_POS, "Idle · Ready")
-                            };
-                            status_pill(
-                                ui,
-                                Some(dot_col),
-                                BG_CARD,
-                                TEXT_SECONDARY,
-                                state_txt,
-                            );
-                        }
+                    } else if avail_w >= 1120.0 {
+                        let used_gb =
+                            (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{:.1} / {:.0} GB",
+                                used_gb, coord.settings.storage.max_storage_gb
+                            ))
+                            .monospace()
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                        );
                     }
                 });
             });
