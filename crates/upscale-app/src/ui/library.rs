@@ -203,6 +203,12 @@ pub fn draw_library_panel(
 
     // Compact Multi-Select Action Bar
     if ms.active {
+        if !ms.confirm_modal && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ms.active = false;
+            ms.clear();
+        }
+    }
+    if ms.active {
         ui.add_space(8.0);
         egui::Frame::NONE
             .fill(BG_RAISED)
@@ -251,17 +257,17 @@ pub fn draw_library_panel(
                                 ms.match_ids = visible_match_ids.clone();
                             }
                         }
-                        if count > 0
-                            && ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Clear").size(12.0).color(TEXT_MUTED),
-                                    )
-                                    .fill(Color32::TRANSPARENT),
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Cancel").size(12.0).color(TEXT_SECONDARY),
                                 )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
+                                .fill(Color32::TRANSPARENT),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
                         {
+                            ms.active = false;
                             ms.clear();
                         }
                     });

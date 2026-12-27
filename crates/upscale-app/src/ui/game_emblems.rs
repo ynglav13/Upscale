@@ -97,27 +97,54 @@ pub fn detected_installed_games() -> &'static HashSet<String> {
             }
         }
 
-        // 2. Riot Games (Valorant & League of Legends) — check official Riot Metadata first
-        // so custom install drives/folders are always detected reliably.
-        if let Ok(prog_data) = std::env::var("PROGRAMDATA") {
-            let meta = Path::new(&prog_data).join("Riot Games").join("Metadata");
-            if meta.join("valorant.live").is_dir() {
-                found.insert("valorant".to_string());
+        // 2. Riot Games (Valorant & League of Legends) — parse Riot Client product_settings.yaml
+        // and verify the actual game executable exists on disk so leftover/pre-fetched Metadata
+        // folders never produce false positives (e.g. LoL showing as installed when only Valorant is).
+        let riot_install_path = |product: &str| -> Option<PathBuf> {
+            let prog_data = std::env::var("PROGRAMDATA").ok()?;
+            let yaml = Path::new(&prog_data)
+                .join("Riot Games")
+                .join("Metadata")
+                .join(product)
+                .join(format!("{}.product_settings.yaml", product));
+            let text = std::fs::read_to_string(&yaml).ok()?;
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("product_install_full_path:") {
+                    let raw = rest.trim().trim_matches('"').trim_matches('\'');
+                    if !raw.is_empty() {
+                        return Some(PathBuf::from(raw));
+                    }
+                }
             }
-            if meta.join("league_of_legends.live").is_dir() {
-                found.insert("league_of_legends".to_string());
-            }
-        }
-        if let Ok(local_app) = std::env::var("LOCALAPPDATA")
-            && Path::new(&local_app).join("VALORANT").join("Saved").is_dir()
-        {
+            None
+        };
+
+        let is_valorant_dir = |dir: &Path| -> bool {
+            dir.join("VALORANT.exe").is_file()
+                || dir
+                    .join("ShooterGame")
+                    .join("Binaries")
+                    .join("Win64")
+                    .join("VALORANT-Win64-Shipping.exe")
+                    .is_file()
+        };
+        let is_lol_dir = |dir: &Path| -> bool {
+            dir.join("LeagueClient.exe").is_file()
+                || dir.join("Game").join("League of Legends.exe").is_file()
+        };
+
+        if riot_install_path("valorant.live").is_some_and(|p| is_valorant_dir(&p)) {
             found.insert("valorant".to_string());
         }
+        if riot_install_path("league_of_legends.live").is_some_and(|p| is_lol_dir(&p)) {
+            found.insert("league_of_legends".to_string());
+        }
         for drive in ["C:", "D:", "E:", "F:"] {
-            if Path::new(&format!(r"{}\Riot Games\VALORANT\live", drive)).is_dir() {
+            if is_valorant_dir(Path::new(&format!(r"{}\Riot Games\VALORANT\live", drive))) {
                 found.insert("valorant".to_string());
             }
-            if Path::new(&format!(r"{}\Riot Games\League of Legends", drive)).is_dir() {
+            if is_lol_dir(Path::new(&format!(r"{}\Riot Games\League of Legends", drive))) {
                 found.insert("league_of_legends".to_string());
             }
             if Path::new(&format!(r"{}\Program Files\Epic Games\Fortnite", drive)).is_dir()

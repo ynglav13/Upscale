@@ -504,9 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Ready or Not Evidence Detection Fix: fixed UE5 EvidenceComponent (EEvidenceActorState::Collected = 1), CollectedEvidenceActor bag detection, and local player collection grace window so bagging weapons and evidence bookmarks reliably in both Solo and Co-op",
-                "Valorant & LoL Auto-Detection Fix: detects Riot Games installs anywhere on your PC via Riot Client Metadata (%PROGRAMDATA%\\Riot Games\\Metadata) and %LOCALAPPDATA%\\VALORANT\\Saved",
-                "Studio Graphite Redesign & Crisp Toast Overlay: pure neutral darkroom UI, strict 4px spacing grid, narrower Library sidebar, Sentence-case Settings, and razor-sharp gamma-boosted Toast notifications",
+                "Ready or Not Officer Down Fix: detects local player death/incapacitation reliably via CharacterHealth.HealthStatus (Downed/Incapacitated/Dead), PlayerState, and SpectatorPawn transition (UPSCALE_RON_BRIDGE_V5)",
+                "Accurate Riot Games Detection: verifies actual game executables from Riot Client product_settings.yaml so League of Legends no longer shows as Installed when not present",
+                "Library Multi-Select Cancel: added a Cancel button (and Esc shortcut) directly on the multi-select bar to exit selection mode cleanly",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
