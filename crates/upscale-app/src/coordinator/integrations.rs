@@ -245,15 +245,22 @@ impl Coordinator {
             return;
         };
         ov.update(TrackerOverlayState {
-            snapshot: self.active_tracker_snapshot(),
-            enabled: self.settings.tracker_overlay_enabled,
-            pinned_full: self.tracker_overlay_visible,
-            hold_tab_enabled: self.settings.tracker_hold_tab,
+            snapshot: if self.settings.valorant_tracker_enabled {
+                self.active_tracker_snapshot()
+            } else {
+                None
+            },
+            enabled: self.settings.valorant_tracker_enabled && self.settings.tracker_overlay_enabled,
+            pinned_full: self.settings.valorant_tracker_enabled && self.tracker_overlay_visible,
+            hold_tab_enabled: self.settings.valorant_tracker_enabled && self.settings.tracker_hold_tab,
             hotkey_label: self.settings.hotkeys.toggle_tracker_key.clone(),
         });
     }
 
     pub fn toggle_tracker_overlay(&mut self) {
+        if !self.settings.valorant_tracker_enabled {
+            return;
+        }
         if !self.settings.tracker_overlay_enabled {
             self.settings.tracker_overlay_enabled = true;
             let _ = self.settings.save();

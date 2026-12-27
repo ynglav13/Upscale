@@ -347,26 +347,21 @@ pub fn draw_library_panel(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 draw_card_thumbnail(
                                     ui,
                                     thumbs,
                                     Path::new(&m.video_path),
                                     m.duration_ms,
-                                    vec2(64.0, 40.0),
+                                    vec2(56.0, 34.0),
                                 );
                                 ui.vertical(|ui| {
                                     ui.set_width(ui.available_width());
 
-                            // Row 1: Right-anchored Star & Status Pill + Left truncated title (zero overlap!)
+                            // Row 1: Full-width Title + right-anchored Star icon (zero pill collision!)
                             let total_w = ui.available_width();
-                            let has_pill = coord.converting_match_ids.contains(&m.id)
-                                || coord.compiling_reel_match_ids.contains(&m.id)
-                                || !m.score_display.is_empty()
-                                || (!m.is_manual && m.game_id == "valorant" && m.duration_ms > 0);
-                            let right_reserve = if has_pill { 88.0 } else { 26.0 };
                             let left_icon_w = if ms.active { 24.0 } else { 14.0 };
-                            let title_max_w = (total_w - right_reserve - left_icon_w).max(60.0);
+                            let title_max_w = (total_w - 26.0 - left_icon_w).max(110.0);
 
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -392,7 +387,7 @@ pub fn draw_library_panel(
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&m.map_name)
-                                                    .font(font_semibold(14.0))
+                                                    .font(font_semibold(13.5))
                                                     .color(TEXT_PRIMARY),
                                             )
                                             .truncate(),
@@ -427,7 +422,55 @@ pub fn draw_library_panel(
                                     if s_resp.clicked() {
                                         star_clicked = true;
                                     }
+                                });
+                            });
 
+                            // Row 2: Clean concise metadata (Game/Mode · Agent/KDA · Duration)
+                            ui.add_space(3.0);
+                            ui.horizontal(|ui| {
+                                let is_encoder_agent = m.agent_name.starts_with("NVENC")
+                                    || m.agent_name.starts_with("CPU")
+                                    || m.agent_name.starts_with("x264");
+                                let meta = if m.is_manual || (m.score_display.is_empty() && m.duration_ms > 0) {
+                                    let prefix = if !m.game_mode.is_empty() {
+                                        m.game_mode.as_str()
+                                    } else if !is_encoder_agent && !m.agent_name.is_empty() {
+                                        m.agent_name.as_str()
+                                    } else {
+                                        m.game_name.as_str()
+                                    };
+                                    format!("{} · {}", prefix, format_ms(m.duration_ms))
+                                } else {
+                                    format!(
+                                        "{} · {}/{}/{} · {}",
+                                        m.agent_name,
+                                        m.kills,
+                                        m.deaths,
+                                        m.assists,
+                                        format_ms(m.duration_ms)
+                                    )
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(meta)
+                                            .monospace()
+                                            .size(11.0)
+                                            .color(TEXT_SECONDARY),
+                                    )
+                                    .truncate(),
+                                );
+                            });
+
+                            // Row 3: Timestamp + Score / Status / Reel / Plays badges
+                            ui.add_space(3.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format_timestamp(m.started_at_ms))
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if coord.converting_match_ids.contains(&m.id) {
                                         status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, "Converting…");
                                     } else if coord.compiling_reel_match_ids.contains(&m.id) {
@@ -449,62 +492,6 @@ pub fn draw_library_panel(
                                         };
                                         status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, label);
                                     }
-                                });
-                            });
-
-                            // Row 2: Mode · Encoder/Agent · K/D/A · Duration (clean single mono line)
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                let meta = if m.is_manual {
-                                    if m.game_mode.is_empty() {
-                                        format!("{} · {}", m.agent_name, format_ms(m.duration_ms))
-                                    } else {
-                                        format!(
-                                            "{} · {} · {}",
-                                            m.game_mode,
-                                            m.agent_name,
-                                            format_ms(m.duration_ms)
-                                        )
-                                    }
-                                } else if m.score_display.is_empty() && m.duration_ms > 0 {
-                                    format!(
-                                        "{} · {} · {}",
-                                        m.game_mode,
-                                        m.agent_name,
-                                        format_ms(m.duration_ms)
-                                    )
-                                } else {
-                                    format!(
-                                        "{} · {} · {}/{}/{} · {}",
-                                        m.game_mode,
-                                        m.agent_name,
-                                        m.kills,
-                                        m.deaths,
-                                        m.assists,
-                                        format_ms(m.duration_ms)
-                                    )
-                                };
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(meta)
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(TEXT_SECONDARY),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-
-                            // Row 3: Timestamp + Plays / Reel badge
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format_timestamp(m.started_at_ms))
-                                        .monospace()
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if reel_match_ids.contains(&m.id) {
                                         status_pill(
                                             ui,
@@ -525,7 +512,7 @@ pub fn draw_library_panel(
                                     } else if highlight_count > 0 {
                                         ui.label(
                                             RichText::new(format!("{} plays", highlight_count))
-                                                .size(11.5)
+                                                .size(11.0)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     }
@@ -617,13 +604,13 @@ pub fn draw_library_panel(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.spacing_mut().item_spacing.x = 8.0;
                                 draw_card_thumbnail(
                                     ui,
                                     thumbs,
                                     Path::new(&c.file_path),
                                     len_ms,
-                                    vec2(64.0, 38.0),
+                                    vec2(56.0, 34.0),
                                 );
                                 ui.vertical(|ui| {
                                     ui.set_width(ui.available_width());

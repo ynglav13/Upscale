@@ -324,14 +324,8 @@ impl Coordinator {
         };
         self.ron_live_state = Some(state.clone());
 
-        let ron_auto_enabled = self.settings.auto_record_other_games
-            && self.settings.capture_mode != CaptureMode::Manual
-            && self
-                .settings
-                .game_profiles
-                .iter()
-                .find(|p| p.id == "ready_or_not")
-                .is_some_and(|p| p.auto_record);
+        let ron_auto_enabled = self.settings.is_auto_record_enabled_for("ready_or_not")
+            && self.settings.effective_for_game("ready_or_not").capture_mode != CaptureMode::Manual;
 
         let in_live_mission = state.phase == "mission" && !state.mission_ended;
 
@@ -541,12 +535,17 @@ impl Coordinator {
 
     pub(super) fn poll_other_games(&mut self, cmd: &mut UiCommand) {
         let windows = list_capturable_windows();
-        let found = self.settings.game_profiles.iter().find_map(|prof| {
-            windows
-                .iter()
-                .find(|w| prof.matches_window(&w.exe_name, &w.title))
-                .map(|w| (prof.clone(), w.clone()))
-        });
+        let found = self
+            .settings
+            .game_profiles
+            .iter()
+            .filter(|prof| prof.id != "valorant")
+            .find_map(|prof| {
+                windows
+                    .iter()
+                    .find(|w| prof.matches_window(&w.exe_name, &w.title))
+                    .map(|w| (prof.clone(), w.clone()))
+            });
 
         if let Some((profile, win)) = found {
             self.game_absent_ticks = 0;
@@ -572,13 +571,12 @@ impl Coordinator {
             let handled_by_ron_bridge = profile.id == "ready_or_not"
                 && matches!(self.ron_bridge_status, RonBridgeStatus::Installed { .. });
 
+            let eff_settings = self.settings.effective_for_game(&profile.id);
             let should_auto = !handled_by_ron_bridge
-                && self.settings.auto_record_other_games
-                && profile.auto_record
-                && self.settings.capture_mode != CaptureMode::Manual;
+                && self.settings.is_auto_record_enabled_for(&profile.id)
+                && eff_settings.capture_mode != CaptureMode::Manual;
 
             if should_auto && !self.is_recording() && is_new_game {
-                let eff_settings = self.settings.effective_for_game(&profile.id);
                 if eff_settings.capture_mode == CaptureMode::InstantReplay {
                     let game_dir = self.game_recordings_dir(&profile.name);
                     if let Some(rec) = &mut self.recorder {
