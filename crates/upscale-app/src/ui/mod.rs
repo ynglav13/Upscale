@@ -1,3 +1,4 @@
+pub mod game_emblems;
 pub mod hero_art;
 pub mod icons;
 pub mod library;
@@ -281,6 +282,10 @@ fn render_main_layout(
         return;
     }
 
+    if !coord.settings.valorant_tracker_enabled && *active_tab == AppTab::Tracker {
+        *active_tab = AppTab::Library;
+    }
+
     egui::Panel::top("top_bar")
         .frame(egui::Frame::NONE.fill(BG_SIDEBAR))
         .show(ui, |ui| {
@@ -291,13 +296,13 @@ fn render_main_layout(
         AppTab::Library => {
             if !timeline.sidebar_collapsed {
                 egui::Panel::left("library_sidebar")
-                    .exact_size(320.0)
+                    .exact_size(348.0)
                     .resizable(false)
                     .frame(
                         egui::Frame::NONE
                             .fill(BG_SIDEBAR)
                             .stroke(Stroke::new(1.0, HAIRLINE))
-                            .inner_margin(16.0),
+                            .inner_margin(14.0),
                     )
                     .show(ui, |ui| {
                         let mut changed = false;
@@ -351,9 +356,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Zero-Clone Library Rendering: eliminated per-frame Match/Clip list cloning and O(N*M) reel scans in the sidebar for butter-smooth 60fps scrolling even with hundreds of recordings",
-                "Cached APM Timeline & LRU Thumbnail VRAM Cap: APM intensity curve is now cached instead of recomputed 60 times/sec during playback, and ThumbnailCache bounds VRAM via LRU eviction (max 80 cards / 4 strips)",
-                "Clean Modular Architecture: refactored the 3,000-line Coordinator into focused submodules (coordinator/mod, bridges, media_ops, integrations) with zero behavior changes",
+                "Full Per-Game Profiles with Live Global Sync & Emblems: every game (including Valorant) now has its own emblem artwork and full Capture/Video/Audio profile editor; profiles set to 'Use Global Settings' sync instantaneously whenever you edit Global settings",
+                "Valorant Live Tracker Master Toggle: turn off Valorant Tracker completely from Valorant's profile or Settings -> Storage & Keys (hides the Tracker tab and disables all tracker overlays)",
+                "Cleaner Top Bar: added a 1-click Auto-Record On/Off button right next to the red Record button, and replaced the encoder pill with a live Idle / Ready / Recording status indicator",
+                "Sidebar Layout Polish: widened the Library sidebar (348px) and moved score/status badges to row 3 so long video titles display cleanly without clipping or overlapping icons",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

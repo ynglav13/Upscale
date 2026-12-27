@@ -4,6 +4,7 @@ use crate::theme::{
     HAIRLINE, PIN_GOLD, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
+use crate::ui::game_emblems::paint_game_emblem;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
     icon_square_button, keycap, primary_button, secondary_button, setting_row, setting_toggle_row,
@@ -33,6 +34,7 @@ pub struct SettingsUiState {
     pub custom_game_name: String,
     pub custom_game_exe: String,
     pub scanned_windows: Vec<(String, String)>,
+    pub expanded_game_id: Option<String>,
 }
 
 impl Default for SettingsUiState {
@@ -43,6 +45,7 @@ impl Default for SettingsUiState {
             custom_game_name: String::new(),
             custom_game_exe: String::new(),
             scanned_windows: Vec::new(),
+            expanded_game_id: None,
         }
     }
 }
@@ -347,34 +350,69 @@ fn draw_games_tab(
         });
     });
 
-    section_card(ui, "Supported Games", |ui| {
-        // Valorant is always integrated deeply via Riot Local API
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("Valorant")
-                        .font(font_semibold(13.5))
-                        .color(TEXT_PRIMARY),
-                );
-                ui.label(
-                    RichText::new("VALORANT-Win64-Shipping.exe · Deep Integration (Auto Highlights + Tracker)")
-                        .size(11.5)
-                        .color(TEXT_MUTED),
-                );
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new("Built-in")
-                        .size(11.5)
-                        .color(SEMANTIC_POS),
-                );
-            });
-        });
+    section_card(ui, "Game Profiles", |ui| {
+        let global_capture = coord.settings.capture_mode;
+        let global_video = coord.settings.video.clone();
+        let global_audio = coord.settings.audio.clone();
+        let mut tracker_enabled = coord.settings.valorant_tracker_enabled;
+        let mut tracker_toggled = false;
 
         let mut remove_idx: Option<usize> = None;
         for (idx, profile) in coord.settings.game_profiles.iter_mut().enumerate() {
-            divider(ui);
+            if idx > 0 {
+                divider(ui);
+            }
+            let is_expanded = state.expanded_game_id.as_deref() == Some(profile.id.as_str());
+
+            // Compute live effective summary (always stays 100% in sync with Global when use_global_settings=true)
+            let eff_capture = if profile.use_global_settings {
+                global_capture
+            } else {
+                profile.capture_mode_override.unwrap_or(global_capture)
+            };
+            let eff_video = if profile.use_global_settings {
+                &global_video
+            } else {
+                profile.video_override.as_ref().unwrap_or(&global_video)
+            };
+            let eff_audio = if profile.use_global_settings {
+                &global_audio
+            } else {
+                profile.audio_override.as_ref().unwrap_or(&global_audio)
+            };
+            let res_short = match eff_video.resolution {
+                ResolutionOption::Native => "Native",
+                ResolutionOption::P1440 => "1440p",
+                ResolutionOption::P1080 => "1080p",
+                ResolutionOption::P720 => "720p",
+            };
+            let codec_short = match eff_video.codec {
+                VideoCodec::NvencAv1 => "AV1",
+                VideoCodec::NvencHevc => "HEVC",
+                VideoCodec::NvencH264 => "H.264",
+                VideoCodec::X264 => "x264",
+            };
+            let audio_short = match eff_audio.capture_mode {
+                AudioCaptureMode::GameOnly => "Game",
+                AudioCaptureMode::GameAndDiscord => "Game+Discord",
+                AudioCaptureMode::AllDesktop => "Desktop",
+            };
+            let mode_short = match eff_capture {
+                CaptureMode::FullMatch => "Full Match",
+                CaptureMode::HighlightsOnly => "Highlights",
+                CaptureMode::InstantReplay => "Replay",
+                CaptureMode::Manual => "Manual",
+            };
+            let summary_line = format!(
+                "{} · {} {}fps · {} · {}",
+                mode_short, res_short, eff_video.fps, codec_short, audio_short
+            );
+
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let (emblem_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                paint_game_emblem(ui.painter(), emblem_r, &profile.id, &profile.name);
+
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -382,28 +420,43 @@ fn draw_games_tab(
                                 .font(font_semibold(13.5))
                                 .color(TEXT_PRIMARY),
                         );
-                        if profile.has_overrides() {
+                        if profile.has_custom_profile() {
                             ui.label(
-                                RichText::new("Custom")
-                                    .size(10.5)
+                                RichText::new("Custom Profile")
+                                    .size(11.0)
                                     .color(PIN_GOLD),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("Global")
+                                    .size(11.0)
+                                    .color(SEMANTIC_POS),
                             );
                         }
                     });
-                    let exe_hint = profile.exe_names.join(", ");
                     ui.label(
-                        RichText::new(exe_hint)
+                        RichText::new(summary_line)
                             .monospace()
                             .size(11.0)
-                            .color(TEXT_MUTED),
+                            .color(TEXT_SECONDARY),
                     );
                 });
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if toggle_switch(ui, &mut profile.auto_record).changed() {
                         *changed = true;
                     }
+                    ui.add_space(6.0);
+                    let cfg_lbl = if is_expanded { "Done" } else { "Configure" };
+                    if secondary_button(ui, None, cfg_lbl).clicked() {
+                        if is_expanded {
+                            state.expanded_game_id = None;
+                        } else {
+                            state.expanded_game_id = Some(profile.id.clone());
+                        }
+                    }
                     if profile.is_custom {
-                        ui.add_space(8.0);
+                        ui.add_space(6.0);
                         if icon_square_button(ui, Icon::Trash, SIGNAL_REC, "Remove custom game")
                             .clicked()
                         {
@@ -413,74 +466,272 @@ fn draw_games_tab(
                 });
             });
 
-            // Compact per-game video override bar (Resolution / FPS / Stretch)
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let res_lbl = match profile.resolution_override {
-                    None => "Res: Global",
-                    Some(ResolutionOption::Native) => "Res: Native",
-                    Some(ResolutionOption::P1440) => "Res: 1440p",
-                    Some(ResolutionOption::P1080) => "Res: 1080p",
-                    Some(ResolutionOption::P720) => "Res: 720p",
-                };
-                egui::ComboBox::from_id_salt(format!("gp_res_{}", profile.id))
-                    .selected_text(RichText::new(res_lbl).size(11.5))
-                    .width(108.0)
-                    .show_ui(ui, |ui| {
-                        for (opt, lbl) in [
-                            (None, "Global"),
-                            (Some(ResolutionOption::Native), "Native"),
-                            (Some(ResolutionOption::P1440), "1440p"),
-                            (Some(ResolutionOption::P1080), "1080p"),
-                            (Some(ResolutionOption::P720), "720p"),
-                        ] {
-                            if ui.selectable_value(&mut profile.resolution_override, opt, lbl).changed() {
-                                *changed = true;
-                            }
-                        }
-                    });
+            if is_expanded {
+                ui.add_space(8.0);
+                egui::Frame::NONE
+                    .fill(BG_SIDEBAR)
+                    .stroke(Stroke::new(1.0, HAIRLINE))
+                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                    .inner_margin(14.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
 
-                let fps_lbl = match profile.fps_override {
-                    None => "FPS: Global".to_string(),
-                    Some(f) => format!("FPS: {}", f),
-                };
-                egui::ComboBox::from_id_salt(format!("gp_fps_{}", profile.id))
-                    .selected_text(RichText::new(fps_lbl).size(11.5))
-                    .width(92.0)
-                    .show_ui(ui, |ui| {
-                        for (opt, lbl) in [
-                            (None, "Global"),
-                            (Some(30), "30 fps"),
-                            (Some(60), "60 fps"),
-                            (Some(120), "120 fps"),
-                        ] {
-                            if ui.selectable_value(&mut profile.fps_override, opt, lbl).changed() {
+                        // Valorant-specific master Tracker switch
+                        if profile.id == "valorant" {
+                            if setting_toggle_row(
+                                ui,
+                                "Valorant Live Tracker",
+                                "Enable/disable Tracker tab and in-game rank/round overlay",
+                                &mut tracker_enabled,
+                            ) {
+                                tracker_toggled = true;
                                 *changed = true;
                             }
+                            divider(ui);
                         }
-                    });
 
-                let stretch_lbl = match profile.auto_stretch_16_9_override {
-                    None => "4:3 Stretch: Global",
-                    Some(true) => "4:3 Stretch: On",
-                    Some(false) => "4:3 Stretch: Off",
-                };
-                egui::ComboBox::from_id_salt(format!("gp_str_{}", profile.id))
-                    .selected_text(RichText::new(stretch_lbl).size(11.5))
-                    .width(130.0)
-                    .show_ui(ui, |ui| {
-                        for (opt, lbl) in [
-                            (None, "Global"),
-                            (Some(true), "Stretch 16:9"),
-                            (Some(false), "Keep Native Aspect"),
-                        ] {
-                            if ui.selectable_value(&mut profile.auto_stretch_16_9_override, opt, lbl).changed() {
-                                *changed = true;
+                        // Global Sync vs Custom Profile toggle
+                        let prev_use_global = profile.use_global_settings;
+                        if setting_toggle_row(
+                            ui,
+                            "Use Global Settings",
+                            "Automatically stays in sync whenever you edit Global Capture, Video, or Audio settings",
+                            &mut profile.use_global_settings,
+                        ) {
+                            *changed = true;
+                            if prev_use_global && !profile.use_global_settings {
+                                profile.ensure_custom_seeded(
+                                    global_capture,
+                                    &global_video,
+                                    &global_audio,
+                                );
                             }
                         }
+
+                        if profile.use_global_settings {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Live Global: {} · {} @ {}fps · {} · {} · Mic: {}",
+                                    mode_short,
+                                    res_short,
+                                    global_video.fps,
+                                    global_video.codec.label().replace("NVIDIA ", ""),
+                                    audio_short,
+                                    if global_audio.record_microphone { "On" } else { "Off" }
+                                ))
+                                .monospace()
+                                .size(11.5)
+                                .color(TEXT_MUTED),
+                            );
+                        } else {
+                            profile.ensure_custom_seeded(
+                                global_capture,
+                                &global_video,
+                                &global_audio,
+                            );
+                            divider(ui);
+
+                            // Capture Mode
+                            if let Some(cm) = profile.capture_mode_override.as_mut() {
+                                setting_row(ui, "Capture Mode", "How Upscale records this game", |ui| {
+                                    let lbl = match cm {
+                                        CaptureMode::FullMatch => "Full Match",
+                                        CaptureMode::HighlightsOnly => "Highlights Only",
+                                        CaptureMode::InstantReplay => "Instant Replay",
+                                        CaptureMode::Manual => "Manual",
+                                    };
+                                    egui::ComboBox::from_id_salt(format!("gp_cm_{}", profile.id))
+                                        .selected_text(lbl)
+                                        .width(150.0)
+                                        .show_ui(ui, |ui| {
+                                            for (opt, text) in [
+                                                (CaptureMode::FullMatch, "Full Match"),
+                                                (CaptureMode::HighlightsOnly, "Highlights Only"),
+                                                (CaptureMode::InstantReplay, "Instant Replay"),
+                                                (CaptureMode::Manual, "Manual"),
+                                            ] {
+                                                if ui.selectable_value(cm, opt, text).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                            }
+
+                            // Video Profile
+                            if let Some(v) = profile.video_override.as_mut() {
+                                divider(ui);
+                                setting_row(ui, "Resolution", "Output video resolution", |ui| {
+                                    egui::ComboBox::from_id_salt(format!("gp_res_{}", profile.id))
+                                        .selected_text(v.resolution.label())
+                                        .width(170.0)
+                                        .show_ui(ui, |ui| {
+                                            for opt in [
+                                                ResolutionOption::Native,
+                                                ResolutionOption::P1440,
+                                                ResolutionOption::P1080,
+                                                ResolutionOption::P720,
+                                            ] {
+                                                if ui.selectable_value(&mut v.resolution, opt, opt.label()).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                divider(ui);
+                                setting_row(ui, "Frame Rate", "Capture FPS for this game", |ui| {
+                                    egui::ComboBox::from_id_salt(format!("gp_fps_{}", profile.id))
+                                        .selected_text(format!("{} FPS", v.fps))
+                                        .width(110.0)
+                                        .show_ui(ui, |ui| {
+                                            for f in [30u32, 60, 120] {
+                                                if ui.selectable_value(&mut v.fps, f, format!("{} FPS", f)).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                divider(ui);
+                                setting_row(ui, "Video Codec", "Hardware encoder for this game", |ui| {
+                                    egui::ComboBox::from_id_salt(format!("gp_codec_{}", profile.id))
+                                        .selected_text(v.codec.label())
+                                        .width(180.0)
+                                        .show_ui(ui, |ui| {
+                                            for c in [
+                                                VideoCodec::NvencAv1,
+                                                VideoCodec::NvencHevc,
+                                                VideoCodec::NvencH264,
+                                                VideoCodec::X264,
+                                            ] {
+                                                if ui.selectable_value(&mut v.codec, c, c.label()).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                divider(ui);
+                                setting_row(ui, "Quality Preset", "Encoding quality vs file size", |ui| {
+                                    let q_lbl = match v.quality_preset {
+                                        QualityPreset::Low => "Low",
+                                        QualityPreset::Medium => "Medium",
+                                        QualityPreset::High => "High",
+                                        QualityPreset::Ultra => "Ultra",
+                                        QualityPreset::Custom => "Custom",
+                                    };
+                                    egui::ComboBox::from_id_salt(format!("gp_q_{}", profile.id))
+                                        .selected_text(q_lbl)
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for (opt, text) in [
+                                                (QualityPreset::Low, "Low"),
+                                                (QualityPreset::Medium, "Medium"),
+                                                (QualityPreset::High, "High"),
+                                                (QualityPreset::Ultra, "Ultra"),
+                                            ] {
+                                                if ui.selectable_value(&mut v.quality_preset, opt, text).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                divider(ui);
+                                *changed |= setting_toggle_row(
+                                    ui,
+                                    "Auto-Stretch 4:3 to 16:9",
+                                    "Stretch 4:3 gameplay cleanly to 16:9 output",
+                                    &mut v.auto_stretch_16_9,
+                                );
+                                divider(ui);
+                                *changed |= setting_toggle_row(
+                                    ui,
+                                    "Capture Mouse Cursor",
+                                    "Show mouse cursor in recordings for this game",
+                                    &mut v.capture_cursor,
+                                );
+                            }
+
+                            // Audio Profile
+                            if let Some(a) = profile.audio_override.as_mut() {
+                                divider(ui);
+                                setting_row(ui, "Audio Source", "Which audio streams to capture", |ui| {
+                                    let a_lbl = match a.capture_mode {
+                                        AudioCaptureMode::GameOnly => "Game Only",
+                                        AudioCaptureMode::GameAndDiscord => "Game + Discord",
+                                        AudioCaptureMode::AllDesktop => "All Desktop",
+                                    };
+                                    egui::ComboBox::from_id_salt(format!("gp_aud_{}", profile.id))
+                                        .selected_text(a_lbl)
+                                        .width(150.0)
+                                        .show_ui(ui, |ui| {
+                                            for (opt, text) in [
+                                                (AudioCaptureMode::GameOnly, "Game Only"),
+                                                (AudioCaptureMode::GameAndDiscord, "Game + Discord"),
+                                                (AudioCaptureMode::AllDesktop, "All Desktop"),
+                                            ] {
+                                                if ui.selectable_value(&mut a.capture_mode, opt, text).changed() {
+                                                    *changed = true;
+                                                }
+                                            }
+                                        });
+                                });
+                                divider(ui);
+                                *changed |= setting_toggle_row(
+                                    ui,
+                                    "Record Microphone",
+                                    "Capture microphone audio for this game",
+                                    &mut a.record_microphone,
+                                );
+                                if a.record_microphone {
+                                    divider(ui);
+                                    setting_row(ui, "Mic Filter", "Noise suppression filter", |ui| {
+                                        let m_lbl = match a.mic_filter_mode {
+                                            MicFilterMode::Off => "Off",
+                                            MicFilterMode::CleanVoice => "Clean Voice",
+                                            MicFilterMode::NoiseGate => "Noise Gate",
+                                            MicFilterMode::Rnnoise => "RNNoise",
+                                            MicFilterMode::NvidiaBroadcast => "NVIDIA Broadcast",
+                                        };
+                                        egui::ComboBox::from_id_salt(format!("gp_micf_{}", profile.id))
+                                            .selected_text(m_lbl)
+                                            .width(150.0)
+                                            .show_ui(ui, |ui| {
+                                                for (opt, text) in [
+                                                    (MicFilterMode::Off, "Off"),
+                                                    (MicFilterMode::CleanVoice, "Clean Voice"),
+                                                    (MicFilterMode::NoiseGate, "Noise Gate"),
+                                                    (MicFilterMode::Rnnoise, "RNNoise"),
+                                                    (MicFilterMode::NvidiaBroadcast, "NVIDIA Broadcast"),
+                                                ] {
+                                                    if ui.selectable_value(&mut a.mic_filter_mode, opt, text).changed() {
+                                                        *changed = true;
+                                                    }
+                                                }
+                                            });
+                                    });
+                                }
+                            }
+
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if secondary_button(ui, Some(Icon::Refresh), "Reset to Global").clicked() {
+                                        profile.reset_to_global();
+                                        *changed = true;
+                                    }
+                                });
+                            });
+                        }
                     });
-            });
+            }
+        }
+        if tracker_toggled {
+            coord.settings.valorant_tracker_enabled = tracker_enabled;
+            if !tracker_enabled {
+                coord.live_tracker = None;
+                coord.tracker_overlay_visible = false;
+            }
+            coord.sync_tracker_overlay_now();
         }
         if let Some(idx) = remove_idx {
             coord.settings.game_profiles.remove(idx);
@@ -519,6 +770,10 @@ fn draw_games_tab(
                                 title_keywords: Vec::new(),
                                 auto_record: true,
                                 is_custom: true,
+                                use_global_settings: true,
+                                capture_mode_override: None,
+                                video_override: None,
+                                audio_override: None,
                                 resolution_override: None,
                                 fps_override: None,
                                 auto_stretch_16_9_override: None,
@@ -1258,34 +1513,50 @@ fn draw_storage_and_keys_tab(
         divider(ui);
         if setting_toggle_row(
             ui,
-            "Live Match Tracker",
-            "In-game ranks, RR, and round timeline overlay",
-            &mut coord.settings.tracker_overlay_enabled,
+            "Valorant Live Tracker",
+            "Master switch: disable to hide the Tracker tab and turn off all Valorant tracker overlays",
+            &mut coord.settings.valorant_tracker_enabled,
         ) {
             *changed = true;
-            if !coord.settings.tracker_overlay_enabled {
+            if !coord.settings.valorant_tracker_enabled {
+                coord.live_tracker = None;
                 coord.tracker_overlay_visible = false;
             }
             coord.sync_tracker_overlay_now();
         }
-        if coord.settings.tracker_overlay_enabled {
+        if coord.settings.valorant_tracker_enabled {
             divider(ui);
             if setting_toggle_row(
                 ui,
-                "Hold TAB Timeline",
-                "Show round timeline bar under scoreboard while holding TAB",
-                &mut coord.settings.tracker_hold_tab,
+                "In-Game Tracker Overlay",
+                "In-game ranks, RR, and round timeline overlay",
+                &mut coord.settings.tracker_overlay_enabled,
             ) {
                 *changed = true;
+                if !coord.settings.tracker_overlay_enabled {
+                    coord.tracker_overlay_visible = false;
+                }
                 coord.sync_tracker_overlay_now();
             }
-            divider(ui);
-            *changed |= setting_toggle_row(
-                ui,
-                "Auto-Show in Agent Select",
-                "Reveal lobby ranks during Agent Select",
-                &mut coord.settings.tracker_auto_show,
-            );
+            if coord.settings.tracker_overlay_enabled {
+                divider(ui);
+                if setting_toggle_row(
+                    ui,
+                    "Hold TAB Timeline",
+                    "Show round timeline bar under scoreboard while holding TAB",
+                    &mut coord.settings.tracker_hold_tab,
+                ) {
+                    *changed = true;
+                    coord.sync_tracker_overlay_now();
+                }
+                divider(ui);
+                *changed |= setting_toggle_row(
+                    ui,
+                    "Auto-Show in Agent Select",
+                    "Reveal lobby ranks during Agent Select",
+                    &mut coord.settings.tracker_auto_show,
+                );
+            }
         }
     });
 

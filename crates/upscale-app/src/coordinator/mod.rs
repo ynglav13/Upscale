@@ -319,14 +319,16 @@ impl Coordinator {
                         self.settings.audio.mic_filter_mode
                     );
                     self.active_match = Some(ctx.clone());
-                    let should_record = self.settings.capture_mode != CaptureMode::Manual
-                        && ctx.queue_mode.is_enabled(&self.settings.modes);
+                    let val_settings = self.settings.effective_for_game("valorant");
+                    let should_record = self.settings.is_auto_record_enabled_for("valorant")
+                        && val_settings.capture_mode != CaptureMode::Manual
+                        && ctx.queue_mode.is_enabled(&val_settings.modes);
                     if should_record && !self.is_recording() {
-                        if self.settings.capture_mode == CaptureMode::InstantReplay {
+                        if val_settings.capture_mode == CaptureMode::InstantReplay {
                             let val_dir = self.game_recordings_dir("Valorant");
                             if let Some(rec) = &mut self.recorder {
                                 match rec.start_replay_buffer(
-                                    &self.settings,
+                                    &val_settings,
                                     &val_dir,
                                     true,
                                     None,
@@ -339,11 +341,11 @@ impl Coordinator {
                                             format!(
                                                 "{} ({}s) · Press {} to save clip",
                                                 crate::theme::friendly_encoder_name(&session.encoder_id),
-                                                self.settings.storage.replay_buffer_sec,
-                                                self.settings.hotkeys.bookmark_key
+                                                val_settings.storage.replay_buffer_sec,
+                                                val_settings.hotkeys.bookmark_key
                                             ),
                                         );
-                                        if self.settings.stealth_in_game {
+                                        if val_settings.stealth_in_game {
                                             cmd = UiCommand::HideForInGameStealth;
                                         }
                                         self.sync_recording_hud_now();
@@ -363,7 +365,7 @@ impl Coordinator {
                         );
                         let out_path = self.game_recordings_dir("Valorant").join(file_name);
                         if let Some(rec) = &mut self.recorder {
-                            match rec.start_recording(&self.settings, &out_path, true, None) {
+                            match rec.start_recording(&val_settings, &out_path, true, None) {
                                 Ok(session) => {
                                     log::info!(
                                         "MatchStarted: start_recording OK (encoder={} source={})",
@@ -478,37 +480,45 @@ impl Coordinator {
                         clock_skew_ms,
                     );
                 }
-                DetectorEvent::LiveTrackerUpdated(opt_snap) => match opt_snap {
-                    Some(snap) => {
-                        let is_new_match_or_phase = self.live_tracker.as_ref().is_none_or(|prev| {
-                            prev.match_id != snap.match_id || prev.phase != snap.phase
-                        });
-                        let phase = snap.phase;
-                        self.live_tracker = Some(snap);
-                        if is_new_match_or_phase && self.settings.tracker_overlay_enabled {
-                            match phase {
-                                LiveMatchPhase::Pregame => {
-                                    if self.settings.tracker_auto_show {
-                                        self.tracker_overlay_visible = true;
-                                    }
-                                }
-                                LiveMatchPhase::InGame => {
-                                    if self.settings.tracker_hold_tab {
-                                        self.tracker_overlay_visible = false;
-                                    } else if self.settings.tracker_auto_show {
-                                        self.tracker_overlay_visible = true;
-                                    }
-                                }
-                            }
-                        }
-                        self.sync_tracker_overlay_now();
-                    }
-                    None => {
+                DetectorEvent::LiveTrackerUpdated(opt_snap) => {
+                    if !self.settings.valorant_tracker_enabled {
                         self.live_tracker = None;
                         self.tracker_overlay_visible = false;
                         self.sync_tracker_overlay_now();
+                        continue;
                     }
-                },
+                    match opt_snap {
+                        Some(snap) => {
+                            let is_new_match_or_phase = self.live_tracker.as_ref().is_none_or(|prev| {
+                                prev.match_id != snap.match_id || prev.phase != snap.phase
+                            });
+                            let phase = snap.phase;
+                            self.live_tracker = Some(snap);
+                            if is_new_match_or_phase && self.settings.tracker_overlay_enabled {
+                                match phase {
+                                    LiveMatchPhase::Pregame => {
+                                        if self.settings.tracker_auto_show {
+                                            self.tracker_overlay_visible = true;
+                                        }
+                                    }
+                                    LiveMatchPhase::InGame => {
+                                        if self.settings.tracker_hold_tab {
+                                            self.tracker_overlay_visible = false;
+                                        } else if self.settings.tracker_auto_show {
+                                            self.tracker_overlay_visible = true;
+                                        }
+                                    }
+                                }
+                            }
+                            self.sync_tracker_overlay_now();
+                        }
+                        None => {
+                            self.live_tracker = None;
+                            self.tracker_overlay_visible = false;
+                            self.sync_tracker_overlay_now();
+                        }
+                    }
+                }
             }
         }
 

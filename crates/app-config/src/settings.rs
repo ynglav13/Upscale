@@ -330,7 +330,7 @@ impl Default for HotkeySettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameProfile {
     pub id: String,
     pub name: String,
@@ -341,6 +341,16 @@ pub struct GameProfile {
     pub auto_record: bool,
     #[serde(default)]
     pub is_custom: bool,
+    /// When true, this game inherits live Global Capture/Video/Audio settings automatically.
+    #[serde(default = "default_true")]
+    pub use_global_settings: bool,
+    #[serde(default)]
+    pub capture_mode_override: Option<CaptureMode>,
+    #[serde(default)]
+    pub video_override: Option<VideoSettings>,
+    #[serde(default)]
+    pub audio_override: Option<AudioSettings>,
+    // Legacy v0.5.0 fields kept for backward-compatible TOML loading
     #[serde(default)]
     pub resolution_override: Option<ResolutionOption>,
     #[serde(default)]
@@ -364,16 +374,51 @@ impl GameProfile {
             title_keywords: title_keywords.iter().map(|s| s.to_string()).collect(),
             auto_record,
             is_custom: false,
+            use_global_settings: true,
+            capture_mode_override: None,
+            video_override: None,
+            audio_override: None,
             resolution_override: None,
             fps_override: None,
             auto_stretch_16_9_override: None,
         }
     }
 
-    pub fn has_overrides(&self) -> bool {
-        self.resolution_override.is_some()
-            || self.fps_override.is_some()
-            || self.auto_stretch_16_9_override.is_some()
+    pub fn has_custom_profile(&self) -> bool {
+        !self.use_global_settings
+    }
+
+    /// Seeds custom profile fields from current Global settings when switching to Custom mode.
+    pub fn ensure_custom_seeded(&mut self, global_capture: CaptureMode, global_video: &VideoSettings, global_audio: &AudioSettings) {
+        if self.capture_mode_override.is_none() {
+            self.capture_mode_override = Some(global_capture);
+        }
+        if self.video_override.is_none() {
+            let mut v = global_video.clone();
+            if let Some(res) = self.resolution_override {
+                v.resolution = res;
+            }
+            if let Some(fps) = self.fps_override {
+                v.fps = fps;
+            }
+            if let Some(st) = self.auto_stretch_16_9_override {
+                v.auto_stretch_16_9 = st;
+            }
+            self.video_override = Some(v);
+        }
+        if self.audio_override.is_none() {
+            self.audio_override = Some(global_audio.clone());
+        }
+    }
+
+    pub fn reset_to_global(&mut self) {
+        self.use_global_settings = true;
+        self.capture_mode_override = None;
+        self.video_override = None;
+        self.audio_override = None;
+        self.resolution_override = None;
+        self.fps_override = None;
+        self.auto_stretch_16_9_override = None;
     }
 
     pub fn matches_window(&self, exe_name: &str, title: &str) -> bool {
@@ -393,6 +438,13 @@ impl GameProfile {
 
 pub fn default_game_profiles() -> Vec<GameProfile> {
     vec![
+        GameProfile::builtin(
+            "valorant",
+            "Valorant",
+            &["VALORANT-Win64-Shipping.exe"],
+            &["VALORANT"],
+            true,
+        ),
         GameProfile::builtin(
             "ready_or_not",
             "Ready or Not",
@@ -481,7 +533,11 @@ pub struct AppSettings {
     pub stealth_in_game: bool,
     pub minimize_to_tray_on_close: bool,
     #[serde(default = "default_true")]
+    pub auto_record_enabled: bool,
+    #[serde(default = "default_true")]
     pub show_recording_hud: bool,
+    #[serde(default = "default_true")]
+    pub valorant_tracker_enabled: bool,
     #[serde(default = "default_true")]
     pub tracker_overlay_enabled: bool,
     #[serde(default = "default_true")]
@@ -515,7 +571,9 @@ impl Default for AppSettings {
             capture_mode: CaptureMode::FullMatch,
             stealth_in_game: true,
             minimize_to_tray_on_close: true,
+            auto_record_enabled: true,
             show_recording_hud: true,
+            valorant_tracker_enabled: true,
             tracker_overlay_enabled: true,
             tracker_auto_show: true,
             tracker_hold_tab: true,
@@ -552,7 +610,22 @@ impl AppSettings {
             // Merge any newly added built-in game profiles without overwriting user toggles.
             for builtin in default_game_profiles() {
                 if !parsed.game_profiles.iter().any(|p| p.id == builtin.id) {
-                    parsed.game_profiles.push(builtin);
+                    if builtin.id == "valorant" {
+                        parsed.game_profiles.insert(0, builtin);
+                    } else {
+                        parsed.game_profiles.push(builtin);
+                    }
+                }
+            }
+            // Migrate legacy v0.5.0 partial overrides into full custom profiles if present.
+            for p in &mut parsed.game_profiles {
+                if p.use_global_settings
+                    && (p.resolution_override.is_some()
+                        || p.fps_override.is_some()
+                        || p.auto_stretch_16_9_override.is_some())
+                {
+                    p.use_global_settings = false;
+                    p.ensure_custom_seeded(parsed.capture_mode, &parsed.video, &parsed.audio);
                 }
             }
             return parsed;
@@ -572,18 +645,46 @@ impl AppSettings {
         Ok(())
     }
 
-    /// Returns a cloned `AppSettings` with any per-game overrides from `game_profiles` applied.
+    /// Returns true if auto-record is enabled globally AND for the specified game profile.
+    pub fn is_auto_record_enabled_for(&self, game_id: &str) -> bool {
+        if !self.auto_record_enabled || self.capture_mode == CaptureMode::Manual {
+            return false;
+        }
+        if game_id != "valorant" && !self.auto_record_other_games {
+            return false;
+        }
+        self.game_profiles
+            .iter()
+            .find(|p| p.id == game_id)
+            .map(|p| p.auto_record)
+            .unwrap_or(true)
+    }
+
+    /// Returns a cloned `AppSettings` with any per-game overrides applied.
+    /// Games with `use_global_settings = true` always inherit live Global settings immediately.
     pub fn effective_for_game(&self, game_id: &str) -> Self {
         let mut out = self.clone();
-        if let Some(p) = self.game_profiles.iter().find(|p| p.id == game_id) {
-            if let Some(res) = p.resolution_override {
-                out.video.resolution = res;
+        if let Some(p) = self.game_profiles.iter().find(|p| p.id == game_id)
+            && !p.use_global_settings
+        {
+            if let Some(cm) = p.capture_mode_override {
+                out.capture_mode = cm;
             }
-            if let Some(fps) = p.fps_override {
-                out.video.fps = fps;
+            if let Some(v) = &p.video_override {
+                out.video = v.clone();
+            } else {
+                if let Some(res) = p.resolution_override {
+                    out.video.resolution = res;
+                }
+                if let Some(fps) = p.fps_override {
+                    out.video.fps = fps;
+                }
+                if let Some(stretch) = p.auto_stretch_16_9_override {
+                    out.video.auto_stretch_16_9 = stretch;
+                }
             }
-            if let Some(stretch) = p.auto_stretch_16_9_override {
-                out.video.auto_stretch_16_9 = stretch;
+            if let Some(a) = &p.audio_override {
+                out.audio = a.clone();
             }
         }
         out

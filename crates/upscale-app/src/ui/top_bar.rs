@@ -1,8 +1,8 @@
 use crate::coordinator::{Coordinator, format_ms};
 use crate::theme::{
     ACCENT_CRIMSON, BG_CARD, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD,
-    RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    font_semibold, friendly_encoder_name,
+    RADIUS_CONTROL, SEMANTIC_POS, SEMANTIC_POS_SOFT, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::AppTab;
 use crate::ui::icons::{Icon, paint_icon};
@@ -39,15 +39,17 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 ui.add_space(18.0);
 
                 draw_nav_tab(ui, active_tab, AppTab::Library, Icon::Library, "Library", false);
-                ui.add_space(2.0);
-                draw_nav_tab(
-                    ui,
-                    active_tab,
-                    AppTab::Tracker,
-                    Icon::Radar,
-                    "Tracker",
-                    coord.live_tracker.is_some(),
-                );
+                if coord.settings.valorant_tracker_enabled {
+                    ui.add_space(2.0);
+                    draw_nav_tab(
+                        ui,
+                        active_tab,
+                        AppTab::Tracker,
+                        Icon::Radar,
+                        "Tracker",
+                        coord.live_tracker.is_some(),
+                    );
+                }
                 ui.add_space(2.0);
                 draw_nav_tab(
                     ui,
@@ -114,6 +116,63 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         coord.banner_message = Some(format!("Record error: {}", err));
                     }
 
+                    // Compact Auto-Record toggle right next to the red Record button
+                    ui.add_space(8.0);
+                    let auto_on = coord.settings.auto_record_enabled;
+                    let auto_lbl = if auto_on { "Auto" } else { "Auto Off" };
+                    let auto_bg = if auto_on { SEMANTIC_POS_SOFT } else { BG_CARD };
+                    let auto_fg = if auto_on { SEMANTIC_POS } else { TEXT_MUTED };
+                    let auto_stroke = if auto_on {
+                        egui::Color32::from_rgba_unmultiplied(
+                            SEMANTIC_POS.r(),
+                            SEMANTIC_POS.g(),
+                            SEMANTIC_POS.b(),
+                            95,
+                        )
+                    } else {
+                        HAIRLINE_STRONG
+                    };
+                    let galley = ui
+                        .painter()
+                        .layout_no_wrap(auto_lbl.to_string(), font_semibold(12.0), auto_fg);
+                    let btn_w = galley.size().x + 28.0;
+                    let (auto_r, auto_resp) =
+                        ui.allocate_exact_size(vec2(btn_w, 32.0), Sense::click());
+                    if auto_resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    let p = ui.painter();
+                    p.rect_filled(auto_r, CornerRadius::same(RADIUS_CONTROL), auto_bg);
+                    p.rect_stroke(
+                        auto_r,
+                        CornerRadius::same(RADIUS_CONTROL),
+                        Stroke::new(1.0, auto_stroke),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.circle_filled(
+                        Pos2::new(auto_r.left() + 11.0, auto_r.center().y),
+                        3.5,
+                        auto_fg,
+                    );
+                    p.galley(
+                        Pos2::new(
+                            auto_r.left() + 19.0,
+                            auto_r.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        auto_fg,
+                    );
+                    if auto_resp.clicked() {
+                        coord.settings.auto_record_enabled = !coord.settings.auto_record_enabled;
+                        let _ = coord.settings.save();
+                        coord.sync_discord_rpc_now();
+                    }
+                    auto_resp.on_hover_text(if auto_on {
+                        "Auto-Record is ON · Click to pause automatic recording"
+                    } else {
+                        "Auto-Record is OFF · Click to enable automatic recording"
+                    });
+
                     ui.add_space(6.0);
                     keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
                     ui.add_space(10.0);
@@ -121,18 +180,23 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     if let Some(session) = coord.active_session() {
                         let elapsed =
                             (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
-                        ui.label(
-                            RichText::new(format!(
-                                "REC {} · {}",
-                                format_ms(elapsed),
-                                friendly_encoder_name(&session.encoder_id)
-                            ))
-                            .monospace()
-                            .size(12.5)
-                            .color(SIGNAL_REC),
+                        status_pill(
+                            ui,
+                            Some(SIGNAL_REC),
+                            BG_CARD,
+                            SIGNAL_REC,
+                            &format!("Recording · {}", format_ms(elapsed)),
+                        );
+                    } else if coord.is_replay_active() {
+                        status_pill(
+                            ui,
+                            Some(PIN_GOLD),
+                            BG_CARD,
+                            PIN_GOLD,
+                            "Replay Ready",
                         );
                     } else {
-                        if avail_w >= 980.0 {
+                        if avail_w >= 1120.0 {
                             let used_gb =
                                 (coord.used_storage_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
                             ui.label(
@@ -144,17 +208,24 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                 .size(12.0)
                                 .color(TEXT_MUTED),
                             );
-                        }
-                        if avail_w >= 1080.0 {
                             ui.add_space(8.0);
-                            let codec_label =
-                                coord.settings.video.codec.label().replace("NVIDIA ", "");
+                        }
+                        if avail_w >= 960.0 {
+                            let (dot_col, state_txt) = if !coord.settings.auto_record_enabled {
+                                (TEXT_MUTED, "Auto Paused")
+                            } else if coord.active_game.is_some()
+                                || coord.riot_state != SessionLoopState::Offline
+                            {
+                                (SEMANTIC_POS, "Ready")
+                            } else {
+                                (SEMANTIC_POS, "Idle · Ready")
+                            };
                             status_pill(
                                 ui,
-                                Some(SEMANTIC_POS),
+                                Some(dot_col),
                                 BG_CARD,
                                 TEXT_SECONDARY,
-                                &codec_label,
+                                state_txt,
                             );
                         }
                     }
