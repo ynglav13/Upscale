@@ -12,11 +12,11 @@ use crate::ui::widgets::{
 };
 use crate::updater::APP_VERSION;
 use app_config::{
-    AudioCaptureMode, CaptureMode, GameProfile, MicFilterMode, QualityPreset, RateControlMode,
-    ResolutionOption, VideoCodec,
+    AudioCaptureMode, AudioSettings, CaptureMode, GameProfile, MicFilterMode, QualityPreset,
+    RateControlMode, ResolutionOption, VideoCodec, VideoSettings,
 };
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
-use recorder_core::list_capturable_windows;
+use recorder_core::{SystemCapabilities, list_capturable_windows};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -28,6 +28,13 @@ pub enum SettingsTab {
     About,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSubTab {
+    Capture,
+    Video,
+    Audio,
+}
+
 pub struct SettingsUiState {
     pub tab: SettingsTab,
     pub show_advanced_encoder: bool,
@@ -35,6 +42,7 @@ pub struct SettingsUiState {
     pub custom_game_exe: String,
     pub scanned_windows: Vec<(String, String)>,
     pub expanded_game_id: Option<String>,
+    pub profile_sub_tab: ProfileSubTab,
 }
 
 impl Default for SettingsUiState {
@@ -46,6 +54,7 @@ impl Default for SettingsUiState {
             custom_game_exe: String::new(),
             scanned_windows: Vec::new(),
             expanded_game_id: None,
+            profile_sub_tab: ProfileSubTab::Video,
         }
     }
 }
@@ -138,63 +147,7 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
         "Choose how Upscale responds when you load into a Valorant match",
     );
 
-    section_card(ui, "Capture Mode", |ui| {
-        let modes = [
-            (
-                CaptureMode::FullMatch,
-                "Full Match + Timeline",
-                "Records the entire match and pins every kill, clutch, and ace onto the timeline",
-            ),
-            (
-                CaptureMode::HighlightsOnly,
-                "Highlights Only (Auto-clip)",
-                "Automatically exports kill highlights as MP4 clips and deletes the full VOD",
-            ),
-            (
-                CaptureMode::InstantReplay,
-                "Instant Replay Buffer",
-                "Keeps the last 30-90s in RAM and saves only when you press your Bookmark hotkey",
-            ),
-            (
-                CaptureMode::Manual,
-                "Manual Only",
-                "Never auto-record; only capture when you trigger Record or press the hotkey",
-            ),
-        ];
-
-        for (idx, (mode, title, desc)) in modes.into_iter().enumerate() {
-            if idx > 0 {
-                ui.add_space(8.0);
-            }
-            let active = coord.settings.capture_mode == mode;
-            if mode_radio_card(ui, active, title, desc).clicked() {
-                coord.settings.capture_mode = mode;
-                *changed = true;
-            }
-        }
-        if coord.settings.capture_mode == CaptureMode::InstantReplay {
-            ui.add_space(10.0);
-            setting_row(
-                ui,
-                "Replay Buffer Length",
-                "Rolling duration kept in memory during matches",
-                |ui| {
-                    for sec in [30u32, 45, 60, 90] {
-                        if ui
-                            .selectable_label(
-                                coord.settings.storage.replay_buffer_sec == sec,
-                                format!("{}s", sec),
-                            )
-                            .clicked()
-                        {
-                            coord.settings.storage.replay_buffer_sec = sec;
-                            *changed = true;
-                        }
-                    }
-                },
-            );
-        }
-    });
+    draw_capture_mode_section(ui, &mut coord.settings.capture_mode, &mut coord.settings.storage.replay_buffer_sec, changed);
 
     section_card(ui, "In-Game Behavior", |ui| {
         *changed |= setting_toggle_row(
@@ -255,10 +208,15 @@ fn draw_games_tab(
     state: &mut SettingsUiState,
     changed: &mut bool,
 ) {
+    if let Some(active_id) = state.expanded_game_id.clone() {
+        draw_game_profile_editor(ui, coord, state, &active_id, changed);
+        return;
+    }
+
     page_heading(
         ui,
         "Games",
-        "Auto-detect and record Ready or Not and other PC games with isolated game audio",
+        "Auto-detect and configure full Capture, Video, and Audio profiles for every PC game",
     );
 
     section_card(ui, "Multi-Game Auto-Capture", |ui| {
@@ -354,17 +312,14 @@ fn draw_games_tab(
         let global_capture = coord.settings.capture_mode;
         let global_video = coord.settings.video.clone();
         let global_audio = coord.settings.audio.clone();
-        let mut tracker_enabled = coord.settings.valorant_tracker_enabled;
-        let mut tracker_toggled = false;
 
         let mut remove_idx: Option<usize> = None;
         for (idx, profile) in coord.settings.game_profiles.iter_mut().enumerate() {
             if idx > 0 {
                 divider(ui);
             }
-            let is_expanded = state.expanded_game_id.as_deref() == Some(profile.id.as_str());
 
-            // Compute live effective summary (always stays 100% in sync with Global when use_global_settings=true)
+            // Live effective summary (always reflects current Global settings immediately when use_global_settings=true)
             let eff_capture = if profile.use_global_settings {
                 global_capture
             } else {
@@ -410,8 +365,8 @@ fn draw_games_tab(
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                let (emblem_r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                paint_game_emblem(ui.painter(), emblem_r, &profile.id, &profile.name);
+                let (emblem_r, _) = ui.allocate_exact_size(vec2(56.0, 32.0), Sense::hover());
+                paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile.id, &profile.name);
 
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
@@ -447,13 +402,9 @@ fn draw_games_tab(
                         *changed = true;
                     }
                     ui.add_space(6.0);
-                    let cfg_lbl = if is_expanded { "Done" } else { "Configure" };
-                    if secondary_button(ui, None, cfg_lbl).clicked() {
-                        if is_expanded {
-                            state.expanded_game_id = None;
-                        } else {
-                            state.expanded_game_id = Some(profile.id.clone());
-                        }
+                    if secondary_button(ui, Some(Icon::Sliders), "Configure").clicked() {
+                        state.expanded_game_id = Some(profile.id.clone());
+                        state.profile_sub_tab = ProfileSubTab::Video;
                     }
                     if profile.is_custom {
                         ui.add_space(6.0);
@@ -465,273 +416,6 @@ fn draw_games_tab(
                     }
                 });
             });
-
-            if is_expanded {
-                ui.add_space(8.0);
-                egui::Frame::NONE
-                    .fill(BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, HAIRLINE))
-                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-                    .inner_margin(14.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-
-                        // Valorant-specific master Tracker switch
-                        if profile.id == "valorant" {
-                            if setting_toggle_row(
-                                ui,
-                                "Valorant Live Tracker",
-                                "Enable/disable Tracker tab and in-game rank/round overlay",
-                                &mut tracker_enabled,
-                            ) {
-                                tracker_toggled = true;
-                                *changed = true;
-                            }
-                            divider(ui);
-                        }
-
-                        // Global Sync vs Custom Profile toggle
-                        let prev_use_global = profile.use_global_settings;
-                        if setting_toggle_row(
-                            ui,
-                            "Use Global Settings",
-                            "Automatically stays in sync whenever you edit Global Capture, Video, or Audio settings",
-                            &mut profile.use_global_settings,
-                        ) {
-                            *changed = true;
-                            if prev_use_global && !profile.use_global_settings {
-                                profile.ensure_custom_seeded(
-                                    global_capture,
-                                    &global_video,
-                                    &global_audio,
-                                );
-                            }
-                        }
-
-                        if profile.use_global_settings {
-                            ui.add_space(6.0);
-                            ui.label(
-                                RichText::new(format!(
-                                    "Live Global: {} · {} @ {}fps · {} · {} · Mic: {}",
-                                    mode_short,
-                                    res_short,
-                                    global_video.fps,
-                                    global_video.codec.label().replace("NVIDIA ", ""),
-                                    audio_short,
-                                    if global_audio.record_microphone { "On" } else { "Off" }
-                                ))
-                                .monospace()
-                                .size(11.5)
-                                .color(TEXT_MUTED),
-                            );
-                        } else {
-                            profile.ensure_custom_seeded(
-                                global_capture,
-                                &global_video,
-                                &global_audio,
-                            );
-                            divider(ui);
-
-                            // Capture Mode
-                            if let Some(cm) = profile.capture_mode_override.as_mut() {
-                                setting_row(ui, "Capture Mode", "How Upscale records this game", |ui| {
-                                    let lbl = match cm {
-                                        CaptureMode::FullMatch => "Full Match",
-                                        CaptureMode::HighlightsOnly => "Highlights Only",
-                                        CaptureMode::InstantReplay => "Instant Replay",
-                                        CaptureMode::Manual => "Manual",
-                                    };
-                                    egui::ComboBox::from_id_salt(format!("gp_cm_{}", profile.id))
-                                        .selected_text(lbl)
-                                        .width(150.0)
-                                        .show_ui(ui, |ui| {
-                                            for (opt, text) in [
-                                                (CaptureMode::FullMatch, "Full Match"),
-                                                (CaptureMode::HighlightsOnly, "Highlights Only"),
-                                                (CaptureMode::InstantReplay, "Instant Replay"),
-                                                (CaptureMode::Manual, "Manual"),
-                                            ] {
-                                                if ui.selectable_value(cm, opt, text).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                            }
-
-                            // Video Profile
-                            if let Some(v) = profile.video_override.as_mut() {
-                                divider(ui);
-                                setting_row(ui, "Resolution", "Output video resolution", |ui| {
-                                    egui::ComboBox::from_id_salt(format!("gp_res_{}", profile.id))
-                                        .selected_text(v.resolution.label())
-                                        .width(170.0)
-                                        .show_ui(ui, |ui| {
-                                            for opt in [
-                                                ResolutionOption::Native,
-                                                ResolutionOption::P1440,
-                                                ResolutionOption::P1080,
-                                                ResolutionOption::P720,
-                                            ] {
-                                                if ui.selectable_value(&mut v.resolution, opt, opt.label()).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                                divider(ui);
-                                setting_row(ui, "Frame Rate", "Capture FPS for this game", |ui| {
-                                    egui::ComboBox::from_id_salt(format!("gp_fps_{}", profile.id))
-                                        .selected_text(format!("{} FPS", v.fps))
-                                        .width(110.0)
-                                        .show_ui(ui, |ui| {
-                                            for f in [30u32, 60, 120] {
-                                                if ui.selectable_value(&mut v.fps, f, format!("{} FPS", f)).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                                divider(ui);
-                                setting_row(ui, "Video Codec", "Hardware encoder for this game", |ui| {
-                                    egui::ComboBox::from_id_salt(format!("gp_codec_{}", profile.id))
-                                        .selected_text(v.codec.label())
-                                        .width(180.0)
-                                        .show_ui(ui, |ui| {
-                                            for c in [
-                                                VideoCodec::NvencAv1,
-                                                VideoCodec::NvencHevc,
-                                                VideoCodec::NvencH264,
-                                                VideoCodec::X264,
-                                            ] {
-                                                if ui.selectable_value(&mut v.codec, c, c.label()).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                                divider(ui);
-                                setting_row(ui, "Quality Preset", "Encoding quality vs file size", |ui| {
-                                    let q_lbl = match v.quality_preset {
-                                        QualityPreset::Low => "Low",
-                                        QualityPreset::Medium => "Medium",
-                                        QualityPreset::High => "High",
-                                        QualityPreset::Ultra => "Ultra",
-                                        QualityPreset::Custom => "Custom",
-                                    };
-                                    egui::ComboBox::from_id_salt(format!("gp_q_{}", profile.id))
-                                        .selected_text(q_lbl)
-                                        .width(120.0)
-                                        .show_ui(ui, |ui| {
-                                            for (opt, text) in [
-                                                (QualityPreset::Low, "Low"),
-                                                (QualityPreset::Medium, "Medium"),
-                                                (QualityPreset::High, "High"),
-                                                (QualityPreset::Ultra, "Ultra"),
-                                            ] {
-                                                if ui.selectable_value(&mut v.quality_preset, opt, text).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                                divider(ui);
-                                *changed |= setting_toggle_row(
-                                    ui,
-                                    "Auto-Stretch 4:3 to 16:9",
-                                    "Stretch 4:3 gameplay cleanly to 16:9 output",
-                                    &mut v.auto_stretch_16_9,
-                                );
-                                divider(ui);
-                                *changed |= setting_toggle_row(
-                                    ui,
-                                    "Capture Mouse Cursor",
-                                    "Show mouse cursor in recordings for this game",
-                                    &mut v.capture_cursor,
-                                );
-                            }
-
-                            // Audio Profile
-                            if let Some(a) = profile.audio_override.as_mut() {
-                                divider(ui);
-                                setting_row(ui, "Audio Source", "Which audio streams to capture", |ui| {
-                                    let a_lbl = match a.capture_mode {
-                                        AudioCaptureMode::GameOnly => "Game Only",
-                                        AudioCaptureMode::GameAndDiscord => "Game + Discord",
-                                        AudioCaptureMode::AllDesktop => "All Desktop",
-                                    };
-                                    egui::ComboBox::from_id_salt(format!("gp_aud_{}", profile.id))
-                                        .selected_text(a_lbl)
-                                        .width(150.0)
-                                        .show_ui(ui, |ui| {
-                                            for (opt, text) in [
-                                                (AudioCaptureMode::GameOnly, "Game Only"),
-                                                (AudioCaptureMode::GameAndDiscord, "Game + Discord"),
-                                                (AudioCaptureMode::AllDesktop, "All Desktop"),
-                                            ] {
-                                                if ui.selectable_value(&mut a.capture_mode, opt, text).changed() {
-                                                    *changed = true;
-                                                }
-                                            }
-                                        });
-                                });
-                                divider(ui);
-                                *changed |= setting_toggle_row(
-                                    ui,
-                                    "Record Microphone",
-                                    "Capture microphone audio for this game",
-                                    &mut a.record_microphone,
-                                );
-                                if a.record_microphone {
-                                    divider(ui);
-                                    setting_row(ui, "Mic Filter", "Noise suppression filter", |ui| {
-                                        let m_lbl = match a.mic_filter_mode {
-                                            MicFilterMode::Off => "Off",
-                                            MicFilterMode::CleanVoice => "Clean Voice",
-                                            MicFilterMode::NoiseGate => "Noise Gate",
-                                            MicFilterMode::Rnnoise => "RNNoise",
-                                            MicFilterMode::NvidiaBroadcast => "NVIDIA Broadcast",
-                                        };
-                                        egui::ComboBox::from_id_salt(format!("gp_micf_{}", profile.id))
-                                            .selected_text(m_lbl)
-                                            .width(150.0)
-                                            .show_ui(ui, |ui| {
-                                                for (opt, text) in [
-                                                    (MicFilterMode::Off, "Off"),
-                                                    (MicFilterMode::CleanVoice, "Clean Voice"),
-                                                    (MicFilterMode::NoiseGate, "Noise Gate"),
-                                                    (MicFilterMode::Rnnoise, "RNNoise"),
-                                                    (MicFilterMode::NvidiaBroadcast, "NVIDIA Broadcast"),
-                                                ] {
-                                                    if ui.selectable_value(&mut a.mic_filter_mode, opt, text).changed() {
-                                                        *changed = true;
-                                                    }
-                                                }
-                                            });
-                                    });
-                                }
-                            }
-
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if secondary_button(ui, Some(Icon::Refresh), "Reset to Global").clicked() {
-                                        profile.reset_to_global();
-                                        *changed = true;
-                                    }
-                                });
-                            });
-                        }
-                    });
-            }
-        }
-        if tracker_toggled {
-            coord.settings.valorant_tracker_enabled = tracker_enabled;
-            if !tracker_enabled {
-                coord.live_tracker = None;
-                coord.tracker_overlay_visible = false;
-            }
-            coord.sync_tracker_overlay_now();
         }
         if let Some(idx) = remove_idx {
             coord.settings.game_profiles.remove(idx);
@@ -826,6 +510,333 @@ fn draw_games_tab(
     });
 }
 
+fn draw_game_profile_editor(
+    ui: &mut Ui,
+    coord: &mut Coordinator,
+    state: &mut SettingsUiState,
+    game_id: &str,
+    changed: &mut bool,
+) {
+    let Some(profile_idx) = coord
+        .settings
+        .game_profiles
+        .iter()
+        .position(|p| p.id == game_id)
+    else {
+        state.expanded_game_id = None;
+        return;
+    };
+
+    let (profile_id, profile_name, is_global_mode) = {
+        let p = &coord.settings.game_profiles[profile_idx];
+        (p.id.clone(), p.name.clone(), p.use_global_settings)
+    };
+
+    // Header bar: Back button + real game logo + title + Reset to Global + Auto-Record toggle
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        if secondary_button(ui, None, "← Back to Games").clicked() {
+            state.expanded_game_id = None;
+            return;
+        }
+        let (emblem_r, _) = ui.allocate_exact_size(vec2(56.0, 32.0), Sense::hover());
+        paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile_id, &profile_name);
+
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&profile_name)
+                        .font(font_semibold(18.0))
+                        .color(TEXT_PRIMARY),
+                );
+                if is_global_mode {
+                    ui.label(
+                        RichText::new("Global")
+                            .font(font_semibold(11.5))
+                            .color(SEMANTIC_POS),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Custom Profile")
+                            .font(font_semibold(11.5))
+                            .color(PIN_GOLD),
+                    );
+                }
+            });
+            ui.label(
+                RichText::new(if is_global_mode {
+                    "Synced live with Global Settings"
+                } else {
+                    "Custom Capture, Video & Audio settings for this game"
+                })
+                .size(12.0)
+                .color(TEXT_SECONDARY),
+            );
+        });
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut auto_rec = coord.settings.game_profiles[profile_idx].auto_record;
+            if toggle_switch(ui, &mut auto_rec).changed() {
+                coord.settings.game_profiles[profile_idx].auto_record = auto_rec;
+                *changed = true;
+            }
+            ui.label(
+                RichText::new("Auto")
+                    .font(font_semibold(12.0))
+                    .color(if auto_rec { TEXT_PRIMARY } else { TEXT_MUTED }),
+            );
+            if !is_global_mode {
+                ui.add_space(6.0);
+                if secondary_button(ui, Some(Icon::Refresh), "Reset to Global").clicked() {
+                    coord.settings.game_profiles[profile_idx].reset_to_global();
+                    *changed = true;
+                }
+            }
+        });
+    });
+
+    if state.expanded_game_id.is_none() {
+        return;
+    }
+
+    ui.add_space(16.0);
+
+    let global_capture = coord.settings.capture_mode;
+    let global_video = coord.settings.video.clone();
+    let global_audio = coord.settings.audio.clone();
+
+    section_card(ui, "Profile Mode", |ui| {
+        let mut use_global = coord.settings.game_profiles[profile_idx].use_global_settings;
+        if setting_toggle_row(
+            ui,
+            "Use Global Settings",
+            "Automatically inherit and live-sync with your Global Capture, Video, and Audio settings",
+            &mut use_global,
+        ) {
+            let p = &mut coord.settings.game_profiles[profile_idx];
+            if use_global {
+                p.reset_to_global();
+            } else {
+                p.ensure_custom_seeded(global_capture, &global_video, &global_audio);
+            }
+            *changed = true;
+        }
+
+        if profile_id == "valorant" {
+            divider(ui);
+            if setting_toggle_row(
+                ui,
+                "Valorant Live Tracker",
+                "Enable live match scoreboard, player rank lookup, and Tab/Alt+T in-game overlays (turning this off hides the Tracker tab)",
+                &mut coord.settings.valorant_tracker_enabled,
+            ) {
+                *changed = true;
+                if !coord.settings.valorant_tracker_enabled {
+                    coord.live_tracker = None;
+                    coord.tracker_overlay_visible = false;
+                }
+                coord.sync_tracker_overlay_now();
+            }
+        }
+    });
+
+    // Sub-tab bar matching Global Settings sections
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let tabs = [
+            (ProfileSubTab::Capture, Icon::Crosshair, "Auto Capture"),
+            (ProfileSubTab::Video, Icon::Monitor, "Video & NVENC"),
+            (ProfileSubTab::Audio, Icon::Mic, "Audio Tracks"),
+        ];
+        for (tab, icon, label) in tabs {
+            let active = state.profile_sub_tab == tab;
+            let fill = if active { BG_RAISED } else { BG_CARD };
+            let stroke = if active {
+                Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
+            } else {
+                Stroke::new(1.0, HAIRLINE)
+            };
+            let resp = egui::Frame::NONE
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (ic_r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        paint_icon(
+                            ui.painter(),
+                            ic_r,
+                            icon,
+                            if active { ACCENT_CRIMSON } else { TEXT_SECONDARY },
+                        );
+                        ui.label(
+                            RichText::new(label)
+                                .font(font_semibold(13.0))
+                                .color(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }),
+                        );
+                    });
+                })
+                .response
+                .interact(Sense::click());
+            if resp.clicked() {
+                state.profile_sub_tab = tab;
+            }
+        }
+    });
+    ui.add_space(14.0);
+
+    let use_global = coord.settings.game_profiles[profile_idx].use_global_settings;
+    let mut refresh_caps = false;
+
+    if use_global {
+        ui.label(
+            RichText::new("Inheriting live Global Settings — turn off \"Use Global Settings\" above to customize this game.")
+                .size(12.0)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(10.0);
+
+        let mut tmp_capture = coord.settings.capture_mode;
+        let mut tmp_replay = coord.settings.storage.replay_buffer_sec;
+        let mut tmp_video = coord.settings.video.clone();
+        let mut tmp_audio = coord.settings.audio.clone();
+        let mut ignored = false;
+
+        ui.add_enabled_ui(false, |ui| match state.profile_sub_tab {
+            ProfileSubTab::Capture => {
+                draw_capture_mode_section(ui, &mut tmp_capture, &mut tmp_replay, &mut ignored);
+            }
+            ProfileSubTab::Video => {
+                draw_video_settings_sections(
+                    ui,
+                    &mut tmp_video,
+                    &mut state.show_advanced_encoder,
+                    &mut ignored,
+                );
+            }
+            ProfileSubTab::Audio => {
+                draw_audio_settings_sections(
+                    ui,
+                    &mut tmp_audio,
+                    &coord.capabilities,
+                    &mut refresh_caps,
+                    &mut ignored,
+                );
+            }
+        });
+    } else {
+        coord.settings.game_profiles[profile_idx].ensure_custom_seeded(
+            global_capture,
+            &global_video,
+            &global_audio,
+        );
+
+        match state.profile_sub_tab {
+            ProfileSubTab::Capture => {
+                let mut cm = coord.settings.game_profiles[profile_idx]
+                    .capture_mode_override
+                    .unwrap_or(global_capture);
+                draw_capture_mode_section(
+                    ui,
+                    &mut cm,
+                    &mut coord.settings.storage.replay_buffer_sec,
+                    changed,
+                );
+                coord.settings.game_profiles[profile_idx].capture_mode_override = Some(cm);
+            }
+            ProfileSubTab::Video => {
+                if let Some(video) = coord.settings.game_profiles[profile_idx].video_override.as_mut() {
+                    draw_video_settings_sections(
+                        ui,
+                        video,
+                        &mut state.show_advanced_encoder,
+                        changed,
+                    );
+                }
+            }
+            ProfileSubTab::Audio => {
+                let capabilities = coord.capabilities.clone();
+                if let Some(audio) = coord.settings.game_profiles[profile_idx].audio_override.as_mut() {
+                    draw_audio_settings_sections(
+                        ui,
+                        audio,
+                        &capabilities,
+                        &mut refresh_caps,
+                        changed,
+                    );
+                }
+            }
+        }
+    }
+
+    if refresh_caps {
+        coord.refresh_capabilities();
+    }
+}
+
+fn draw_capture_mode_section(
+    ui: &mut Ui,
+    capture_mode: &mut CaptureMode,
+    replay_buffer_sec: &mut u32,
+    changed: &mut bool,
+) {
+    section_card(ui, "Capture Mode", |ui| {
+        let modes = [
+            (
+                CaptureMode::FullMatch,
+                "Full Match + Timeline",
+                "Records the entire match and pins every kill, clutch, and ace onto the timeline",
+            ),
+            (
+                CaptureMode::HighlightsOnly,
+                "Highlights Only (Auto-clip)",
+                "Automatically exports kill highlights as MP4 clips and deletes the full VOD",
+            ),
+            (
+                CaptureMode::InstantReplay,
+                "Instant Replay Buffer",
+                "Keeps the last 30-90s in RAM and saves only when you press your Bookmark hotkey",
+            ),
+            (
+                CaptureMode::Manual,
+                "Manual Only",
+                "Never auto-record; only capture when you trigger Record or press the hotkey",
+            ),
+        ];
+
+        for (idx, (mode, title, desc)) in modes.into_iter().enumerate() {
+            if idx > 0 {
+                ui.add_space(8.0);
+            }
+            let active = *capture_mode == mode;
+            if mode_radio_card(ui, active, title, desc).clicked() {
+                *capture_mode = mode;
+                *changed = true;
+            }
+        }
+        if *capture_mode == CaptureMode::InstantReplay {
+            ui.add_space(10.0);
+            setting_row(
+                ui,
+                "Replay Buffer Length",
+                "Rolling duration kept in memory during matches",
+                |ui| {
+                    for sec in [30u32, 45, 60, 90] {
+                        if ui
+                            .selectable_label(*replay_buffer_sec == sec, format!("{}s", sec))
+                            .clicked()
+                        {
+                            *replay_buffer_sec = sec;
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+        }
+    });
+}
+
 fn draw_video_quality_tab(
     ui: &mut Ui,
     coord: &mut Coordinator,
@@ -837,7 +848,20 @@ fn draw_video_quality_tab(
         "Video & NVENC",
         "Zero-copy GPU capture pipeline tuned for NVIDIA GeForce cards",
     );
+    draw_video_settings_sections(
+        ui,
+        &mut coord.settings.video,
+        &mut state.show_advanced_encoder,
+        changed,
+    );
+}
 
+fn draw_video_settings_sections(
+    ui: &mut Ui,
+    video: &mut VideoSettings,
+    show_advanced_encoder: &mut bool,
+    changed: &mut bool,
+) {
     section_card(ui, "Quality Preset", |ui| {
         let presets = [
             (QualityPreset::Low, "Low", "CQP 26"),
@@ -848,7 +872,7 @@ fn draw_video_quality_tab(
         ];
         ui.horizontal_wrapped(|ui| {
             for (preset, name, detail) in presets {
-                let active = coord.settings.video.quality_preset == preset;
+                let active = video.quality_preset == preset;
                 let fill = if active { BG_RAISED } else { BG_SIDEBAR };
                 let stroke = if active {
                     Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
@@ -885,7 +909,7 @@ fn draw_video_quality_tab(
                     .response
                     .interact(Sense::click());
                 if resp.clicked() {
-                    coord.settings.video.quality_preset = preset;
+                    video.quality_preset = preset;
                     *changed = true;
                 }
             }
@@ -899,7 +923,7 @@ fn draw_video_quality_tab(
             "1080p offers the best balance between sharpness and disk usage",
             |ui| {
                 egui::ComboBox::from_id_salt("res_combo")
-                    .selected_text(resolution_label(coord.settings.video.resolution))
+                    .selected_text(resolution_label(video.resolution))
                     .show_ui(ui, |ui| {
                         for opt in [
                             ResolutionOption::Native,
@@ -909,7 +933,7 @@ fn draw_video_quality_tab(
                         ] {
                             *changed |= ui
                                 .selectable_value(
-                                    &mut coord.settings.video.resolution,
+                                    &mut video.resolution,
                                     opt,
                                     resolution_label(opt),
                                 )
@@ -925,7 +949,7 @@ fn draw_video_quality_tab(
             "60 FPS is smooth for highlights; 120 FPS captures ultra-fast flicks",
             |ui| {
                 for fps in [120u32, 60, 30] {
-                    let active = coord.settings.video.fps == fps;
+                    let active = video.fps == fps;
                     let text = format!("{} FPS", fps);
                     let resp = ui.add(
                         egui::Button::new(
@@ -937,7 +961,7 @@ fn draw_video_quality_tab(
                         .fill(if active { ACCENT_CRIMSON } else { BG_RAISED }),
                     );
                     if resp.clicked() {
-                        coord.settings.video.fps = fps;
+                        video.fps = fps;
                         *changed = true;
                     }
                 }
@@ -948,14 +972,14 @@ fn draw_video_quality_tab(
             ui,
             "Auto-stretch 4:3 -> 16:9",
             "Removes side black bars when playing Valorant in True Stretched resolution",
-            &mut coord.settings.video.auto_stretch_16_9,
+            &mut video.auto_stretch_16_9,
         );
         divider(ui);
         *changed |= setting_toggle_row(
             ui,
             "Capture Mouse Cursor",
             "Show cursor in buy menus and lobby captures",
-            &mut coord.settings.video.capture_cursor,
+            &mut video.capture_cursor,
         );
     });
 
@@ -972,7 +996,7 @@ fn draw_video_quality_tab(
                     paint_icon(
                         ui.painter(),
                         ic_r,
-                        if state.show_advanced_encoder {
+                        if *show_advanced_encoder {
                             Icon::ChevronDown
                         } else {
                             Icon::ChevronRight
@@ -986,7 +1010,7 @@ fn draw_video_quality_tab(
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(coord.settings.video.codec.label())
+                            RichText::new(video.codec.label())
                                 .monospace()
                                 .size(12.0)
                                 .color(TEXT_MUTED),
@@ -996,10 +1020,10 @@ fn draw_video_quality_tab(
                 .response
                 .interact(Sense::click());
             if header_resp.clicked() {
-                state.show_advanced_encoder = !state.show_advanced_encoder;
+                *show_advanced_encoder = !*show_advanced_encoder;
             }
 
-            if state.show_advanced_encoder {
+            if *show_advanced_encoder {
                 ui.add_space(12.0);
                 divider(ui);
                 setting_row(
@@ -1008,7 +1032,7 @@ fn draw_video_quality_tab(
                     "NVENC H.264 or HEVC is recommended for fast playback and Discord sharing",
                     |ui| {
                         egui::ComboBox::from_id_salt("codec_combo")
-                            .selected_text(coord.settings.video.codec.label())
+                            .selected_text(video.codec.label())
                             .show_ui(ui, |ui| {
                                 for codec in [
                                     VideoCodec::NvencH264,
@@ -1018,7 +1042,7 @@ fn draw_video_quality_tab(
                                 ] {
                                     *changed |= ui
                                         .selectable_value(
-                                            &mut coord.settings.video.codec,
+                                            &mut video.codec,
                                             codec,
                                             codec.label(),
                                         )
@@ -1035,14 +1059,14 @@ fn draw_video_quality_tab(
                     |ui| {
                         *changed |= ui
                             .radio_value(
-                                &mut coord.settings.video.rate_control,
+                                &mut video.rate_control,
                                 RateControlMode::Cbr,
                                 "CBR",
                             )
                             .changed();
                         *changed |= ui
                             .radio_value(
-                                &mut coord.settings.video.rate_control,
+                                &mut video.rate_control,
                                 RateControlMode::Cqp,
                                 "CQP",
                             )
@@ -1056,12 +1080,12 @@ fn draw_video_quality_tab(
                     "p5 balances GPU speed and crispness",
                     |ui| {
                         egui::ComboBox::from_id_salt("nvenc_preset_combo")
-                            .selected_text(&coord.settings.video.nvenc_preset)
+                            .selected_text(&video.nvenc_preset)
                             .show_ui(ui, |ui| {
                                 for p in ["p3", "p4", "p5", "p6", "p7"] {
                                     *changed |= ui
                                         .selectable_value(
-                                            &mut coord.settings.video.nvenc_preset,
+                                            &mut video.nvenc_preset,
                                             p.to_string(),
                                             p,
                                         )
@@ -1071,9 +1095,9 @@ fn draw_video_quality_tab(
                     },
                 );
 
-                if coord.settings.video.quality_preset == QualityPreset::Custom {
+                if video.quality_preset == QualityPreset::Custom {
                     divider(ui);
-                    if coord.settings.video.rate_control == RateControlMode::Cqp {
+                    if video.rate_control == RateControlMode::Cqp {
                         setting_row(
                             ui,
                             "Custom CQP",
@@ -1081,7 +1105,7 @@ fn draw_video_quality_tab(
                             |ui| {
                                 *changed |= ui
                                     .add(egui::Slider::new(
-                                        &mut coord.settings.video.custom_cqp,
+                                        &mut video.custom_cqp,
                                         12..=34,
                                     ))
                                     .changed();
@@ -1095,7 +1119,7 @@ fn draw_video_quality_tab(
                             |ui| {
                                 *changed |= ui
                                     .add(egui::Slider::new(
-                                        &mut coord.settings.video.custom_bitrate_kbps,
+                                        &mut video.custom_bitrate_kbps,
                                         5_000..=100_000,
                                     ))
                                     .changed();
@@ -1111,9 +1135,28 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
     page_heading(
         ui,
         "Audio Tracks",
-        "Isolate Valorant audio from background music and record your mic separately",
+        "Isolate game audio from background music and record your mic separately",
     );
+    let mut refresh_caps = false;
+    draw_audio_settings_sections(
+        ui,
+        &mut coord.settings.audio,
+        &coord.capabilities,
+        &mut refresh_caps,
+        changed,
+    );
+    if refresh_caps {
+        coord.refresh_capabilities();
+    }
+}
 
+fn draw_audio_settings_sections(
+    ui: &mut Ui,
+    audio: &mut AudioSettings,
+    capabilities: &SystemCapabilities,
+    refresh_caps: &mut bool,
+    changed: &mut bool,
+) {
     section_card(ui, "Audio Capture Mode", |ui| {
         let modes = [
             (
@@ -1136,10 +1179,10 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
             if idx > 0 {
                 ui.add_space(8.0);
             }
-            let active = coord.settings.audio.capture_mode == mode;
+            let active = audio.capture_mode == mode;
             if mode_radio_card(ui, active, title, desc).clicked() {
-                coord.settings.audio.capture_mode = mode;
-                coord.settings.audio.capture_game_audio_only = mode != AudioCaptureMode::AllDesktop;
+                audio.capture_mode = mode;
+                audio.capture_game_audio_only = mode != AudioCaptureMode::AllDesktop;
                 *changed = true;
             }
         }
@@ -1150,25 +1193,22 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
             ui,
             "Record Microphone (Separate Track)",
             "Saves microphone audio to its own AAC track alongside the combined mix",
-            &mut coord.settings.audio.record_microphone,
+            &mut audio.record_microphone,
         );
 
-        if coord.settings.audio.record_microphone {
+        if audio.record_microphone {
             divider(ui);
             setting_row(ui, "Microphone Device", "Select input device", |ui| {
                 if icon_square_button(ui, Icon::Refresh, TEXT_SECONDARY, "Refresh audio devices")
                     .clicked()
                 {
-                    coord.refresh_capabilities();
+                    *refresh_caps = true;
                 }
-                let current_name = coord
-                    .settings
-                    .audio
+                let current_name = audio
                     .mic_device_id
                     .as_ref()
                     .and_then(|id| {
-                        coord
-                            .capabilities
+                        capabilities
                             .mic_devices
                             .iter()
                             .find(|d| &d.id == id)
@@ -1182,19 +1222,19 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                     .show_ui(ui, |ui| {
                         if ui
                             .selectable_label(
-                                coord.settings.audio.mic_device_id.is_none(),
+                                audio.mic_device_id.is_none(),
                                 "System Default",
                             )
                             .clicked()
                         {
-                            coord.settings.audio.mic_device_id = None;
+                            audio.mic_device_id = None;
                             *changed = true;
                         }
-                        for dev in &coord.capabilities.mic_devices {
-                            let is_sel = coord.settings.audio.mic_device_id.as_deref()
+                        for dev in &capabilities.mic_devices {
+                            let is_sel = audio.mic_device_id.as_deref()
                                 == Some(dev.id.as_str());
                             if ui.selectable_label(is_sel, &dev.name).clicked() {
-                                coord.settings.audio.mic_device_id = Some(dev.id.clone());
+                                audio.mic_device_id = Some(dev.id.clone());
                                 *changed = true;
                             }
                         }
@@ -1204,7 +1244,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
             setting_row(
                 ui,
                 "Mic Noise Filter",
-                coord.settings.audio.mic_filter_mode.description(),
+                audio.mic_filter_mode.description(),
                 |ui| {
                     let modes = [
                         MicFilterMode::CleanVoice,
@@ -1215,13 +1255,13 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                     ];
                     egui::ComboBox::from_id_salt("mic_filter_mode_combo")
                         .width(240.0)
-                        .selected_text(coord.settings.audio.mic_filter_mode.label())
+                        .selected_text(audio.mic_filter_mode.label())
                         .show_ui(ui, |ui| {
                             for mode in modes {
-                                let is_sel = coord.settings.audio.mic_filter_mode == mode;
+                                let is_sel = audio.mic_filter_mode == mode;
                                 if ui.selectable_label(is_sel, mode.label()).clicked() {
-                                    coord.settings.audio.mic_filter_mode = mode;
-                                    coord.settings.audio.mic_noise_suppression =
+                                    audio.mic_filter_mode = mode;
+                                    audio.mic_noise_suppression =
                                         mode != MicFilterMode::Off;
                                     *changed = true;
                                 }
@@ -1229,7 +1269,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                         });
                 },
             );
-            if coord.settings.audio.mic_filter_mode != MicFilterMode::Off {
+            if audio.mic_filter_mode != MicFilterMode::Off {
                 divider(ui);
                 setting_row(
                     ui,
@@ -1239,7 +1279,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                         *changed |= ui
                             .add(
                                 egui::Slider::new(
-                                    &mut coord.settings.audio.mic_gate_threshold_db,
+                                    &mut audio.mic_gate_threshold_db,
                                     -60..=-18,
                                 )
                                 .suffix(" dB"),
@@ -1248,7 +1288,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
                     },
                 );
                 divider(ui);
-                let mf = &coord.capabilities.mic_filters;
+                let mf = &capabilities.mic_filters;
                 let (status_label, status_color, status_desc) = if mf.nvafx_available {
                     (
                         "RTX AI + RNNoise Ready",
@@ -1289,7 +1329,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
         setting_row(ui, "Game Volume", "Default is 100%", |ui| {
             *changed |= ui
                 .add(
-                    egui::Slider::new(&mut coord.settings.audio.game_volume_pct, 0..=150)
+                    egui::Slider::new(&mut audio.game_volume_pct, 0..=150)
                         .suffix("%"),
                 )
                 .changed();
@@ -1298,7 +1338,7 @@ fn draw_audio_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
         setting_row(ui, "Microphone Volume", "Adjust voice recording gain", |ui| {
             *changed |= ui
                 .add(
-                    egui::Slider::new(&mut coord.settings.audio.mic_volume_pct, 0..=150)
+                    egui::Slider::new(&mut audio.mic_volume_pct, 0..=150)
                         .suffix("%"),
                 )
                 .changed();

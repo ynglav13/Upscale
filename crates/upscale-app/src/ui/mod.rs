@@ -356,10 +356,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Full Per-Game Profiles with Live Global Sync & Emblems: every game (including Valorant) now has its own emblem artwork and full Capture/Video/Audio profile editor; profiles set to 'Use Global Settings' sync instantaneously whenever you edit Global settings",
-                "Valorant Live Tracker Master Toggle: turn off Valorant Tracker completely from Valorant's profile or Settings -> Storage & Keys (hides the Tracker tab and disables all tracker overlays)",
-                "Cleaner Top Bar: added a 1-click Auto-Record On/Off button right next to the red Record button, and replaced the encoder pill with a live Idle / Ready / Recording status indicator",
-                "Sidebar Layout Polish: widened the Library sidebar (348px) and moved score/status badges to row 3 so long video titles display cleanly without clipping or overlapping icons",
+                "Global-Identical Game Profile Editor: clicking Configure on any game now opens the full Capture, Video & NVENC, and Audio settings view (identical to Global Settings) with live Global sync and 1-click Reset to Global",
+                "Real Official Game Logos: game profiles now fetch and cache official Steam & publisher game artwork on disk instead of synthetic placeholder icons",
+                "Native Auto-Record Toggle Switch: replaced the Top Bar Auto pill with a clean native toggle switch right beside the Record button",
+                "Valorant Live Tracker Toggle & Sidebar Polish: disable Valorant Tracker completely from Valorant's profile, and enjoy wider 348px Library cards without title clipping",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
