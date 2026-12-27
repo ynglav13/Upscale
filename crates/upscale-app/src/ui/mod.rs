@@ -504,9 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Ready or Not Officer Down Fix: detects local player death/incapacitation reliably via CharacterHealth.HealthStatus (Downed/Incapacitated/Dead), PlayerState, and SpectatorPawn transition (UPSCALE_RON_BRIDGE_V5)",
-                "Accurate Riot Games Detection: verifies actual game executables from Riot Client product_settings.yaml so League of Legends no longer shows as Installed when not present",
-                "Library Multi-Select Cancel: added a Cancel button (and Esc shortcut) directly on the multi-select bar to exit selection mode cleanly",
+                "No More Recording YouTube/Browser Tabs: blocked browsers, Discord, media players, and launchers from matching game title keywords (e.g. watching Minecraft or Valorant on YouTube will never trigger Auto-Record)",
+                "Ready or Not Officer Down Fix: detects local player death/incapacitation reliably via CharacterHealth.HealthStatus, PlayerState, and SpectatorPawn transition (UPSCALE_RON_BRIDGE_V5)",
+                "Accurate Riot Games Detection & Multi-Select Cancel: verifies actual Riot executables from product_settings.yaml (fixes LoL false positive) and adds a Cancel button + Esc shortcut to Library multi-select",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

@@ -85,6 +85,15 @@ pub fn find_window_for_profile(
         {
             return true;
         }
+        if app_config::is_non_game_process(&w.exe_name) {
+            return false;
+        }
+        let allow_title_fallback = exe_names.is_empty()
+            || w.exe_name.eq_ignore_ascii_case("javaw.exe")
+            || w.exe_name.eq_ignore_ascii_case("java.exe");
+        if !allow_title_fallback {
+            return false;
+        }
         let lower_title = w.title.to_ascii_lowercase();
         title_keywords
             .iter()

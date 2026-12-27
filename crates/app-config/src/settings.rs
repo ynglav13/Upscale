@@ -430,11 +430,63 @@ impl GameProfile {
         {
             return true;
         }
+        if is_non_game_process(exe_name) {
+            return false;
+        }
+        // Only fall back to window-title matching when the profile has no exe_names
+        // or the process is a shared runtime (e.g. javaw.exe / java.exe for Minecraft).
+        let allow_title_fallback = self.exe_names.is_empty()
+            || exe_name.eq_ignore_ascii_case("javaw.exe")
+            || exe_name.eq_ignore_ascii_case("java.exe");
+        if !allow_title_fallback {
+            return false;
+        }
         let lower_title = title.to_ascii_lowercase();
         self.title_keywords
             .iter()
             .any(|kw| !kw.is_empty() && lower_title.contains(&kw.to_ascii_lowercase()))
     }
+}
+
+/// Processes that must never be auto-recorded via window-title keyword matching
+/// (browsers watching YouTube/Twitch, chat apps, media players, game launchers, editors).
+pub fn is_non_game_process(exe_name: &str) -> bool {
+    const EXCLUDED: &[&str] = &[
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "opera_gx.exe",
+        "vivaldi.exe",
+        "arc.exe",
+        "zen.exe",
+        "coccoc.exe",
+        "browser.exe",
+        "waterfox.exe",
+        "librewolf.exe",
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe",
+        "vlc.exe",
+        "mpv.exe",
+        "potplayermini64.exe",
+        "potplayermini.exe",
+        "wmplayer.exe",
+        "video.ui.exe",
+        "explorer.exe",
+        "upscale.exe",
+        "obs64.exe",
+        "steam.exe",
+        "steamwebhelper.exe",
+        "epicgameslauncher.exe",
+        "riotclientux.exe",
+        "riotclientservices.exe",
+        "code.exe",
+        "telegram.exe",
+        "zalo.exe",
+    ];
+    EXCLUDED.iter().any(|e| exe_name.eq_ignore_ascii_case(e))
 }
 
 pub fn default_game_profiles() -> Vec<GameProfile> {
@@ -759,5 +811,18 @@ manual_toggle_key = "F10"
         assert!(parsed.tracker_auto_show);
         assert!(parsed.tracker_hold_tab);
         assert_eq!(parsed.hotkeys.toggle_tracker_key, "Alt+T");
+    }
+
+    #[test]
+    fn browser_youtube_never_matches_game_profile() {
+        let profiles = default_game_profiles();
+        let mc = profiles.iter().find(|p| p.id == "minecraft").unwrap();
+        let val = profiles.iter().find(|p| p.id == "valorant").unwrap();
+        assert!(!mc.matches_window("chrome.exe", "Minecraft 100 Days - YouTube - Google Chrome"));
+        assert!(!mc.matches_window("msedge.exe", "Minecraft Survival - YouTube - Microsoft Edge"));
+        assert!(!val.matches_window("chrome.exe", "VALORANT Highlights - YouTube"));
+        assert!(mc.matches_window("javaw.exe", "Minecraft* 1.21.4"));
+        assert!(mc.matches_window("Minecraft.Windows.exe", "Minecraft"));
+        assert!(val.matches_window("VALORANT-Win64-Shipping.exe", "VALORANT  "));
     }
 }

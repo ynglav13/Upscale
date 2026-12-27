@@ -5,7 +5,7 @@ pub use db::{ClipRecord, Database, HighlightEventRecord, HighlightKind, MatchRec
 pub use settings::{
     AppSettings, AudioCaptureMode, AudioSettings, CaptureMode, EnabledGameModes, GameProfile,
     HotkeySettings, MicFilterMode, QualityPreset, RateControlMode, ResolutionOption,
-    StorageSettings, VideoCodec, VideoSettings, default_game_profiles,
+    StorageSettings, VideoCodec, VideoSettings, default_game_profiles, is_non_game_process,
 };
 
 use std::path::PathBuf;
