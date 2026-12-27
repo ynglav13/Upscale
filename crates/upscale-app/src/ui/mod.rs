@@ -504,9 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
+                "Ready or Not Evidence Detection Fix: fixed UE5 EvidenceComponent (EEvidenceActorState::Collected = 1), CollectedEvidenceActor bag detection, and local player collection grace window so bagging weapons and evidence bookmarks reliably in both Solo and Co-op",
                 "Valorant & LoL Auto-Detection Fix: detects Riot Games installs anywhere on your PC via Riot Client Metadata (%PROGRAMDATA%\\Riot Games\\Metadata) and %LOCALAPPDATA%\\VALORANT\\Saved",
-                "Crisp Studio Toast Overlay: redesigned in-game notifications with a solid Studio Graphite card, single status dot, larger Semibold typography, and gamma-boosted text compositing",
-                "Studio Graphite Redesign: pure neutral darkroom surface ramp, strict 4px spacing grid, narrower Library sidebar for a larger video player, uncluttered Top Bar, and clean Sentence-case Settings sections",
+                "Studio Graphite Redesign & Crisp Toast Overlay: pure neutral darkroom UI, strict 4px spacing grid, narrower Library sidebar, Sentence-case Settings, and razor-sharp gamma-boosted Toast notifications",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
