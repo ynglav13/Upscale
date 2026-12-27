@@ -10,7 +10,7 @@ const UE4SS_RELEASE_API: &str =
     "https://api.github.com/repos/UE4SS-RE/RE-UE4SS/releases/tags/experimental-latest";
 
 /// Version marker embedded inside `main.lua` so Upscale can upgrade the Lua script automatically.
-const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V4";
+const BRIDGE_SCRIPT_VERSION: &str = "-- UPSCALE_RON_BRIDGE_V5";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RonBridgeStatus {
@@ -410,6 +410,8 @@ local last_comp_evidence_time = 0
 local last_scoring_evidence = -1
 local last_scoring_objectives = -1
 local mission_ticks = 0
+local had_live_pawn = false
+local last_live_pawn = nil
 
 local function reset_mission_counters(map_key)
     current_map_key = map_key
@@ -431,6 +433,8 @@ local function reset_mission_counters(map_key)
     last_scoring_evidence = -1
     last_scoring_objectives = -1
     mission_ticks = 0
+    had_live_pawn = false
+    last_live_pawn = nil
 end
 
 local function escape_json(s)
@@ -1087,11 +1091,75 @@ local function poll_on_game_thread()
             end)
         end
 
-        -- 5. Local Player Down
-        if my_pawn and my_pawn:IsValid() then
+        -- 5. Local Player Down (Officer Down)
+        -- Handles all UE5 Ready or Not death/incapacitation states including immediate SpectatorPawn switch.
+        local function is_pawn_spectator(p)
+            if not p or not p:IsValid() then return false end
+            local spec = false
             pcall(function()
-                if my_pawn:IsDeadOrUnconscious() == true or my_pawn:IsDead() == true then
-                    player_dead = true
+                local fn = p:GetFullName()
+                if fn and fn:lower():find("spectator", 1, true) then
+                    spec = true
+                end
+            end)
+            return spec
+        end
+
+        local function is_char_down(ch)
+            if not ch or not ch:IsValid() or is_cdo(ch) then return false end
+            local down = false
+            pcall(function()
+                if ch:IsDeadOrUnconscious() == true
+                    or ch:IsDeadNotUnconscious() == true
+                    or ch:IsIncapacitated() == true
+                    or ch:IsDead() == true
+                then
+                    down = true
+                end
+            end)
+            if not down then
+                pcall(function()
+                    local hc = ch.CharacterHealth
+                    if hc and hc:IsValid() then
+                        local hs = tonumber(hc.HealthStatus)
+                        -- EPlayerHealthStatus: 0=Healthy, 1=Injured, 2=Downed, 3=Incapacitated, 4=Dead
+                        if hs and (hs == 2 or hs == 3 or hs == 4) then
+                            down = true
+                        end
+                    end
+                end)
+            end
+            return down
+        end
+
+        local pawn_is_spec = is_pawn_spectator(my_pawn)
+        if my_pawn and my_pawn:IsValid() and not pawn_is_spec then
+            if is_char_down(my_pawn) then
+                player_dead = true
+            else
+                had_live_pawn = true
+                last_live_pawn = my_pawn
+            end
+        elseif had_live_pawn and not mission_ended then
+            -- Pawn became nil or SpectatorPawn after playing alive in the mission
+            if pawn_is_spec then
+                player_dead = true
+            elseif last_live_pawn and last_live_pawn:IsValid() and is_char_down(last_live_pawn) then
+                player_dead = true
+            end
+        end
+
+        if not player_dead and pc and pc:IsValid() then
+            pcall(function()
+                local ps = pc.PlayerState
+                if ps and ps:IsValid() and not is_cdo(ps) then
+                    if ps.bDeadToPointDamage == true then
+                        player_dead = true
+                    elseif tonumber(ps.Incapacitations) and tonumber(ps.Incapacitations) > 0 then
+                        player_dead = true
+                    elseif had_live_pawn and not mission_ended and ps.bIsSpectator == true then
+                        player_dead = true
+                    end
                 end
             end)
         end
@@ -1116,7 +1184,7 @@ local function schedule_next()
     end
 end
 
-print("[UpscaleBridge] Ready or Not telemetry bridge v3 loaded\n")
+print("[UpscaleBridge] Ready or Not telemetry bridge v5 loaded\n")
 schedule_next()
 "#,
         version = BRIDGE_SCRIPT_VERSION,
