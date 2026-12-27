@@ -250,7 +250,22 @@ impl eframe::App for UpscaleApp {
                 UpdateState::Checking | UpdateState::Available(_) | UpdateState::Downloading
             )
         {
-            draw_whats_new_modal(ui, &mut self.coord, &mut self.show_whats_new);
+            if !self.coord.settings.onboarding_completed {
+                draw_quick_setup_modal(ui, &mut self.coord, &mut self.show_whats_new);
+            } else {
+                draw_whats_new_modal(ui, &mut self.coord, &mut self.show_whats_new);
+            }
+        } else if !self.coord.settings.onboarding_completed
+            && !matches!(
+                self.coord.update_state,
+                UpdateState::Checking | UpdateState::Available(_) | UpdateState::Downloading
+            )
+        {
+            draw_quick_setup_modal(ui, &mut self.coord, &mut self.show_whats_new);
+        }
+
+        if self.active_tab != AppTab::Settings && self.settings_ui.mic_tester.is_running() {
+            self.settings_ui.mic_tester.stop();
         }
     }
 
@@ -338,6 +353,138 @@ fn render_main_layout(
     }
 }
 
+fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
+    let mut finish = false;
+    egui::Window::new("Quick Setup")
+        .id(egui::Id::unique("quick_setup_modal"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .fixed_size(egui::vec2(480.0, 0.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                .corner_radius(egui::CornerRadius::same(RADIUS_CARD))
+                .inner_margin(24.0),
+        )
+        .show(ui.ctx(), |ui| {
+            ui.label(
+                egui::RichText::new("Welcome to Upscale")
+                    .font(font_semibold(18.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Pick your preferred recording setup — you can change anything anytime in Settings.")
+                    .size(12.5)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.add_space(16.0);
+
+            ui.label(
+                egui::RichText::new("Capture Mode")
+                    .font(font_semibold(13.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label) in [
+                    (app_config::CaptureMode::FullMatch, "Full Match"),
+                    (app_config::CaptureMode::HighlightsOnly, "Highlights Only"),
+                    (app_config::CaptureMode::InstantReplay, "Instant Replay"),
+                    (app_config::CaptureMode::Manual, "Manual Only"),
+                ] {
+                    ui.selectable_value(&mut coord.settings.capture_mode, mode, label);
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new("Video Quality & Frame Rate")
+                    .font(font_semibold(13.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for (res, label) in [
+                    (app_config::ResolutionOption::Native, "Native"),
+                    (app_config::ResolutionOption::P1440, "1440p"),
+                    (app_config::ResolutionOption::P1080, "1080p"),
+                    (app_config::ResolutionOption::P720, "720p"),
+                ] {
+                    ui.selectable_value(&mut coord.settings.video.resolution, res, label);
+                }
+                ui.add_space(12.0);
+                for fps in [120u32, 60, 30] {
+                    ui.selectable_value(&mut coord.settings.video.fps, fps, format!("{} FPS", fps));
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new("Audio Capture")
+                    .font(font_semibold(13.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (mode, label) in [
+                    (app_config::AudioCaptureMode::GameOnly, "Game Only"),
+                    (app_config::AudioCaptureMode::GameAndDiscord, "Game + Discord"),
+                    (app_config::AudioCaptureMode::AllDesktop, "All Desktop"),
+                ] {
+                    if ui
+                        .selectable_value(&mut coord.settings.audio.capture_mode, mode, label)
+                        .changed()
+                    {
+                        coord.settings.audio.capture_game_audio_only =
+                            mode != app_config::AudioCaptureMode::AllDesktop;
+                    }
+                }
+            });
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Record Microphone")
+                        .font(font_semibold(13.0))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    widgets::toggle_switch(ui, &mut coord.settings.audio.record_microphone);
+                });
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Auto-Record Installed Games")
+                        .font(font_semibold(13.0))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    widgets::toggle_switch(ui, &mut coord.settings.auto_record_enabled);
+                });
+            });
+
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary_button(ui, None, "Finish & Start").clicked() {
+                        finish = true;
+                    }
+                });
+            });
+        });
+
+    if finish {
+        coord.settings.onboarding_completed = true;
+        coord.settings.last_seen_version = APP_VERSION.to_string();
+        *show_whats_new = false;
+        let _ = coord.settings.save();
+    }
+}
+
 fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
     let mut open = true;
     let mut close_clicked = false;
@@ -357,10 +504,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Game-Aware Timeline & Editable Bookmarks: filter pills, colors, and icons now adapt automatically per game (Ready or Not: Suspect Down / Arrested / Evidence / Objectives / Officer Down; LoL & Dota 2: Multi / Objectives / Kills / Deaths); hover chips for full details or double-click any bookmark to rename it",
-                "Smart Game Library & Real .exe Icons: installed Steam/Riot/Epic games are auto-detected and sorted to the top of Settings -> Games with an Installed badge, and custom games extract their real Windows .exe icon automatically",
-                "Dota 2 Live GSI Integration: auto-installs Valve GSI config to track Hero, K/D/A, Double/Triple/Ultra/Rampage streaks, Aegis Secured, and Win/Loss on the timeline",
-                "1-Click Copy File (Ctrl+V) & Disk Space Guard: copy any match or clip file straight to the Windows clipboard for instant pasting into Discord/Zalo/Messenger, while Disk Space Guard safely stops recording if free space drops below 2 GB",
+                "Manual Screen Recording: toggle the Monitor button right next to Record (or in Auto Capture) to record your entire desktop screen with 1 click",
+                "Live Microphone Voice Test: test your microphone directly inside Settings -> Audio Tracks with a live dB meter and real-time voice monitor",
+                "Cleaner Settings & Installed Games Only: moved Valorant Game Modes into Valorant's profile, filtered Game Profiles to installed games only (fixed Minecraft false positive), removed Filter Engine Status, FFmpeg Clipper, and About tab, and added a First-Run Quick Setup wizard for new users",
+                "Crisper Fonts, Cleaner Top Bar & Ready or Not RPC: enabled 4x MSAA + Segoe UI Variable integer sizing, removed the idle Ready pill from the Top Bar, and fixed Ready or Not Discord RPC to show both the game name and mission map",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

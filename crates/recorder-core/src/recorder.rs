@@ -128,6 +128,7 @@ impl RecorderEngine {
         settings: &AppSettings,
         prefer_valorant: bool,
         fallback_window: Option<&CapturableWindow>,
+        force_display: bool,
     ) -> Result<(
         String,
         String,
@@ -136,7 +137,9 @@ impl RecorderEngine {
     )> {
         let session_tag = Utc::now().timestamp_millis();
 
-        let target_window = if prefer_valorant {
+        let target_window = if force_display {
+            None
+        } else if prefer_valorant {
             find_valorant_window().or_else(|| fallback_window.cloned())
         } else {
             fallback_window.cloned().or_else(find_valorant_window)
@@ -396,12 +399,31 @@ impl RecorderEngine {
         Ok((capture_source_label, encoder_id, video_encoder, audio_encoders))
     }
 
+    pub fn start_screen_recording(
+        &mut self,
+        settings: &AppSettings,
+        output_path: &Path,
+    ) -> Result<RecordingSessionInfo> {
+        self.start_recording_inner(settings, output_path, false, None, true)
+    }
+
     pub fn start_recording(
         &mut self,
         settings: &AppSettings,
         output_path: &Path,
         prefer_valorant: bool,
         fallback_window: Option<&CapturableWindow>,
+    ) -> Result<RecordingSessionInfo> {
+        self.start_recording_inner(settings, output_path, prefer_valorant, fallback_window, false)
+    }
+
+    fn start_recording_inner(
+        &mut self,
+        settings: &AppSettings,
+        output_path: &Path,
+        prefer_valorant: bool,
+        fallback_window: Option<&CapturableWindow>,
+        force_display: bool,
     ) -> Result<RecordingSessionInfo> {
         if self.is_recording() {
             return Err(anyhow!("Phien quay dang hoat dong"));
@@ -411,7 +433,12 @@ impl RecorderEngine {
         }
 
         let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
-            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window)?;
+            self.setup_capture_scene_and_encoders(
+                settings,
+                prefer_valorant,
+                fallback_window,
+                force_display,
+            )?;
 
         log::info!("recorder[8/8]: building & starting ffmpeg_muxer ({})", output_path.display());
         let caps = self.context.capabilities()?;
@@ -462,7 +489,7 @@ impl RecorderEngine {
         std::fs::create_dir_all(output_dir)?;
 
         let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
-            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window)?;
+            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window, false)?;
 
         let caps = self.context.capabilities()?;
         let replay_type = caps

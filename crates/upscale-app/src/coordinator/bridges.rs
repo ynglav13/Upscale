@@ -49,6 +49,46 @@ impl Coordinator {
             self.stop_active_recording(None)?;
             self.recording_game_name = None;
             Ok(false)
+        } else if self.settings.manual_capture_screen {
+            let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+            let file_name = format!("screen_{}.mkv", stamp);
+            let out_path = self
+                .settings
+                .storage
+                .recordings_dir
+                .join("Screen")
+                .join(file_name);
+            let session = rec.start_screen_recording(&self.settings, &out_path)?;
+            let db_id = self.db.insert_match(&MatchRecord {
+                id: 0,
+                match_id: format!("screen-{}", stamp),
+                game_id: "screen".to_string(),
+                game_name: "Screen".to_string(),
+                map_name: "Screen Recording".to_string(),
+                game_mode: "Screen".to_string(),
+                agent_name: "Desktop".to_string(),
+                score_display: String::new(),
+                won: None,
+                kills: 0,
+                deaths: 0,
+                assists: 0,
+                video_path: out_path.to_string_lossy().to_string(),
+                started_at_ms: session.started_at_epoch_ms,
+                duration_ms: 0,
+                file_size_bytes: 0,
+                starred: false,
+                is_manual: true,
+            })?;
+            self.active_match_db_id = Some(db_id);
+            self.recording_game_name = Some("Screen".to_string());
+            self.refresh_library();
+            self.sync_discord_rpc_now();
+            self.show_toast(
+                ToastKind::RecordingStarted,
+                "Recording Screen",
+                format!("Capturing full display · {}", self.settings.hotkeys.manual_toggle_key),
+            );
+            Ok(true)
         } else {
             // Smart target selection: detected game (e.g. Ready or Not) -> foreground game window -> Valorant/monitor
             let (game_id, game_name, prefer_val, target_win) =

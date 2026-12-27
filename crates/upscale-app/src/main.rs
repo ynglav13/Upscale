@@ -8,6 +8,7 @@ mod cs2_gsi;
 mod dota2_gsi;
 mod discord_rpc;
 mod lol_bridge;
+mod mic_test;
 mod player_view;
 mod ron_bridge;
 mod share;
@@ -263,6 +264,7 @@ fn main() -> Result<()> {
             .with_icon(build_window_icon())
             .with_inner_size([1240.0, 760.0])
             .with_min_inner_size([960.0, 600.0]),
+        multisampling: 4,
         ..Default::default()
     };
 

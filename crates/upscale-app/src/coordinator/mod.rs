@@ -292,6 +292,9 @@ impl Coordinator {
             coord.reload_hotkeys();
             coord.check_for_updates_async();
             coord.sync_discord_rpc_now();
+            if coord.ffmpeg_path.is_none() {
+                coord.start_ffmpeg_download();
+            }
         }
         Ok(coord)
     }

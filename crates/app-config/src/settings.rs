@@ -559,6 +559,10 @@ pub struct AppSettings {
     pub update_manifest_url: String,
     #[serde(default)]
     pub last_seen_version: String,
+    #[serde(default = "default_true")]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub manual_capture_screen: bool,
     pub video: VideoSettings,
     pub audio: AudioSettings,
     pub modes: EnabledGameModes,
@@ -585,6 +589,8 @@ impl Default for AppSettings {
             game_profiles: default_game_profiles(),
             update_manifest_url: String::new(),
             last_seen_version: String::new(),
+            onboarding_completed: false,
+            manual_capture_screen: false,
             video: VideoSettings::default(),
             audio: AudioSettings::default(),
             modes: EnabledGameModes::default(),

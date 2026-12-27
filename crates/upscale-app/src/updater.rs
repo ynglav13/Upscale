@@ -34,6 +34,7 @@ pub enum UpdateState {
     UpToDate,
     Available(UpdateManifest),
     Downloading,
+    #[allow(dead_code)]
     Error(String),
 }
 

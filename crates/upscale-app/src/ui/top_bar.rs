@@ -1,18 +1,16 @@
 use crate::coordinator::{Coordinator, format_ms};
 use crate::theme::{
     ACCENT_CRIMSON, BG_CARD, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD,
-    RADIUS_CONTROL, SEMANTIC_POS, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-    font_semibold,
+    RADIUS_CONTROL, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::AppTab;
 use crate::ui::icons::{Icon, paint_icon};
 use crate::ui::widgets::{
-    danger_stop_button, keycap, primary_button, status_pill, toggle_switch,
+    danger_stop_button, icon_square_button, keycap, primary_button, status_pill, toggle_switch,
 };
 use crate::updater::APP_VERSION;
 use chrono::Utc;
 use egui::{CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
-use riot_detector::SessionLoopState;
 
 pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTab) {
     let avail_w = ui.available_width();
@@ -60,49 +58,6 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     false,
                 );
 
-                ui.add_space(12.0);
-                let (sep_rect, _) = ui.allocate_exact_size(vec2(1.0, 20.0), Sense::hover());
-                ui.painter().rect_filled(sep_rect, 0.0, HAIRLINE);
-                ui.add_space(12.0);
-
-                let (status_color, status_label) =
-                    if let Some((ref gid, ref gname, _)) = coord.active_game {
-                        let col = if coord.is_recording() {
-                            SIGNAL_REC
-                        } else {
-                            SEMANTIC_POS
-                        };
-                        let label = if gid == "ready_or_not"
-                            && let Some(ref ron) = coord.ron_live_state
-                        {
-                            if ron.phase == "mission" && !ron.map_name.is_empty() {
-                                format!("RoN · {}", ron.map_name)
-                            } else if ron.phase == "lobby" {
-                                "RoN · Police Station".to_string()
-                            } else {
-                                gname.clone()
-                            }
-                        } else {
-                            gname.clone()
-                        };
-                        (col, label)
-                    } else {
-                        let col = match coord.riot_state {
-                            SessionLoopState::InGame => SIGNAL_REC,
-                            SessionLoopState::Pregame => PIN_GOLD,
-                            SessionLoopState::Menus | SessionLoopState::ClientIdle => SEMANTIC_POS,
-                            SessionLoopState::Offline => TEXT_MUTED,
-                        };
-                        (col, coord.riot_status_text.clone())
-                    };
-                status_pill(
-                    ui,
-                    Some(status_color),
-                    BG_CARD,
-                    TEXT_SECONDARY,
-                    &status_label,
-                );
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if coord.is_recording() {
                         if danger_stop_button(ui, "Stop").clicked()
@@ -110,13 +65,38 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         {
                             coord.banner_message = Some(format!("Stop error: {}", err));
                         }
-                    } else if primary_button(ui, Some(Icon::RecordDot), "Record").clicked()
-                        && let Err(err) = coord.toggle_manual_recording()
-                    {
-                        coord.banner_message = Some(format!("Record error: {}", err));
+                    } else {
+                        let rec_label = if coord.settings.manual_capture_screen {
+                            "Record Screen"
+                        } else {
+                            "Record"
+                        };
+                        if primary_button(ui, Some(Icon::RecordDot), rec_label).clicked()
+                            && let Err(err) = coord.toggle_manual_recording()
+                        {
+                            coord.banner_message = Some(format!("Record error: {}", err));
+                        }
+                        ui.add_space(6.0);
+                        let screen_on = coord.settings.manual_capture_screen;
+                        let screen_tip = if screen_on {
+                            "Manual mode: Full Screen · Click to switch to Active Game / Window"
+                        } else {
+                            "Manual mode: Active Game / Window · Click to record Full Screen"
+                        };
+                        if icon_square_button(
+                            ui,
+                            Icon::Monitor,
+                            if screen_on { ACCENT_CRIMSON } else { TEXT_SECONDARY },
+                            screen_tip,
+                        )
+                        .clicked()
+                        {
+                            coord.settings.manual_capture_screen = !screen_on;
+                            let _ = coord.settings.save();
+                        }
                     }
 
-                    // Clean Settings-style Auto-Record toggle switch right next to the red Record button
+                    // Clean Settings-style Auto-Record toggle switch right next to the Record controls
                     ui.add_space(10.0);
                     let tip = if coord.settings.auto_record_enabled {
                         "Auto-Record is ON · Toggle to pause automatic recording"
