@@ -365,7 +365,7 @@ fn draw_games_tab(
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                let (emblem_r, _) = ui.allocate_exact_size(vec2(56.0, 32.0), Sense::hover());
+                let (emblem_r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
                 paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile.id, &profile.name);
 
                 ui.vertical(|ui| {
@@ -539,7 +539,7 @@ fn draw_game_profile_editor(
             state.expanded_game_id = None;
             return;
         }
-        let (emblem_r, _) = ui.allocate_exact_size(vec2(56.0, 32.0), Sense::hover());
+        let (emblem_r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
         paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile_id, &profile_name);
 
         ui.vertical(|ui| {
@@ -581,7 +581,7 @@ fn draw_game_profile_editor(
                 *changed = true;
             }
             ui.label(
-                RichText::new("Auto")
+                RichText::new("Auto Record")
                     .font(font_semibold(12.0))
                     .color(if auto_rec { TEXT_PRIMARY } else { TEXT_MUTED }),
             );
@@ -614,6 +614,7 @@ fn draw_game_profile_editor(
             &mut use_global,
         ) {
             let p = &mut coord.settings.game_profiles[profile_idx];
+            p.use_global_settings = use_global;
             if use_global {
                 p.reset_to_global();
             } else {

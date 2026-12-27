@@ -390,6 +390,7 @@ impl GameProfile {
 
     /// Seeds custom profile fields from current Global settings when switching to Custom mode.
     pub fn ensure_custom_seeded(&mut self, global_capture: CaptureMode, global_video: &VideoSettings, global_audio: &AudioSettings) {
+        self.use_global_settings = false;
         if self.capture_mode_override.is_none() {
             self.capture_mode_override = Some(global_capture);
         }

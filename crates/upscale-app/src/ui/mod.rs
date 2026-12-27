@@ -356,10 +356,10 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "Global-Identical Game Profile Editor: clicking Configure on any game now opens the full Capture, Video & NVENC, and Audio settings view (identical to Global Settings) with live Global sync and 1-click Reset to Global",
-                "Real Official Game Logos: game profiles now fetch and cache official Steam & publisher game artwork on disk instead of synthetic placeholder icons",
-                "Native Auto-Record Toggle Switch: replaced the Top Bar Auto pill with a clean native toggle switch right beside the Record button",
-                "Valorant Live Tracker Toggle & Sidebar Polish: disable Valorant Tracker completely from Valorant's profile, and enjoy wider 348px Library cards without title clipping",
+                "Fixed Per-Game Custom Profile Toggle: turning off 'Use Global Settings' inside any game's Configure page now persists immediately so you can customize Capture, Video & NVENC, and Audio per game",
+                "Real Square Game Icons: replaced wide banners with official square 1:1 game icons (fetched from Steam apphub icons / local Steam librarycache and official publisher icons)",
+                "Cleaner Top Bar: renamed 'Auto' to 'Auto Record' next to the Record button and removed the duplicate Ready status pill so only one live status badge is shown",
+                "Global-Identical Game Profile Editor & Valorant Tracker Toggle: configure every game with the full Global Settings UI or reset to Global in 1 click",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
