@@ -1,7 +1,8 @@
 use crate::coordinator::{Coordinator, format_ms};
 use crate::theme::{
-    ACCENT_CRIMSON, BG_CARD, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, PIN_GOLD,
-    RADIUS_CONTROL, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold,
+    ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE,
+    HAIRLINE_STRONG, PIN_GOLD, RADIUS_CONTROL, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY, font_semibold,
 };
 use crate::ui::AppTab;
 use crate::ui::icons::{Icon, paint_icon};
@@ -66,11 +67,16 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         }
                     } else {
                         let yt_on = coord.settings.youtube_stream.enabled;
-                        let rec_label = match (yt_on, coord.settings.manual_capture_screen) {
-                            (true, true) => "Go Live Screen",
-                            (true, false) => "Go Live",
-                            (false, true) => "Record Screen",
-                            (false, false) => "Record",
+                        let rec_label = match (
+                            yt_on,
+                            coord.settings.manual_capture_screen,
+                            coord.settings.capture_mode == app_config::CaptureMode::InstantReplay,
+                        ) {
+                            (true, true, _) => "Go Live Screen",
+                            (true, false, _) => "Go Live",
+                            (false, true, true) => "Replay Screen",
+                            (false, true, false) => "Record Screen",
+                            (false, false, _) => "Record",
                         };
                         if primary_button(ui, Some(Icon::RecordDot), rec_label).clicked()
                             && let Err(err) = coord.toggle_manual_recording()
@@ -277,6 +283,77 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                     .clicked()
                                 {
                                     coord.banner_message = None;
+                                }
+                            });
+                        });
+                    });
+            }
+
+            if let Some((yt_title, yt_url)) = coord.last_youtube_vod.clone() {
+                ui.add_space(8.0);
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0, ACCENT_CRIMSON_BORDER))
+                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("YouTube VOD:")
+                                    .font(font_semibold(12.5))
+                                    .color(ACCENT_CRIMSON),
+                            );
+                            ui.label(
+                                RichText::new(format!("{} · {}", yt_title, yt_url))
+                                    .size(12.5)
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Dismiss")
+                                                .font(font_semibold(12.0))
+                                                .color(TEXT_MUTED),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    coord.last_youtube_vod = None;
+                                }
+                                ui.add_space(10.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Open on YouTube")
+                                                .font(font_semibold(12.0))
+                                                .color(TEXT_PRIMARY),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(&yt_url));
+                                }
+                                ui.add_space(10.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Copy Link")
+                                                .font(font_semibold(12.0))
+                                                .color(ACCENT_CRIMSON),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(yt_url.clone());
+                                    coord.banner_message =
+                                        Some(format!("Copied YouTube link: {}", yt_url));
                                 }
                             });
                         });
