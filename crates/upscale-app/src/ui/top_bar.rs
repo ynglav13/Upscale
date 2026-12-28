@@ -122,7 +122,55 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         .clicked()
                         {
                             coord.settings.manual_capture_screen = !screen_on;
+                            if coord.settings.manual_capture_screen {
+                                coord.capabilities.monitors = recorder_core::list_monitors();
+                            }
                             let _ = coord.settings.save();
+                        }
+                        if coord.settings.manual_capture_screen
+                            && coord.capabilities.monitors.len() > 1
+                        {
+                            ui.add_space(6.0);
+                            let selected_short = coord
+                                .settings
+                                .manual_capture_monitor_id
+                                .as_deref()
+                                .and_then(|id| {
+                                    coord
+                                        .capabilities
+                                        .monitors
+                                        .iter()
+                                        .find(|m| m.id == id)
+                                        .map(|m| m.short_label.clone())
+                                })
+                                .unwrap_or_else(|| "Primary".to_string());
+                            egui::ComboBox::from_id_salt("topbar_screen_combo")
+                                .width(116.0)
+                                .selected_text(selected_short)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            coord.settings.manual_capture_monitor_id.is_none(),
+                                            "Primary (Auto)",
+                                        )
+                                        .clicked()
+                                    {
+                                        coord.settings.manual_capture_monitor_id = None;
+                                        let _ = coord.settings.save();
+                                    }
+                                    for mon in &coord.capabilities.monitors {
+                                        let is_sel = coord
+                                            .settings
+                                            .manual_capture_monitor_id
+                                            .as_deref()
+                                            == Some(mon.id.as_str());
+                                        if ui.selectable_label(is_sel, &mon.label).clicked() {
+                                            coord.settings.manual_capture_monitor_id =
+                                                Some(mon.id.clone());
+                                            let _ = coord.settings.save();
+                                        }
+                                    }
+                                });
                         }
                     }
 

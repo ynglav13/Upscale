@@ -1,5 +1,6 @@
 use crate::windows_enum::{CapturableWindow, list_capturable_windows};
 use anyhow::Result;
+use libobs_simple::sources::windows::MonitorCaptureSourceBuilder;
 use libobs_wrapper::capabilities::{ListValue, PropertyKind};
 use libobs_wrapper::context::ObsContext;
 
@@ -17,6 +18,72 @@ pub struct AudioDeviceInfo {
     pub name: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct MonitorDisplayInfo {
+    pub id: String,
+    pub label: String,
+    pub short_label: String,
+    pub width: u32,
+    pub height: u32,
+    pub frequency: u32,
+    pub is_primary: bool,
+}
+
+pub fn list_monitors() -> Vec<MonitorDisplayInfo> {
+    let Ok(mut raw) = MonitorCaptureSourceBuilder::get_monitors() else {
+        return Vec::new();
+    };
+    // Put primary display first, then left-to-right by x/y coordinate for predictable numbering.
+    raw.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.x.cmp(&b.x))
+            .then_with(|| a.y.cmp(&b.y))
+    });
+    raw.into_iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let num = idx + 1;
+            let hz = m.frequency.round().max(0.0) as u32;
+            let friendly = m.friendly_name.trim();
+            let has_friendly = !friendly.is_empty()
+                && !friendly.eq_ignore_ascii_case("generic pnp monitor")
+                && !friendly.eq_ignore_ascii_case("generic non-pnp monitor");
+            let primary_tag = if m.is_primary { " · Primary" } else { "" };
+            let hz_tag = if hz > 0 {
+                format!(" {}Hz", hz)
+            } else {
+                String::new()
+            };
+            let label = if has_friendly {
+                format!(
+                    "Display {} ({}) · {}x{}{}{}",
+                    num, friendly, m.width, m.height, hz_tag, primary_tag
+                )
+            } else {
+                format!(
+                    "Display {} · {}x{}{}{}",
+                    num, m.width, m.height, hz_tag, primary_tag
+                )
+            };
+            let short_label = if m.is_primary {
+                format!("Screen {} (Primary)", num)
+            } else {
+                format!("Screen {}", num)
+            };
+            MonitorDisplayInfo {
+                id: m.name,
+                label,
+                short_label,
+                width: m.width,
+                height: m.height,
+                frequency: hz,
+                is_primary: m.is_primary,
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MicFilterCapabilities {
     pub obs_filters_loaded: bool,
@@ -31,6 +98,7 @@ pub struct SystemCapabilities {
     pub video_encoders: Vec<EncoderInfo>,
     pub mic_devices: Vec<AudioDeviceInfo>,
     pub windows: Vec<CapturableWindow>,
+    pub monitors: Vec<MonitorDisplayInfo>,
     pub mic_filters: MicFilterCapabilities,
 }
 
@@ -120,10 +188,12 @@ pub fn probe_capabilities(context: &ObsContext) -> Result<SystemCapabilities> {
     }
 
     let windows = list_capturable_windows();
+    let monitors = list_monitors();
     Ok(SystemCapabilities {
         video_encoders,
         mic_devices,
         windows,
+        monitors,
         mic_filters,
     })
 }

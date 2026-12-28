@@ -170,6 +170,60 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             &mut coord.settings.manual_capture_screen,
         );
         divider(ui);
+        if coord.capabilities.monitors.is_empty() {
+            coord.capabilities.monitors = recorder_core::list_monitors();
+        }
+        setting_row(
+            ui,
+            "Screen Capture Display",
+            "Choose which monitor to capture when recording or streaming Full Screen",
+            |ui| {
+                if secondary_button(ui, None, "Refresh")
+                    .on_hover_text("Re-scan connected displays")
+                    .clicked()
+                {
+                    coord.capabilities.monitors = recorder_core::list_monitors();
+                }
+                ui.add_space(6.0);
+                let current_label = coord
+                    .settings
+                    .manual_capture_monitor_id
+                    .as_deref()
+                    .and_then(|id| {
+                        coord
+                            .capabilities
+                            .monitors
+                            .iter()
+                            .find(|m| m.id == id)
+                            .map(|m| m.label.clone())
+                    })
+                    .unwrap_or_else(|| "Primary Display (Auto)".to_string());
+                egui::ComboBox::from_id_salt("screen_monitor_combo")
+                    .width(240.0)
+                    .selected_text(current_label)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                coord.settings.manual_capture_monitor_id.is_none(),
+                                "Primary Display (Auto)",
+                            )
+                            .clicked()
+                        {
+                            coord.settings.manual_capture_monitor_id = None;
+                            *changed = true;
+                        }
+                        for mon in &coord.capabilities.monitors {
+                            let is_sel = coord.settings.manual_capture_monitor_id.as_deref()
+                                == Some(mon.id.as_str());
+                            if ui.selectable_label(is_sel, &mon.label).clicked() {
+                                coord.settings.manual_capture_monitor_id = Some(mon.id.clone());
+                                *changed = true;
+                            }
+                        }
+                    });
+            },
+        );
+        divider(ui);
         *changed |= setting_toggle_row(
             ui,
             "In-Game Stealth Mode",
