@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- GOOGLE_SITE_VERIFICATION_PLACEHOLDER -->
   <title>Upscale — PC Game Recorder &amp; Highlight Clipper</title>
+  <link rel="icon" type="image/png" href="./upscale_logo.png" />
+  <link rel="shortcut icon" href="./favicon.ico" />
   <meta name="description" content="Upscale is a native Rust + libobs desktop recorder, automatic highlight clipper, and optional YouTube Live zero-disk streamer for PC gamers." />
   <style>
     :root {
@@ -85,17 +87,16 @@
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       font-weight: 600;
       font-size: 16px;
       letter-spacing: -0.01em;
     }
-    .rec-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--accent);
-      display: inline-block;
+    .brand-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: block;
       flex-shrink: 0;
     }
     .nav-links {
@@ -658,7 +659,7 @@
   <header>
     <nav class="nav">
       <a class="brand" href="./">
-        <span class="rec-dot"></span>
+        <img class="brand-logo" src="./upscale_logo.png" alt="Upscale" width="24" height="24" />
         <span>Upscale</span>
       </a>
       <div class="nav-links">
