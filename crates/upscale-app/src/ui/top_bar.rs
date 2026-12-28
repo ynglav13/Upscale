@@ -98,7 +98,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                 let _ = coord.settings.save();
                                 *active_tab = AppTab::Settings;
                                 coord.banner_message = Some(
-                                    "Sign in with Google or paste a Stream Key in Settings -> Auto Capture -> YouTube Live"
+                                    "Sign in with Google or paste a Stream Key in Settings -> YouTube Live"
                                         .to_string(),
                                 );
                             } else {
