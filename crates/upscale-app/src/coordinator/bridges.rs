@@ -512,7 +512,7 @@ impl Coordinator {
         if in_live_mission {
             self.ron_mission_end_since = None;
 
-            if ron_auto_enabled && !self.is_recording() {
+            if ron_auto_enabled && !self.ron_recording_mission && !self.is_recording() {
                 let win = self.active_game.as_ref().map(|(_, _, w)| w.clone());
                 let map_label = if state.map_name.is_empty() {
                     "Ready or Not".to_string()
@@ -700,8 +700,13 @@ impl Coordinator {
                 }
             }
         } else if self.ron_recording_mission && self.is_recording() {
-            // Stop immediately upon returning to HQ/Menu, or after a 4s grace window on mission scoreboard
-            let should_stop = if state.phase != "mission" {
+            // For YouTube RTMP livestreams, keep pushing for 12s after mission end/exit so
+            // YouTube's ingest buffer receives the full ending before stopping RTMP.
+            let is_live = self.active_session().is_some_and(|s| s.is_livestream);
+            let should_stop = if is_live {
+                let since = self.ron_mission_end_since.get_or_insert_with(Instant::now);
+                since.elapsed() >= Duration::from_secs(12)
+            } else if state.phase != "mission" {
                 true
             } else {
                 let since = self.ron_mission_end_since.get_or_insert_with(Instant::now);
