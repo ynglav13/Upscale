@@ -510,7 +510,7 @@ impl Coordinator {
         let in_live_mission = state.phase == "mission" && !state.mission_ended;
 
         if in_live_mission {
-            self.ron_mission_end_since = None;
+            let was_ending = self.ron_mission_end_since.take().is_some();
 
             if ron_auto_enabled && !self.ron_recording_mission && !self.is_recording() {
                 let win = self.active_game.as_ref().map(|(_, _, w)| w.clone());
@@ -638,6 +638,30 @@ impl Coordinator {
                     }
                 }
             } else if self.ron_recording_mission && self.is_recording() {
+                // Detect mission retry / restart so continuous YouTube Live sessions keep
+                // tracking fresh kills/evidence/objectives and mark a "Retry" chapter.
+                let counters_reset = state.suspects_neutralized < self.ron_last_neutralized
+                    || state.suspects_arrested < self.ron_last_arrested
+                    || state.evidence_collected < self.ron_last_evidence
+                    || state.objectives_completed < self.ron_last_objectives;
+                if was_ending || counters_reset {
+                    self.ron_last_neutralized = state.suspects_neutralized;
+                    self.ron_last_arrested = state.suspects_arrested;
+                    self.ron_last_evidence = state.evidence_collected;
+                    self.ron_last_objectives = state.objectives_completed;
+                    self.ron_last_dead = state.player_dead;
+                    let retry_map = if state.map_name.is_empty() {
+                        "Ready or Not"
+                    } else {
+                        state.map_name.as_str()
+                    };
+                    self.pin_live_highlight(
+                        HighlightKind::Bookmark,
+                        "Retry",
+                        &format!("{} · Mission restarted", retry_map),
+                    );
+                }
+
                 // Live highlight pinning during an active Ready or Not mission (self-attributed)
                 if state.suspects_neutralized > self.ron_last_neutralized {
                     let delta = (state.suspects_neutralized - self.ron_last_neutralized).min(5);
