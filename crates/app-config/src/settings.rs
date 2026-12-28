@@ -605,6 +605,15 @@ impl YouTubePrivacy {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct YouTubeVodEntry {
+    pub title: String,
+    pub url: String,
+    pub created_at_ms: i64,
+    pub duration_ms: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct YouTubeStreamSettings {
@@ -636,6 +645,8 @@ pub struct YouTubeStreamSettings {
     /// Optional user-provided Google OAuth Desktop Client ID / Secret override.
     pub custom_oauth_client_id: String,
     pub custom_oauth_client_secret: String,
+    /// Recent finished YouTube Live VODs (newest first, capped at 25).
+    pub recent_vods: Vec<YouTubeVodEntry>,
 }
 
 impl YouTubeStreamSettings {
@@ -663,6 +674,7 @@ impl Default for YouTubeStreamSettings {
             oauth_channel_title: String::new(),
             custom_oauth_client_id: String::new(),
             custom_oauth_client_secret: String::new(),
+            recent_vods: Vec::new(),
         }
     }
 }

@@ -39,7 +39,7 @@ Name: "{group}\{cm:UninstallProgram,Upscale}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Upscale"; Filename: "{app}\upscale.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Upscale"; ValueData: """{app}\upscale.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Upscale"; ValueData: """{app}\upscale.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\upscale.exe"; Description: "{cm:LaunchProgram,Upscale}"; Flags: nowait postinstall skipifsilent

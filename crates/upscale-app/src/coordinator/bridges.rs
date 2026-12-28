@@ -1012,7 +1012,18 @@ impl Coordinator {
 
                 if let Some(bcast) = self.active_youtube_broadcast.take() {
                     let vod_url = format!("https://youtu.be/{}", bcast.broadcast_id);
-                    self.last_youtube_vod = Some((bcast.title.clone(), vod_url));
+                    self.last_youtube_vod = Some((bcast.title.clone(), vod_url.clone()));
+                    self.settings.youtube_stream.recent_vods.insert(
+                        0,
+                        app_config::YouTubeVodEntry {
+                            title: bcast.title.clone(),
+                            url: vod_url,
+                            created_at_ms: Utc::now().timestamp_millis(),
+                            duration_ms,
+                        },
+                    );
+                    self.settings.youtube_stream.recent_vods.truncate(25);
+                    let _ = self.settings.save();
                     let yt_cfg = self.settings.youtube_stream.clone();
                     let tx = self.bg_tx.clone();
                     std::thread::spawn(move || {

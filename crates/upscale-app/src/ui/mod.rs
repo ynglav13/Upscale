@@ -75,7 +75,11 @@ pub struct UpscaleApp {
 }
 
 impl UpscaleApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, single_instance: SingleInstanceGuard) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        single_instance: SingleInstanceGuard,
+        start_minimized: bool,
+    ) -> Self {
         install_theme(&cc.egui_ctx);
         std::thread::spawn(game_emblems::cleanup_legacy_icon_caches);
         let waker_ctx = cc.egui_ctx.clone();
@@ -113,7 +117,7 @@ impl UpscaleApp {
             last_tray_recording: false,
             last_tray_sec: -1,
             really_quit: false,
-            window_hidden: false,
+            window_hidden: start_minimized,
             show_whats_new,
             single_instance,
         }
@@ -365,8 +369,9 @@ fn render_main_layout(
     }
 }
 
-fn draw_modal_backdrop(ctx: &egui::Context, id_salt: &str) {
+fn draw_modal_backdrop(ctx: &egui::Context, id_salt: &str, t: f32) {
     let screen = ctx.content_rect();
+    let alpha = (155.0 * t.clamp(0.0, 1.0)).round() as u8;
     egui::Area::new(egui::Id::unique(id_salt))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
@@ -374,7 +379,7 @@ fn draw_modal_backdrop(ctx: &egui::Context, id_salt: &str) {
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
             ui.painter()
-                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(155));
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(alpha));
         });
 }
 
@@ -456,15 +461,21 @@ fn draw_modal_divider(ui: &mut egui::Ui) {
 }
 
 fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
-    draw_modal_backdrop(ui.ctx(), "quick_setup_backdrop");
+    let enter_t = ui.ctx().animate_bool_with_time(
+        egui::Id::unique("quick_setup_enter_anim"),
+        true,
+        0.16,
+    );
+    draw_modal_backdrop(ui.ctx(), "quick_setup_backdrop", enter_t);
     let mut finish = false;
+    let rise_y = (1.0 - enter_t) * 8.0;
     egui::Window::new("Quick Setup")
         .id(egui::Id::unique("quick_setup_modal"))
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, rise_y))
         .fixed_size(egui::vec2(520.0, 0.0))
         .frame(
             egui::Frame::NONE
@@ -619,15 +630,21 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
 }
 
 fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
-    draw_modal_backdrop(ui.ctx(), "whats_new_backdrop");
+    let enter_t = ui.ctx().animate_bool_with_time(
+        egui::Id::unique("whats_new_enter_anim"),
+        true,
+        0.16,
+    );
+    draw_modal_backdrop(ui.ctx(), "whats_new_backdrop", enter_t);
     let mut close_clicked = false;
+    let rise_y = (1.0 - enter_t) * 8.0;
     egui::Window::new(format!("What's New in v{}", APP_VERSION))
         .id(egui::Id::unique("whats_new_modal"))
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, rise_y))
         .fixed_size(egui::vec2(480.0, 0.0))
         .frame(
             egui::Frame::NONE
@@ -656,16 +673,16 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
 
             for (title, detail) in [
                 (
-                    "Multi-Monitor Screen Capture & Instant Replay",
-                    "Pick any connected display from the Top Bar or Settings -> Auto Capture, and use Instant Replay on Full Screen mode.",
+                    "Start with Windows (Minimized to Tray) & Diagnostics",
+                    "Toggle silent tray startup in Settings -> Auto Capture, check for updates manually, open logs (with upscale.prev.log), or re-open Quick Setup anytime.",
                 ),
                 (
-                    "YouTube VOD Quick Link & Ready or Not Retry Chapters",
-                    "Copy or open your YouTube VOD link in one click when live ends, with >=10s chapter spacing and automatic Retry markers.",
+                    "Persistent YouTube VOD History",
+                    "Every finished YouTube Live session is saved under Settings -> YouTube Live with one-click Copy Link and Open on YouTube.",
                 ),
                 (
-                    "UI/UX Animations & Lower Idle Overhead",
-                    "Redesigned Quick Setup modal, smooth hover/tab/card animations, Highlights Library filter, and 3x fewer idle UI wakeups.",
+                    "Fluid Native UI Animations",
+                    "Sliding Library filter pill, animated Settings sidebar accent, smooth modal & banner fade-ins, and 3x lower idle CPU wakeups.",
                 ),
             ] {
                 egui::Frame::NONE
