@@ -520,6 +520,20 @@ pub fn finish_broadcast_with_chapters(
     let _ = client.post(&trans_url).bearer_auth(&access_token).send();
 
     let description = format_youtube_chapters(highlights);
+    let bcast_update = json!({
+        "id": broadcast_id,
+        "snippet": {
+            "title": title,
+            "description": description,
+            "scheduledStartTime": Utc::now().to_rfc3339(),
+        }
+    });
+    let _ = client
+        .put("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet")
+        .bearer_auth(&access_token)
+        .json(&bcast_update)
+        .send();
+
     let update_body = json!({
         "id": broadcast_id,
         "snippet": {
@@ -542,6 +556,10 @@ pub fn finish_broadcast_with_chapters(
     Ok(format!("https://youtu.be/{}", broadcast_id))
 }
 
+/// Formats highlights into YouTube-compliant Chapters:
+/// - Starts at `00:00 Start`
+/// - Ensures every consecutive chapter is at least 10 seconds apart (YouTube's strict rule),
+///   merging events that occur within <10s onto the same chapter line.
 pub fn format_youtube_chapters(highlights: &[(i64, String)]) -> String {
     let mut sorted: Vec<(i64, String)> = highlights
         .iter()
@@ -550,19 +568,34 @@ pub fn format_youtube_chapters(highlights: &[(i64, String)]) -> String {
         .collect();
     sorted.sort_by_key(|(ms, _)| *ms);
 
-    let mut lines = Vec::new();
-    lines.push("00:00 Start".to_string());
-    let mut last_sec: i64 = 0;
+    let mut chapters: Vec<(i64, Vec<String>)> = vec![(0, vec!["Start".to_string()])];
     for (ms, label) in sorted {
         let sec = ms / 1000;
-        if sec <= 0 {
+        if sec < 10 {
+            // Merge early (<10s) events into the opening chapter so 00:00 -> next chapter is >= 10s
+            if let Some((_, labels)) = chapters.last_mut()
+                && !labels.iter().any(|l| l == &label)
+                && labels.len() < 4
+            {
+                labels.push(label);
+            }
             continue;
         }
-        // Keep chapters clean & at least 1s apart
-        let adj_sec = if sec <= last_sec { last_sec + 1 } else { sec };
-        last_sec = adj_sec;
-        lines.push(format!("{} {}", format_chapter_time(adj_sec), label));
+        if let Some((last_sec, labels)) = chapters.last_mut()
+            && sec - *last_sec < 10
+        {
+            if !labels.iter().any(|l| l == &label) && labels.len() < 4 {
+                labels.push(label);
+            }
+        } else {
+            chapters.push((sec, vec![label]));
+        }
     }
+
+    let mut lines: Vec<String> = chapters
+        .into_iter()
+        .map(|(sec, labels)| format!("{} {}", format_chapter_time(sec), labels.join(" · ")))
+        .collect();
     lines.push(String::new());
     lines.push("Streamed live with Upscale".to_string());
     lines.join("\n")
