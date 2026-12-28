@@ -11,6 +11,7 @@ const REQUIRED_PLUGINS: &[&str] = &[
     "obs-qsv11",
     "obs-outputs",
     "obs-filters",
+    "rtmp-services",
 ];
 
 fn main() {
@@ -48,6 +49,11 @@ fn main() {
             .join("obs-plugins")
             .join("64bit")
             .join("obs-filters.dll")
+            .is_file()
+        && profile_dir
+            .join("obs-plugins")
+            .join("64bit")
+            .join("rtmp-services.dll")
             .is_file()
     {
         return;

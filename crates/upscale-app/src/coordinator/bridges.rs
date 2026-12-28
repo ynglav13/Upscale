@@ -883,31 +883,49 @@ impl Coordinator {
             None
         };
         let mut toast_summary: Option<(i64, String, bool, i64, PathBuf)> = None;
-        if let (Some(session), Some(db_id)) = (stopped, self.active_match_db_id.take())
-            && let Some(mut m) = self
+        let mut livestream_summary: Option<(String, i64)> = None;
+        if let (Some(session), Some(db_id)) = (stopped, self.active_match_db_id.take()) {
+            let duration_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+            if session.is_livestream {
+                let label = self
+                    .db
+                    .list_matches()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|m| m.id == db_id)
+                    .map(|m| if m.map_name.is_empty() { m.game_name } else { m.map_name })
+                    .unwrap_or_else(|| "YouTube Live".to_string());
+                let _ = self.db.delete_match(db_id);
+                livestream_summary = Some((label, duration_ms));
+            } else if let Some(mut m) = self
                 .db
                 .list_matches()
                 .unwrap_or_default()
                 .into_iter()
                 .find(|m| m.id == db_id)
-        {
-            m.duration_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
-            m.file_size_bytes = std::fs::metadata(&session.output_path)
-                .map(|meta| meta.len())
-                .unwrap_or(0);
-            self.db.update_match_summary(&m)?;
-            toast_summary = Some((
-                m.id,
-                m.map_name.clone(),
-                m.is_manual,
-                m.duration_ms,
-                session.output_path,
-            ));
+            {
+                m.duration_ms = duration_ms;
+                m.file_size_bytes = std::fs::metadata(&session.output_path)
+                    .map(|meta| meta.len())
+                    .unwrap_or(0);
+                self.db.update_match_summary(&m)?;
+                toast_summary = Some((
+                    m.id,
+                    m.map_name.clone(),
+                    m.is_manual,
+                    m.duration_ms,
+                    session.output_path,
+                ));
+            }
         }
 
         let mut auto_sync_id: Option<i64> = None;
         let mut manual_convert_target: Option<(i64, PathBuf)> = None;
-        if let Some((db_id, map_name, is_manual, duration_ms, out_path)) = toast_summary {
+        if let Some((label, duration_ms)) = livestream_summary {
+            let subtitle = format!("{} · {} · 0 MB on disk", label, format_ms(duration_ms));
+            self.banner_message = Some(format!("YouTube Live ended: {}", subtitle));
+            self.show_toast(ToastKind::RecordingSaved, "YouTube Live Ended", subtitle);
+        } else if let Some((db_id, map_name, is_manual, duration_ms, out_path)) = toast_summary {
             let subtitle = if is_manual {
                 manual_convert_target = Some((db_id, out_path));
                 let label = if map_name.is_empty() {
