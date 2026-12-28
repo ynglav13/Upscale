@@ -4,22 +4,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- GOOGLE_SITE_VERIFICATION_PLACEHOLDER -->
-  <title>Upscale — Lightweight PC Game Recorder &amp; Highlight Clipper</title>
+  <title>Upscale — Native PC Game Recorder &amp; Highlight Clipper</title>
   <meta name="description" content="Upscale is a native Rust + libobs desktop recorder, automatic highlight clipper, and optional YouTube Live zero-disk streamer for PC gamers." />
   <style>
     :root {
       --bg-sidebar: #0d0d0f;
       --bg-page: #121215;
       --bg-card: #18181c;
-      --bg-raised: #212126;
-      --hairline: #27272e;
+      --bg-raised: #202026;
+      --hairline: rgba(237, 237, 239, 0.08);
+      --hairline-strong: rgba(237, 237, 239, 0.14);
       --text-primary: #ededef;
       --text-secondary: #9e9ea8;
       --text-muted: #6e6e78;
       --accent: #e5484d;
-      --accent-hover: #f05a5f;
+      --accent-soft: rgba(229, 72, 77, 0.10);
+      --accent-tint: rgba(229, 72, 77, 0.045);
+      --ok: #3fb950;
+      --warn: #d29922;
+      --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
     body {
       font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
       background: var(--bg-page);
@@ -27,36 +39,52 @@
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
     }
-    a { color: var(--text-primary); text-decoration: none; }
+
+    a {
+      color: var(--text-primary);
+      text-decoration: none;
+    }
+
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--text-primary);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+
+    /* Header */
     header {
-      background: var(--bg-sidebar);
+      background: rgba(13, 13, 15, 0.88);
+      backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--hairline);
       position: sticky;
       top: 0;
-      z-index: 10;
+      z-index: 20;
     }
     .nav {
       max-width: 960px;
       margin: 0 auto;
-      padding: 14px 24px;
+      padding: 16px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 16px;
     }
     .brand {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       font-weight: 600;
       font-size: 16px;
       letter-spacing: -0.01em;
     }
     .rec-dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: var(--accent);
       display: inline-block;
+      flex-shrink: 0;
     }
     .nav-links {
       display: flex;
@@ -64,33 +92,43 @@
       gap: 20px;
       font-size: 14px;
     }
-    .nav-links a { color: var(--text-secondary); }
-    .nav-links a:hover { color: var(--text-primary); }
+    .nav-links a {
+      color: var(--text-secondary);
+      transition: color 160ms var(--ease);
+    }
+    .nav-links a:hover {
+      color: var(--text-primary);
+    }
+
+    /* Main Layout */
     main {
       max-width: 960px;
       margin: 0 auto;
-      padding: 56px 24px 72px;
+      padding: 64px 24px 80px;
     }
+
+    /* Hero */
     .hero {
       max-width: 680px;
-      margin-bottom: 48px;
+      margin-bottom: 40px;
     }
     .eyebrow {
       display: inline-flex;
       align-items: center;
       gap: 8px;
+      font-family: var(--mono);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       color: var(--text-secondary);
       background: var(--bg-card);
       border: 1px solid var(--hairline);
-      border-radius: 6px;
-      padding: 4px 10px;
-      margin-bottom: 18px;
+      border-radius: 8px;
+      padding: 4px 12px;
+      margin-bottom: 20px;
     }
     h1 {
-      font-size: 38px;
-      line-height: 1.15;
+      font-size: 40px;
+      line-height: 1.12;
       letter-spacing: -0.025em;
       font-weight: 600;
       margin-bottom: 16px;
@@ -109,34 +147,184 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 10px 18px;
-      border-radius: 7px;
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 8px;
       font-size: 14px;
-      font-weight: 600;
+      font-weight: 500;
       border: 1px solid transparent;
+      transition: background-color 160ms var(--ease), border-color 160ms var(--ease), transform 120ms var(--ease);
+    }
+    .btn:active {
+      transform: scale(0.985);
     }
     .btn-primary {
-      background: var(--accent);
-      color: #ffffff;
+      background: var(--text-primary);
+      color: var(--bg-sidebar);
+      font-weight: 600;
     }
-    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:hover {
+      background: #ffffff;
+    }
     .btn-secondary {
       background: var(--bg-card);
       border-color: var(--hairline);
       color: var(--text-primary);
     }
-    .btn-secondary:hover { background: var(--bg-raised); }
+    .btn-secondary:hover {
+      background: var(--bg-raised);
+      border-color: var(--hairline-strong);
+    }
+
+    /* Interactive Timeline Preview Moment */
+    .preview-shell {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 16px 20px 20px;
+      margin-bottom: 56px;
+    }
+    .preview-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 16px;
+    }
+    .preview-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .preview-title {
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+    .preview-tag {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .preview-stats {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .preview-stats span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .timeline-box {
+      position: relative;
+      background: var(--bg-sidebar);
+      border: 1px solid var(--hairline);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .apm-bars {
+      display: grid;
+      grid-template-columns: repeat(32, 1fr);
+      align-items: end;
+      gap: 4px;
+      height: 52px;
+      margin-bottom: 12px;
+    }
+    .apm-bars i {
+      display: block;
+      background: #2b2b34;
+      border-radius: 2px;
+      transition: background-color 160ms var(--ease);
+    }
+    .apm-bars i.peak {
+      background: rgba(229, 72, 77, 0.55);
+    }
+    .playhead-track {
+      position: relative;
+      height: 4px;
+      background: #26262e;
+      border-radius: 2px;
+      margin-bottom: 16px;
+    }
+    .playhead-fill {
+      height: 100%;
+      width: 100%;
+      background: var(--accent);
+      border-radius: 2px;
+      transform-origin: left center;
+      transform: scaleX(0.38);
+      transition: transform 320ms var(--ease);
+    }
+    .markers {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .marker-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .marker-btn {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      padding: 4px 10px;
+      cursor: pointer;
+      transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease), transform 120ms var(--ease);
+    }
+    .marker-btn:hover {
+      background: var(--bg-raised);
+      color: var(--text-primary);
+      border-color: var(--hairline-strong);
+    }
+    .marker-btn:active {
+      transform: scale(0.98);
+    }
+    .marker-btn.active {
+      background: var(--accent-soft);
+      border-color: rgba(229, 72, 77, 0.45);
+      color: var(--text-primary);
+    }
+    .marker-readout {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Feature Grid */
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 16px;
-      margin-bottom: 48px;
+      margin-bottom: 64px;
     }
     .card {
       background: var(--bg-card);
       border: 1px solid var(--hairline);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 20px;
+      transition: border-color 180ms var(--ease), background-color 180ms var(--ease);
+    }
+    .card:hover {
+      border-color: var(--hairline-strong);
+      background: #1b1b20;
     }
     .card h2 {
       font-size: 15px;
@@ -147,42 +335,137 @@
       font-size: 13.5px;
       color: var(--text-secondary);
     }
-    .notice {
-      background: var(--bg-card);
-      border: 1px solid var(--hairline);
-      border-radius: 10px;
-      padding: 20px 24px;
-      margin-bottom: 32px;
-    }
-    .notice h2 {
-      font-size: 15px;
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-    .notice p {
-      font-size: 13.5px;
-      color: var(--text-secondary);
-    }
-    .compare {
-      margin-bottom: 48px;
-    }
+
+    /* Section Headings */
     .section-head {
-      margin-bottom: 18px;
+      margin-bottom: 20px;
     }
     .section-head h2 {
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 600;
       letter-spacing: -0.02em;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
     }
     .section-head p {
       font-size: 14px;
       color: var(--text-secondary);
+      max-width: 680px;
+    }
+
+    /* Performance Section */
+    .perf {
+      margin-bottom: 64px;
+      scroll-margin-top: 80px;
+    }
+    .perf-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 480px) {
+      .perf-grid {
+        grid-template-columns: 1fr;
+      }
+      h1 {
+        font-size: 32px;
+      }
+    }
+    .perf-card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .perf-card-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .perf-card-head h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .perf-hint {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 152px 1fr 76px;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+    @media (max-width: 520px) {
+      .bar-row {
+        grid-template-columns: 124px 1fr 68px;
+      }
+    }
+    .bar-label {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bar-row.is-upscale .bar-label {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .bar-track {
+      height: 8px;
+      background: var(--bg-sidebar);
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      width: var(--target, 50%);
+      background: #3f3f4a;
+      border-radius: 3px;
+      transform-origin: left center;
+      transform: scaleX(0);
+      transition: transform 640ms var(--ease);
+      transition-delay: var(--delay, 0ms);
+    }
+    .perf.is-visible .bar-fill {
+      transform: scaleX(1);
+    }
+    .bar-row.is-upscale .bar-fill {
+      background: var(--accent);
+    }
+    .bar-val {
+      text-align: right;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .bar-row.is-upscale .bar-val {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    /* Comparison Table */
+    .compare {
+      margin-bottom: 64px;
+      scroll-margin-top: 80px;
     }
     .table-wrap {
       background: var(--bg-card);
       border: 1px solid var(--hairline);
-      border-radius: 10px;
+      border-radius: 12px;
       overflow-x: auto;
     }
     table.compare-table {
@@ -194,9 +477,15 @@
     }
     .compare-table th,
     .compare-table td {
-      padding: 13px 16px;
+      padding: 12px 16px;
       border-bottom: 1px solid var(--hairline);
       vertical-align: middle;
+    }
+    .compare-table tbody tr {
+      transition: background-color 140ms var(--ease);
+    }
+    .compare-table tbody tr:hover {
+      background: rgba(237, 237, 239, 0.02);
     }
     .compare-table tbody tr:last-child td {
       border-bottom: none;
@@ -218,11 +507,11 @@
     }
     .compare-table th.col-upscale {
       color: var(--text-primary);
-      background: rgba(229, 72, 77, 0.10);
+      background: var(--accent-soft);
       box-shadow: inset 0 2px 0 var(--accent);
     }
     .compare-table td.col-upscale {
-      background: rgba(229, 72, 77, 0.04);
+      background: var(--accent-tint);
       color: var(--text-primary);
       font-weight: 500;
     }
@@ -234,97 +523,35 @@
       align-items: center;
       gap: 6px;
     }
-    .dot-yes { color: #3fb950; font-weight: 700; }
-    .dot-part { color: #d29922; font-weight: 700; }
-    .dot-no { color: var(--text-muted); font-weight: 700; }
+    .dot-yes { color: var(--ok); font-weight: 600; }
+    .dot-part { color: var(--warn); font-weight: 600; }
+    .dot-no { color: var(--text-muted); font-weight: 600; }
+
     .compare-note {
-      margin-top: 10px;
+      margin-top: 12px;
       font-size: 12px;
       color: var(--text-muted);
+      line-height: 1.5;
     }
-    .perf {
-      margin-bottom: 48px;
-    }
-    .perf-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-      gap: 16px;
-    }
-    @media (max-width: 480px) {
-      .perf-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-    .perf-card {
+
+    /* Notice */
+    .notice {
       background: var(--bg-card);
       border: 1px solid var(--hairline);
-      border-radius: 10px;
-      padding: 20px;
+      border-radius: 12px;
+      padding: 20px 24px;
     }
-    .perf-card-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .perf-card-head h3 {
-      font-size: 14.5px;
+    .notice h2 {
+      font-size: 15px;
       font-weight: 600;
-      color: var(--text-primary);
+      margin-bottom: 8px;
     }
-    .perf-hint {
-      font-size: 11.5px;
-      color: var(--text-muted);
-      white-space: nowrap;
-    }
-    .bar-list {
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
-    }
-    .bar-row {
-      display: grid;
-      grid-template-columns: 96px 1fr 78px;
-      align-items: center;
-      gap: 12px;
-      font-size: 12.5px;
-    }
-    .bar-label {
+    .notice p {
+      font-size: 13.5px;
       color: var(--text-secondary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
-    .bar-row.is-upscale .bar-label {
-      color: var(--text-primary);
-      font-weight: 600;
-    }
-    .bar-track {
-      height: 8px;
-      background: var(--bg-sidebar);
-      border: 1px solid var(--hairline);
-      border-radius: 4px;
-      overflow: hidden;
-    }
-    .bar-fill {
-      height: 100%;
-      background: #3f3f4a;
-      border-radius: 3px;
-    }
-    .bar-row.is-upscale .bar-fill {
-      background: var(--accent);
-    }
-    .bar-val {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-secondary);
-      white-space: nowrap;
-    }
-    .bar-row.is-upscale .bar-val {
-      color: var(--text-primary);
-      font-weight: 600;
-    }
+
+    /* Footer */
     footer {
       border-top: 1px solid var(--hairline);
       background: var(--bg-sidebar);
@@ -343,10 +570,56 @@
     }
     .footer-links {
       display: flex;
-      gap: 18px;
+      gap: 20px;
     }
-    .footer-links a { color: var(--text-secondary); }
-    .footer-links a:hover { color: var(--text-primary); }
+    .footer-links a {
+      color: var(--text-secondary);
+      transition: color 160ms var(--ease);
+    }
+    .footer-links a:hover {
+      color: var(--text-primary);
+    }
+
+    /* Purposeful Entrance & Scroll Reveal */
+    .reveal {
+      opacity: 0;
+      transform: translateY(12px);
+      transition: opacity 480ms var(--ease), transform 480ms var(--ease);
+    }
+    .reveal.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .hero-enter {
+      opacity: 0;
+      transform: translateY(10px);
+      animation: fadeRise 480ms var(--ease) forwards;
+    }
+    .hero-enter.d1 { animation-delay: 60ms; }
+    .hero-enter.d2 { animation-delay: 120ms; }
+    .hero-enter.d3 { animation-delay: 180ms; }
+    .hero-enter.d4 { animation-delay: 240ms; }
+
+    @keyframes fadeRise {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .hero-enter, .reveal {
+        opacity: 1;
+        transform: none;
+        animation: none;
+        transition: none;
+      }
+      .bar-fill {
+        transform: scaleX(1);
+        transition: none;
+      }
+    }
   </style>
 </head>
 <body>
@@ -369,21 +642,63 @@
 
   <main>
     <section class="hero">
-      <div class="eyebrow">
+      <div class="eyebrow hero-enter">
         <span class="rec-dot"></span>
         Native Windows · Rust &amp; libobs
       </div>
-      <h1>Zero-bloat auto-recorder &amp; highlight clipper for PC games.</h1>
-      <p class="lead">
+      <h1 class="hero-enter d1">Zero-bloat auto-recorder &amp; highlight clipper for PC games</h1>
+      <p class="lead hero-enter d2">
         Upscale records your matches automatically using hardware NVENC, pins live combat and mission events onto an APM timeline, and optionally streams sessions directly to YouTube Live (Unlisted or Private) with automatic YouTube Chapters so your disk stays free.
       </p>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/ynglav13/Upscale/releases/latest">Download for Windows</a>
-        <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View Source on GitHub</a>
+      <div class="actions hero-enter d3">
+        <a class="btn btn-primary" href="https://github.com/ynglav13/Upscale/releases/latest">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download for Windows
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View source on GitHub</a>
       </div>
     </section>
 
-    <section class="grid">
+    <section class="preview-shell hero-enter d4" aria-label="Interactive timeline preview">
+      <div class="preview-top">
+        <div class="preview-meta">
+          <span class="rec-dot"></span>
+          <span class="preview-title">Ready or Not · Valley of the Dolls</span>
+          <span class="preview-tag">YouTube Live (Unlisted)</span>
+        </div>
+        <div class="preview-stats">
+          <span>1080p60 NVENC</span>
+          <span>8.4 Mbps</span>
+          <span>0% dropped</span>
+        </div>
+      </div>
+      <div class="timeline-box">
+        <div class="apm-bars" aria-hidden="true">
+          <i style="height:22%"></i><i style="height:28%"></i><i style="height:18%"></i><i style="height:34%"></i>
+          <i style="height:64%" class="peak"></i><i style="height:48%"></i><i style="height:30%"></i><i style="height:26%"></i>
+          <i style="height:42%"></i><i style="height:78%" class="peak"></i><i style="height:88%" class="peak"></i><i style="height:56%"></i>
+          <i style="height:36%"></i><i style="height:24%"></i><i style="height:30%"></i><i style="height:50%"></i>
+          <i style="height:44%"></i><i style="height:72%" class="peak"></i><i style="height:92%" class="peak"></i><i style="height:62%"></i>
+          <i style="height:38%"></i><i style="height:26%"></i><i style="height:20%"></i><i style="height:46%"></i>
+          <i style="height:68%" class="peak"></i><i style="height:84%" class="peak"></i><i style="height:52%"></i><i style="height:34%"></i>
+          <i style="height:28%"></i><i style="height:22%"></i><i style="height:40%"></i><i style="height:30%"></i>
+        </div>
+        <div class="playhead-track">
+          <div class="playhead-fill" id="playheadFill"></div>
+        </div>
+        <div class="markers">
+          <div class="marker-group" role="tablist" aria-label="Sample match chapters">
+            <button type="button" class="marker-btn" data-pos="0.14" data-info="02:14 · Suspect Down (Lobby Entry)">02:14 Suspect Down</button>
+            <button type="button" class="marker-btn active" data-pos="0.38" data-info="05:42 · Evidence Secured (Main Hall)">05:42 Evidence</button>
+            <button type="button" class="marker-btn" data-pos="0.62" data-info="09:18 · Suspect Arrested (Basement)">09:18 Arrested</button>
+            <button type="button" class="marker-btn" data-pos="0.84" data-info="12:35 · Mission Objective Completed">12:35 Objective</button>
+          </div>
+          <span class="marker-readout" id="markerReadout">05:42 · Evidence Secured (Main Hall)</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid reveal">
       <article class="card">
         <h2>Automatic Match &amp; Mission Capture</h2>
         <p>Detects Valorant matches, Ready or Not missions, CS2, Dota 2, League of Legends, and custom PC games automatically with per-game Capture, Video, and Audio profiles.</p>
@@ -402,10 +717,10 @@
       </article>
     </section>
 
-    <section id="performance" class="perf">
+    <section id="performance" class="perf reveal">
       <div class="section-head">
-        <h2>Performance comparison</h2>
-        <p>Built in native Rust with direct libobs hardware NVENC capture — no Chromium/Electron runtime, no Overwolf container, and minimal frame-time impact.</p>
+        <h2>Performance by architecture</h2>
+        <p>Upscale compiles directly to native Rust + libobs with hardware NVENC — avoiding Chromium/Electron shells, ad-injected overlay containers, and heavy background sync daemons.</p>
       </div>
       <div class="perf-grid">
         <div class="perf-card">
@@ -415,29 +730,29 @@
           </div>
           <div class="bar-list">
             <div class="bar-row is-upscale">
-              <span class="bar-label">Upscale</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 8%;"></div></div>
+              <span class="bar-label">Upscale (Native Rust)</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 8%; --delay: 0ms;"></div></div>
               <span class="bar-val">~40 MB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">NVIDIA App</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 22%;"></div></div>
+              <span class="bar-label">GPU Driver Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 50ms;"></div></div>
               <span class="bar-val">~120 MB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">OBS Studio</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 33%;"></div></div>
+              <span class="bar-label">Studio Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 33%; --delay: 100ms;"></div></div>
               <span class="bar-val">~180 MB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Outplayed</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 76%;"></div></div>
-              <span class="bar-val">~420 MB</span>
+              <span class="bar-label">Overwolf-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 76%; --delay: 150ms;"></div></div>
+              <span class="bar-val">~400+ MB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Medal.tv</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
-              <span class="bar-val">~550 MB</span>
+              <span class="bar-label">Electron-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <span class="bar-val">~500+ MB</span>
             </div>
           </div>
         </div>
@@ -449,29 +764,29 @@
           </div>
           <div class="bar-list">
             <div class="bar-row is-upscale">
-              <span class="bar-label">Upscale</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 19%;"></div></div>
+              <span class="bar-label">Upscale (Native Rust)</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 19%; --delay: 0ms;"></div></div>
               <span class="bar-val">~0.8%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">NVIDIA App</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 24%;"></div></div>
+              <span class="bar-label">GPU Driver Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 24%; --delay: 50ms;"></div></div>
               <span class="bar-val">~1.0%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">OBS Studio</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 43%;"></div></div>
+              <span class="bar-label">Studio Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 43%; --delay: 100ms;"></div></div>
               <span class="bar-val">~1.8%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Outplayed</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 83%;"></div></div>
-              <span class="bar-val">~3.5%</span>
+              <span class="bar-label">Overwolf-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 83%; --delay: 150ms;"></div></div>
+              <span class="bar-val">~3–4%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Medal.tv</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
-              <span class="bar-val">~4.2%</span>
+              <span class="bar-label">Electron-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <span class="bar-val">~4–5%</span>
             </div>
           </div>
         </div>
@@ -483,29 +798,29 @@
           </div>
           <div class="bar-list">
             <div class="bar-row is-upscale">
-              <span class="bar-label">Upscale</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 16%;"></div></div>
+              <span class="bar-label">Upscale (Native Rust)</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 16%; --delay: 0ms;"></div></div>
               <span class="bar-val">&lt; 1%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">NVIDIA App</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 22%;"></div></div>
+              <span class="bar-label">GPU Driver Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 50ms;"></div></div>
               <span class="bar-val">~1%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">OBS Studio</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 40%;"></div></div>
+              <span class="bar-label">Studio Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 40%; --delay: 100ms;"></div></div>
               <span class="bar-val">~2%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Outplayed</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 80%;"></div></div>
-              <span class="bar-val">~4%</span>
+              <span class="bar-label">Overwolf-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 80%; --delay: 150ms;"></div></div>
+              <span class="bar-val">~3–4%</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Medal.tv</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
-              <span class="bar-val">~5%</span>
+              <span class="bar-label">Electron-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <span class="bar-val">~4–5%</span>
             </div>
           </div>
         </div>
@@ -517,40 +832,40 @@
           </div>
           <div class="bar-list">
             <div class="bar-row is-upscale">
-              <span class="bar-label">Upscale (Live)</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 2%;"></div></div>
+              <span class="bar-label">Upscale (YouTube Live)</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 2%; --delay: 0ms;"></div></div>
               <span class="bar-val">0 GB</span>
             </div>
             <div class="bar-row is-upscale">
-              <span class="bar-label">Upscale (MP4)</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 60%;"></div></div>
+              <span class="bar-label">Upscale (Local MP4)</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 50ms;"></div></div>
               <span class="bar-val">~5.4 GB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">OBS Studio</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 60%;"></div></div>
+              <span class="bar-label">Studio Recorders</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 100ms;"></div></div>
               <span class="bar-val">~5.4 GB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">Outplayed</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 72%;"></div></div>
+              <span class="bar-label">Overwolf-based Apps</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 72%; --delay: 150ms;"></div></div>
               <span class="bar-val">~6.5 GB</span>
             </div>
             <div class="bar-row">
-              <span class="bar-label">NVIDIA / Medal</span>
-              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+              <span class="bar-label">High-bitrate Local</span>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
               <span class="bar-val">~9.0 GB</span>
             </div>
           </div>
         </div>
       </div>
-      <p class="compare-note">Typical Windows 11 measurements at 1080p60 hardware NVENC (12 Mbps). Actual CPU, RAM, and FPS impact vary by GPU, game, and active overlays.</p>
+      <p class="compare-note">Illustrative estimates by recorder architecture on Windows 11 at 1080p60 hardware NVENC (12 Mbps). Actual RAM, CPU, and FPS impact depend on hardware, scenes, and enabled overlays.</p>
     </section>
 
-    <section id="compare" class="compare">
+    <section id="compare" class="compare reveal">
       <div class="section-head">
-        <h2>How Upscale compares</h2>
-        <p>Built specifically for automatic gameplay capture without Electron overhead, Overwolf ads, or paid cloud storage.</p>
+        <h2>Feature comparison</h2>
+        <p>How Upscale's default out-of-the-box workflow compares with popular Windows game recorders.</p>
       </div>
       <div class="table-wrap">
         <table class="compare-table">
@@ -566,16 +881,16 @@
           </thead>
           <tbody>
             <tr>
-              <td>App Engine &amp; Footprint</td>
-              <td class="col-upscale">Native Rust + libobs (~40 MB RAM)</td>
-              <td>Native C++ (Manual setup)</td>
-              <td>Electron + Ads</td>
-              <td>Overwolf + Ads</td>
-              <td>Native (NVIDIA GPU only)</td>
+              <td>App Stack</td>
+              <td class="col-upscale">Native Rust + libobs</td>
+              <td>Native C++ (Qt)</td>
+              <td>Electron</td>
+              <td>Overwolf</td>
+              <td>Native (NVIDIA GPU)</td>
             </tr>
             <tr>
               <td>Auto-Record per Match / Mission</td>
-              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Valorant, RoN, CS2, LoL &amp; more</span></td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Valorant, RoN, CS2, LoL</span></td>
               <td><span class="mark"><span class="dot-no">✕</span> Manual / plugins</span></td>
               <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
               <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
@@ -591,14 +906,14 @@
             </tr>
             <tr>
               <td>YouTube Live Zero-Disk + Chapters</td>
-              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> 1-click per match</span></td>
-              <td><span class="mark"><span class="dot-part">~</span> Manual stream only</span></td>
-              <td><span class="mark"><span class="dot-no">✕</span> Paid cloud storage</span></td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Automatic per match</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Manual stream</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> Cloud storage plans</span></td>
               <td><span class="mark"><span class="dot-no">✕</span> Local disk only</span></td>
-              <td><span class="mark"><span class="dot-part">~</span> Manual stream only</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Manual stream</span></td>
             </tr>
             <tr>
-              <td>Per-App Audio &amp; Clean Mic</td>
+              <td>Per-App Audio &amp; Mic Filter</td>
               <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Game + Discord + Mic</span></td>
               <td><span class="mark"><span class="dot-part">~</span> Manual routing</span></td>
               <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
@@ -609,25 +924,25 @@
               <td>Lossless Instant Clipping</td>
               <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> FFmpeg stream copy</span></td>
               <td><span class="mark"><span class="dot-no">✕</span> External editor</span></td>
-              <td><span class="mark"><span class="dot-part">~</span> Re-encodes*</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Built-in editor</span></td>
               <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
               <td><span class="mark"><span class="dot-part">~</span> Basic trim</span></td>
             </tr>
             <tr>
-              <td>Pricing &amp; Privacy</td>
-              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Free, No Ads, Open-Source</span></td>
+              <td>License &amp; Pricing</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Free &amp; Open-Source</span></td>
               <td><span class="mark"><span class="dot-yes">✓</span> Free &amp; Open-Source</span></td>
-              <td>Account + Subscription</td>
-              <td>Ads + Subscription</td>
-              <td>Free (Closed-source)</td>
+              <td>Freemium</td>
+              <td>Ad-supported / Pro</td>
+              <td>Free (Proprietary)</td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p class="compare-note">*Comparison reflects default out-of-the-box behavior on Windows without third-party plugins or paid plans.</p>
+      <p class="compare-note">Comparison reflects publicly documented default behavior on Windows without third-party plugins. All product names and trademarks are the property of their respective owners.</p>
     </section>
 
-    <section class="notice">
+    <section class="notice reveal">
       <h2>How Upscale Uses Google &amp; YouTube APIs</h2>
       <p>
         Connecting a Google account in Upscale is completely optional. When enabled, Upscale uses the YouTube Data API v3 solely on your local machine to create YouTube Live broadcasts for your gameplay sessions, bind your RTMP stream, and add highlight timestamps as YouTube Chapters to your own videos. Upscale has no backend server and never collects, sells, or shares your Google account data. Read our full <a href="./privacy.html" style="text-decoration:underline;">Privacy Policy</a>.
@@ -645,5 +960,36 @@
       </div>
     </div>
   </footer>
+
+  <script>
+    (function () {
+      var fill = document.getElementById('playheadFill');
+      var readout = document.getElementById('markerReadout');
+      var buttons = document.querySelectorAll('.marker-btn');
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          if (fill) fill.style.transform = 'scaleX(' + btn.dataset.pos + ')';
+          if (readout) readout.textContent = btn.dataset.info;
+        });
+      });
+
+      var reveals = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window) {
+        var io = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.12 });
+        reveals.forEach(function (el) { io.observe(el); });
+      } else {
+        reveals.forEach(function (el) { el.classList.add('is-visible'); });
+      }
+    })();
+  </script>
 </body>
 </html>
