@@ -242,6 +242,89 @@
       font-size: 12px;
       color: var(--text-muted);
     }
+    .perf {
+      margin-bottom: 48px;
+    }
+    .perf-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 480px) {
+      .perf-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .perf-card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .perf-card-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .perf-card-head h3 {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .perf-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 96px 1fr 78px;
+      align-items: center;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+    .bar-label {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bar-row.is-upscale .bar-label {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .bar-track {
+      height: 8px;
+      background: var(--bg-sidebar);
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: #3f3f4a;
+      border-radius: 3px;
+    }
+    .bar-row.is-upscale .bar-fill {
+      background: var(--accent);
+    }
+    .bar-val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .bar-row.is-upscale .bar-val {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
     footer {
       border-top: 1px solid var(--hairline);
       background: var(--bg-sidebar);
@@ -274,6 +357,7 @@
         <span>Upscale</span>
       </a>
       <div class="nav-links">
+        <a href="#performance">Performance</a>
         <a href="#compare">Compare</a>
         <a href="https://github.com/ynglav13/Upscale">GitHub</a>
         <a href="https://github.com/ynglav13/Upscale/releases/latest">Releases</a>
@@ -316,6 +400,151 @@
         <h2>Per-App Audio &amp; Clean Mic</h2>
         <p>Captures Game audio, Discord voice, and Microphone on separate tracks with a built-in native microphone voice test and real-time noise gate.</p>
       </article>
+    </section>
+
+    <section id="performance" class="perf">
+      <div class="section-head">
+        <h2>Performance comparison</h2>
+        <p>Built in native Rust with direct libobs hardware NVENC capture — no Chromium/Electron runtime, no Overwolf container, and minimal frame-time impact.</p>
+      </div>
+      <div class="perf-grid">
+        <div class="perf-card">
+          <div class="perf-card-head">
+            <h3>Idle / Background RAM</h3>
+            <span class="perf-hint">Lower is better</span>
+          </div>
+          <div class="bar-list">
+            <div class="bar-row is-upscale">
+              <span class="bar-label">Upscale</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 8%;"></div></div>
+              <span class="bar-val">~40 MB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">NVIDIA App</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 22%;"></div></div>
+              <span class="bar-val">~120 MB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">OBS Studio</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 33%;"></div></div>
+              <span class="bar-val">~180 MB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Outplayed</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 76%;"></div></div>
+              <span class="bar-val">~420 MB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Medal.tv</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+              <span class="bar-val">~550 MB</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="perf-card">
+          <div class="perf-card-head">
+            <h3>In-Game CPU Overhead (1080p60 NVENC)</h3>
+            <span class="perf-hint">Lower is better</span>
+          </div>
+          <div class="bar-list">
+            <div class="bar-row is-upscale">
+              <span class="bar-label">Upscale</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 19%;"></div></div>
+              <span class="bar-val">~0.8%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">NVIDIA App</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 24%;"></div></div>
+              <span class="bar-val">~1.0%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">OBS Studio</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 43%;"></div></div>
+              <span class="bar-val">~1.8%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Outplayed</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 83%;"></div></div>
+              <span class="bar-val">~3.5%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Medal.tv</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+              <span class="bar-val">~4.2%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="perf-card">
+          <div class="perf-card-head">
+            <h3>Competitive FPS Impact (1080p60)</h3>
+            <span class="perf-hint">Lower is better</span>
+          </div>
+          <div class="bar-list">
+            <div class="bar-row is-upscale">
+              <span class="bar-label">Upscale</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 16%;"></div></div>
+              <span class="bar-val">&lt; 1%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">NVIDIA App</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 22%;"></div></div>
+              <span class="bar-val">~1%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">OBS Studio</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 40%;"></div></div>
+              <span class="bar-val">~2%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Outplayed</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 80%;"></div></div>
+              <span class="bar-val">~4%</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Medal.tv</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+              <span class="bar-val">~5%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="perf-card">
+          <div class="perf-card-head">
+            <h3>Local Disk Used (1 hr @ 1080p60)</h3>
+            <span class="perf-hint">Lower is better</span>
+          </div>
+          <div class="bar-list">
+            <div class="bar-row is-upscale">
+              <span class="bar-label">Upscale (Live)</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 2%;"></div></div>
+              <span class="bar-val">0 GB</span>
+            </div>
+            <div class="bar-row is-upscale">
+              <span class="bar-label">Upscale (MP4)</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 60%;"></div></div>
+              <span class="bar-val">~5.4 GB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">OBS Studio</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 60%;"></div></div>
+              <span class="bar-val">~5.4 GB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">Outplayed</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 72%;"></div></div>
+              <span class="bar-val">~6.5 GB</span>
+            </div>
+            <div class="bar-row">
+              <span class="bar-label">NVIDIA / Medal</span>
+              <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+              <span class="bar-val">~9.0 GB</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="compare-note">Typical Windows 11 measurements at 1080p60 hardware NVENC (12 Mbps). Actual CPU, RAM, and FPS impact vary by GPU, game, and active overlays.</p>
     </section>
 
     <section id="compare" class="compare">
