@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- GOOGLE_SITE_VERIFICATION_PLACEHOLDER -->
-  <title>Upscale — Native PC Game Recorder &amp; Highlight Clipper</title>
+  <title>Upscale — PC Game Recorder &amp; Highlight Clipper</title>
   <meta name="description" content="Upscale is a native Rust + libobs desktop recorder, automatic highlight clipper, and optional YouTube Live zero-disk streamer for PC gamers." />
   <style>
     :root {
@@ -13,7 +13,7 @@
       --bg-card: #18181c;
       --bg-raised: #202026;
       --hairline: rgba(237, 237, 239, 0.08);
-      --hairline-strong: rgba(237, 237, 239, 0.14);
+      --hairline-strong: rgba(237, 237, 239, 0.16);
       --text-primary: #ededef;
       --text-secondary: #9e9ea8;
       --text-muted: #6e6e78;
@@ -38,6 +38,7 @@
       color: var(--text-primary);
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
 
     a {
@@ -52,17 +53,28 @@
       border-radius: 6px;
     }
 
-    /* Header */
+    /* Header & Scroll Progress */
     header {
-      background: rgba(13, 13, 15, 0.88);
-      backdrop-filter: blur(8px);
+      background: rgba(13, 13, 15, 0.86);
+      backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--hairline);
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 30;
+    }
+    .scroll-progress {
+      position: absolute;
+      left: 0;
+      bottom: -1px;
+      width: 100%;
+      height: 2px;
+      background: var(--accent);
+      transform-origin: left center;
+      transform: scaleX(0);
+      will-change: transform;
     }
     .nav {
-      max-width: 960px;
+      max-width: 1000px;
       margin: 0 auto;
       padding: 16px 24px;
       display: flex;
@@ -94,44 +106,57 @@
     }
     .nav-links a {
       color: var(--text-secondary);
-      transition: color 160ms var(--ease);
+      position: relative;
+      padding: 4px 0;
+      transition: color 180ms var(--ease);
     }
-    .nav-links a:hover {
+    .nav-links a::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1px;
+      background: var(--text-primary);
+      transform: scaleX(0);
+      transform-origin: left center;
+      transition: transform 240ms var(--ease);
+    }
+    .nav-links a:hover,
+    .nav-links a.active {
       color: var(--text-primary);
     }
+    .nav-links a:hover::after,
+    .nav-links a.active::after {
+      transform: scaleX(1);
+    }
 
-    /* Main Layout */
+    /* Main Container */
     main {
-      max-width: 960px;
+      max-width: 1000px;
       margin: 0 auto;
-      padding: 64px 24px 80px;
+      padding: 72px 24px 88px;
     }
 
-    /* Hero */
+    /* Asymmetric Split Hero */
     .hero {
-      max-width: 680px;
-      margin-bottom: 40px;
-    }
-    .eyebrow {
-      display: inline-flex;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.65fr);
       align-items: center;
-      gap: 8px;
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-secondary);
-      background: var(--bg-card);
-      border: 1px solid var(--hairline);
-      border-radius: 8px;
-      padding: 4px 12px;
-      margin-bottom: 20px;
+      gap: 48px;
+      padding-bottom: 64px;
+      margin-bottom: 64px;
+      border-bottom: 1px solid var(--hairline);
+    }
+    .hero-copy {
+      max-width: 600px;
     }
     h1 {
-      font-size: 40px;
-      line-height: 1.12;
-      letter-spacing: -0.025em;
+      font-size: 44px;
+      line-height: 1.1;
+      letter-spacing: -0.03em;
       font-weight: 600;
-      margin-bottom: 16px;
+      margin-bottom: 20px;
     }
     .lead {
       font-size: 16px;
@@ -147,16 +172,19 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      height: 40px;
-      padding: 0 16px;
+      height: 44px;
+      padding: 0 20px;
       border-radius: 8px;
       font-size: 14px;
       font-weight: 500;
       border: 1px solid transparent;
-      transition: background-color 160ms var(--ease), border-color 160ms var(--ease), transform 120ms var(--ease);
+      transition: background-color 180ms var(--ease), border-color 180ms var(--ease), transform 180ms var(--ease);
+    }
+    .btn:hover {
+      transform: translateY(-1px);
     }
     .btn:active {
-      transform: scale(0.985);
+      transform: translateY(0) scale(0.985);
     }
     .btn-primary {
       background: var(--text-primary);
@@ -176,205 +204,132 @@
       border-color: var(--hairline-strong);
     }
 
-    /* Interactive Timeline Preview Moment */
-    .preview-shell {
+    /* Hero Telemetry Rail */
+    .hero-metrics {
       background: var(--bg-card);
       border: 1px solid var(--hairline);
       border-radius: 12px;
-      padding: 16px 20px 20px;
-      margin-bottom: 56px;
+      overflow: hidden;
     }
-    .preview-top {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
+    .metric-item {
+      padding: 20px 24px;
       border-bottom: 1px solid var(--hairline);
-      margin-bottom: 16px;
+      transition: background-color 200ms var(--ease);
     }
-    .preview-meta {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 13px;
+    .metric-item:last-child {
+      border-bottom: none;
     }
-    .preview-title {
-      font-weight: 500;
-      color: var(--text-primary);
-    }
-    .preview-tag {
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--text-secondary);
-      font-variant-numeric: tabular-nums;
-    }
-    .preview-stats {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      font-family: var(--mono);
-      font-size: 12px;
-      color: var(--text-secondary);
-      font-variant-numeric: tabular-nums;
-    }
-    .preview-stats span {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .timeline-box {
-      position: relative;
-      background: var(--bg-sidebar);
-      border: 1px solid var(--hairline);
-      border-radius: 8px;
-      padding: 16px;
-    }
-    .apm-bars {
-      display: grid;
-      grid-template-columns: repeat(32, 1fr);
-      align-items: end;
-      gap: 4px;
-      height: 52px;
-      margin-bottom: 12px;
-    }
-    .apm-bars i {
-      display: block;
-      background: #2b2b34;
-      border-radius: 2px;
-      transition: background-color 160ms var(--ease);
-    }
-    .apm-bars i.peak {
-      background: rgba(229, 72, 77, 0.55);
-    }
-    .playhead-track {
-      position: relative;
-      height: 4px;
-      background: #26262e;
-      border-radius: 2px;
-      margin-bottom: 16px;
-    }
-    .playhead-fill {
-      height: 100%;
-      width: 100%;
-      background: var(--accent);
-      border-radius: 2px;
-      transform-origin: left center;
-      transform: scaleX(0.38);
-      transition: transform 320ms var(--ease);
-    }
-    .markers {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .marker-group {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .marker-btn {
-      font-family: var(--mono);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      color: var(--text-secondary);
-      background: var(--bg-card);
-      border: 1px solid var(--hairline);
-      border-radius: 6px;
-      padding: 4px 10px;
-      cursor: pointer;
-      transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease), transform 120ms var(--ease);
-    }
-    .marker-btn:hover {
+    .metric-item:hover {
       background: var(--bg-raised);
-      color: var(--text-primary);
-      border-color: var(--hairline-strong);
     }
-    .marker-btn:active {
-      transform: scale(0.98);
-    }
-    .marker-btn.active {
-      background: var(--accent-soft);
-      border-color: rgba(229, 72, 77, 0.45);
-      color: var(--text-primary);
-    }
-    .marker-readout {
+    .metric-val {
       font-family: var(--mono);
-      font-size: 12px;
-      color: var(--text-muted);
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
       font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      line-height: 1.2;
+      margin-bottom: 4px;
+    }
+    .metric-val.accent {
+      color: var(--accent);
+    }
+    .metric-label {
+      font-size: 13px;
+      color: var(--text-secondary);
     }
 
-    /* Feature Grid */
+    /* Feature Grid (2x2 with subtle cursor sheen) */
+    .features-section {
+      margin-bottom: 72px;
+    }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
-      margin-bottom: 64px;
     }
     .card {
+      position: relative;
       background: var(--bg-card);
       border: 1px solid var(--hairline);
       border-radius: 12px;
-      padding: 20px;
-      transition: border-color 180ms var(--ease), background-color 180ms var(--ease);
+      padding: 24px;
+      overflow: hidden;
+      transition: border-color 220ms var(--ease), transform 260ms var(--ease), background-color 220ms var(--ease);
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), rgba(237, 237, 239, 0.055), transparent 65%);
+      opacity: 0;
+      transition: opacity 260ms var(--ease);
+      pointer-events: none;
     }
     .card:hover {
       border-color: var(--hairline-strong);
-      background: #1b1b20;
+      transform: translateY(-2px);
+      background: #1a1a1f;
+    }
+    .card:hover::before {
+      opacity: 1;
+    }
+    .card-num {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+      font-variant-numeric: tabular-nums;
     }
     .card h2 {
-      font-size: 15px;
+      font-size: 16px;
       font-weight: 600;
       margin-bottom: 8px;
+      letter-spacing: -0.01em;
     }
     .card p {
-      font-size: 13.5px;
+      font-size: 14px;
       color: var(--text-secondary);
     }
 
     /* Section Headings */
     .section-head {
-      margin-bottom: 20px;
+      margin-bottom: 24px;
     }
     .section-head h2 {
-      font-size: 24px;
+      font-size: 26px;
       font-weight: 600;
       letter-spacing: -0.02em;
       margin-bottom: 8px;
     }
     .section-head p {
-      font-size: 14px;
+      font-size: 14.5px;
       color: var(--text-secondary);
       max-width: 680px;
     }
 
     /* Performance Section */
     .perf {
-      margin-bottom: 64px;
-      scroll-margin-top: 80px;
+      margin-bottom: 72px;
+      scroll-margin-top: 84px;
     }
     .perf-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 16px;
-    }
-    @media (max-width: 480px) {
-      .perf-grid {
-        grid-template-columns: 1fr;
-      }
-      h1 {
-        font-size: 32px;
-      }
     }
     .perf-card {
       background: var(--bg-card);
       border: 1px solid var(--hairline);
       border-radius: 12px;
-      padding: 20px;
+      padding: 20px 24px;
+      transition: border-color 220ms var(--ease), transform 260ms var(--ease);
+    }
+    .perf-card:hover {
+      border-color: var(--hairline-strong);
+      transform: translateY(-2px);
     }
     .perf-card-head {
       display: flex;
@@ -384,7 +339,7 @@
       margin-bottom: 16px;
     }
     .perf-card-head h3 {
-      font-size: 14px;
+      font-size: 14.5px;
       font-weight: 600;
       color: var(--text-primary);
     }
@@ -401,15 +356,10 @@
     }
     .bar-row {
       display: grid;
-      grid-template-columns: 152px 1fr 76px;
+      grid-template-columns: 148px 1fr 72px;
       align-items: center;
       gap: 12px;
       font-size: 12.5px;
-    }
-    @media (max-width: 520px) {
-      .bar-row {
-        grid-template-columns: 124px 1fr 68px;
-      }
     }
     .bar-label {
       color: var(--text-secondary);
@@ -435,8 +385,9 @@
       border-radius: 3px;
       transform-origin: left center;
       transform: scaleX(0);
-      transition: transform 640ms var(--ease);
+      transition: transform 760ms var(--ease);
       transition-delay: var(--delay, 0ms);
+      will-change: transform;
     }
     .perf.is-visible .bar-fill {
       transform: scaleX(1);
@@ -459,8 +410,8 @@
 
     /* Comparison Table */
     .compare {
-      margin-bottom: 64px;
-      scroll-margin-top: 80px;
+      margin-bottom: 72px;
+      scroll-margin-top: 84px;
     }
     .table-wrap {
       background: var(--bg-card);
@@ -482,10 +433,23 @@
       vertical-align: middle;
     }
     .compare-table tbody tr {
-      transition: background-color 140ms var(--ease);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 420ms var(--ease), transform 420ms var(--ease), background-color 140ms var(--ease);
     }
+    .compare.is-visible .compare-table tbody tr {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .compare.is-visible .compare-table tbody tr:nth-child(1) { transition-delay: 40ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(2) { transition-delay: 80ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(3) { transition-delay: 120ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(4) { transition-delay: 160ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(5) { transition-delay: 200ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(6) { transition-delay: 240ms; }
+    .compare.is-visible .compare-table tbody tr:nth-child(7) { transition-delay: 280ms; }
     .compare-table tbody tr:hover {
-      background: rgba(237, 237, 239, 0.02);
+      background: rgba(237, 237, 239, 0.025);
     }
     .compare-table tbody tr:last-child td {
       border-bottom: none;
@@ -539,7 +503,7 @@
       background: var(--bg-card);
       border: 1px solid var(--hairline);
       border-radius: 12px;
-      padding: 20px 24px;
+      padding: 24px;
     }
     .notice h2 {
       font-size: 15px;
@@ -557,7 +521,7 @@
       background: var(--bg-sidebar);
     }
     .footer-inner {
-      max-width: 960px;
+      max-width: 1000px;
       margin: 0 auto;
       padding: 20px 24px;
       display: flex;
@@ -580,25 +544,42 @@
       color: var(--text-primary);
     }
 
-    /* Purposeful Entrance & Scroll Reveal */
+    /* Motion: Staggered Load + Scroll Reveal */
+    .hero-enter {
+      opacity: 0;
+      transform: translateY(14px);
+      animation: fadeRise 560ms var(--ease) forwards;
+    }
+    .hero-enter.d1 { animation-delay: 80ms; }
+    .hero-enter.d2 { animation-delay: 160ms; }
+    .hero-enter.d3 { animation-delay: 240ms; }
+
     .reveal {
       opacity: 0;
-      transform: translateY(12px);
-      transition: opacity 480ms var(--ease), transform 480ms var(--ease);
+      transform: translateY(16px);
+      transition: opacity 560ms var(--ease), transform 560ms var(--ease);
     }
     .reveal.is-visible {
       opacity: 1;
       transform: translateY(0);
     }
-    .hero-enter {
+    .stagger-grid .card {
       opacity: 0;
-      transform: translateY(10px);
-      animation: fadeRise 480ms var(--ease) forwards;
+      transform: translateY(14px);
+      transition: opacity 480ms var(--ease), transform 480ms var(--ease), border-color 220ms var(--ease), background-color 220ms var(--ease);
     }
-    .hero-enter.d1 { animation-delay: 60ms; }
-    .hero-enter.d2 { animation-delay: 120ms; }
-    .hero-enter.d3 { animation-delay: 180ms; }
-    .hero-enter.d4 { animation-delay: 240ms; }
+    .stagger-grid.is-visible .card {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .stagger-grid.is-visible .card:nth-child(1) { transition-delay: 0ms; }
+    .stagger-grid.is-visible .card:nth-child(2) { transition-delay: 80ms; }
+    .stagger-grid.is-visible .card:nth-child(3) { transition-delay: 160ms; }
+    .stagger-grid.is-visible .card:nth-child(4) { transition-delay: 240ms; }
+    .stagger-grid.is-visible .card:hover {
+      transition-delay: 0ms;
+      transform: translateY(-2px);
+    }
 
     @keyframes fadeRise {
       to {
@@ -607,9 +588,57 @@
       }
     }
 
+    /* Responsive */
+    @media (max-width: 820px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 32px;
+        padding-bottom: 48px;
+        margin-bottom: 48px;
+      }
+      .hero-metrics {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+      }
+      .metric-item {
+        border-bottom: none;
+        border-right: 1px solid var(--hairline);
+        padding: 16px;
+      }
+      .metric-item:last-child {
+        border-right: none;
+      }
+      .grid,
+      .perf-grid {
+        grid-template-columns: 1fr;
+      }
+      h1 {
+        font-size: 34px;
+      }
+    }
+    @media (max-width: 540px) {
+      .hero-metrics {
+        grid-template-columns: 1fr;
+      }
+      .metric-item {
+        border-right: none;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .metric-item:last-child {
+        border-bottom: none;
+      }
+      .bar-row {
+        grid-template-columns: 120px 1fr 64px;
+      }
+      .nav-links {
+        gap: 12px;
+        font-size: 13px;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
-      .hero-enter, .reveal {
+      .hero-enter, .reveal, .stagger-grid .card, .compare-table tbody tr {
         opacity: 1;
         transform: none;
         animation: none;
@@ -618,6 +647,9 @@
       .bar-fill {
         transform: scaleX(1);
         transition: none;
+      }
+      .scroll-progress {
+        display: none;
       }
     }
   </style>
@@ -630,91 +662,72 @@
         <span>Upscale</span>
       </a>
       <div class="nav-links">
-        <a href="#performance">Performance</a>
-        <a href="#compare">Compare</a>
+        <a href="#performance" data-nav="performance">Performance</a>
+        <a href="#compare" data-nav="compare">Compare</a>
         <a href="https://github.com/ynglav13/Upscale">GitHub</a>
         <a href="https://github.com/ynglav13/Upscale/releases/latest">Releases</a>
-        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./privacy.html">Privacy</a>
         <a href="./terms.html">Terms</a>
       </div>
     </nav>
+    <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
   </header>
 
   <main>
     <section class="hero">
-      <div class="eyebrow hero-enter">
-        <span class="rec-dot"></span>
-        Native Windows · Rust &amp; libobs
+      <div class="hero-copy">
+        <h1 class="hero-enter">Zero-bloat auto-recorder &amp; highlight clipper for PC games</h1>
+        <p class="lead hero-enter d1">
+          Upscale records your matches automatically using hardware NVENC, pins live combat and mission events onto an APM timeline, and optionally streams sessions directly to YouTube Live (Unlisted or Private) with automatic YouTube Chapters so your disk stays free.
+        </p>
+        <div class="actions hero-enter d2">
+          <a class="btn btn-primary" href="https://github.com/ynglav13/Upscale/releases/latest">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Download for Windows
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View source on GitHub</a>
+        </div>
       </div>
-      <h1 class="hero-enter d1">Zero-bloat auto-recorder &amp; highlight clipper for PC games</h1>
-      <p class="lead hero-enter d2">
-        Upscale records your matches automatically using hardware NVENC, pins live combat and mission events onto an APM timeline, and optionally streams sessions directly to YouTube Live (Unlisted or Private) with automatic YouTube Chapters so your disk stays free.
-      </p>
-      <div class="actions hero-enter d3">
-        <a class="btn btn-primary" href="https://github.com/ynglav13/Upscale/releases/latest">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download for Windows
-        </a>
-        <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View source on GitHub</a>
-      </div>
+
+      <aside class="hero-metrics hero-enter d3" aria-label="Key footprint figures">
+        <div class="metric-item">
+          <div class="metric-val" data-count="40" data-prefix="~" data-suffix=" MB">~40 MB</div>
+          <div class="metric-label">Idle memory footprint</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-val">&lt; 1%</div>
+          <div class="metric-label">1080p60 NVENC FPS impact</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-val accent">0 GB</div>
+          <div class="metric-label">Disk used in YouTube Live mode</div>
+        </div>
+      </aside>
     </section>
 
-    <section class="preview-shell hero-enter d4" aria-label="Interactive timeline preview">
-      <div class="preview-top">
-        <div class="preview-meta">
-          <span class="rec-dot"></span>
-          <span class="preview-title">Ready or Not · Valley of the Dolls</span>
-          <span class="preview-tag">YouTube Live (Unlisted)</span>
-        </div>
-        <div class="preview-stats">
-          <span>1080p60 NVENC</span>
-          <span>8.4 Mbps</span>
-          <span>0% dropped</span>
-        </div>
+    <section class="features-section">
+      <div class="grid stagger-grid" id="featureGrid">
+        <article class="card">
+          <span class="card-num">01</span>
+          <h2>Automatic Match &amp; Mission Capture</h2>
+          <p>Detects Valorant matches, Ready or Not missions, CS2, Dota 2, League of Legends, and custom PC games automatically with per-game Capture, Video, and Audio profiles.</p>
+        </article>
+        <article class="card">
+          <span class="card-num">02</span>
+          <h2>Live Event Timeline &amp; Fast Clipping</h2>
+          <p>Pins Kills, Clutches, Aces, Suspect Down, Arrested, Evidence, and Objective markers onto a dual-layer timeline for instant review and lossless FFmpeg highlight export.</p>
+        </article>
+        <article class="card">
+          <span class="card-num">03</span>
+          <h2>YouTube Live (Zero-Disk Mode)</h2>
+          <p>Sign in with Google to auto-create a titled YouTube Live broadcast (Unlisted, Private, or Public) per session, monitor live bitrate &amp; dropped frames, and publish highlight timestamps as YouTube Chapters.</p>
+        </article>
+        <article class="card">
+          <span class="card-num">04</span>
+          <h2>Per-App Audio &amp; Clean Mic</h2>
+          <p>Captures Game audio, Discord voice, and Microphone on separate tracks with a built-in native microphone voice test and real-time noise gate.</p>
+        </article>
       </div>
-      <div class="timeline-box">
-        <div class="apm-bars" aria-hidden="true">
-          <i style="height:22%"></i><i style="height:28%"></i><i style="height:18%"></i><i style="height:34%"></i>
-          <i style="height:64%" class="peak"></i><i style="height:48%"></i><i style="height:30%"></i><i style="height:26%"></i>
-          <i style="height:42%"></i><i style="height:78%" class="peak"></i><i style="height:88%" class="peak"></i><i style="height:56%"></i>
-          <i style="height:36%"></i><i style="height:24%"></i><i style="height:30%"></i><i style="height:50%"></i>
-          <i style="height:44%"></i><i style="height:72%" class="peak"></i><i style="height:92%" class="peak"></i><i style="height:62%"></i>
-          <i style="height:38%"></i><i style="height:26%"></i><i style="height:20%"></i><i style="height:46%"></i>
-          <i style="height:68%" class="peak"></i><i style="height:84%" class="peak"></i><i style="height:52%"></i><i style="height:34%"></i>
-          <i style="height:28%"></i><i style="height:22%"></i><i style="height:40%"></i><i style="height:30%"></i>
-        </div>
-        <div class="playhead-track">
-          <div class="playhead-fill" id="playheadFill"></div>
-        </div>
-        <div class="markers">
-          <div class="marker-group" role="tablist" aria-label="Sample match chapters">
-            <button type="button" class="marker-btn" data-pos="0.14" data-info="02:14 · Suspect Down (Lobby Entry)">02:14 Suspect Down</button>
-            <button type="button" class="marker-btn active" data-pos="0.38" data-info="05:42 · Evidence Secured (Main Hall)">05:42 Evidence</button>
-            <button type="button" class="marker-btn" data-pos="0.62" data-info="09:18 · Suspect Arrested (Basement)">09:18 Arrested</button>
-            <button type="button" class="marker-btn" data-pos="0.84" data-info="12:35 · Mission Objective Completed">12:35 Objective</button>
-          </div>
-          <span class="marker-readout" id="markerReadout">05:42 · Evidence Secured (Main Hall)</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="grid reveal">
-      <article class="card">
-        <h2>Automatic Match &amp; Mission Capture</h2>
-        <p>Detects Valorant matches, Ready or Not missions, CS2, Dota 2, League of Legends, and custom PC games automatically with per-game Capture, Video, and Audio profiles.</p>
-      </article>
-      <article class="card">
-        <h2>Live Event Timeline &amp; Fast Clipping</h2>
-        <p>Pins Kills, Clutches, Aces, Suspect Down, Arrested, Evidence, and Objective markers onto a dual-layer timeline for instant review and lossless FFmpeg highlight export.</p>
-      </article>
-      <article class="card">
-        <h2>YouTube Live (Zero-Disk Mode)</h2>
-        <p>Sign in with Google to auto-create a titled YouTube Live broadcast (Unlisted, Private, or Public) per session, monitor live bitrate &amp; dropped frames, and publish highlight timestamps as YouTube Chapters.</p>
-      </article>
-      <article class="card">
-        <h2>Per-App Audio &amp; Clean Mic</h2>
-        <p>Captures Game audio, Discord voice, and Microphone on separate tracks with a built-in native microphone voice test and real-time noise gate.</p>
-      </article>
     </section>
 
     <section id="performance" class="perf reveal">
@@ -736,22 +749,22 @@
             </div>
             <div class="bar-row">
               <span class="bar-label">GPU Driver Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 50ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 60ms;"></div></div>
               <span class="bar-val">~120 MB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Studio Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 33%; --delay: 100ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 33%; --delay: 120ms;"></div></div>
               <span class="bar-val">~180 MB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Overwolf-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 76%; --delay: 150ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 76%; --delay: 180ms;"></div></div>
               <span class="bar-val">~400+ MB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Electron-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 240ms;"></div></div>
               <span class="bar-val">~500+ MB</span>
             </div>
           </div>
@@ -770,22 +783,22 @@
             </div>
             <div class="bar-row">
               <span class="bar-label">GPU Driver Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 24%; --delay: 50ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 24%; --delay: 60ms;"></div></div>
               <span class="bar-val">~1.0%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Studio Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 43%; --delay: 100ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 43%; --delay: 120ms;"></div></div>
               <span class="bar-val">~1.8%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Overwolf-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 83%; --delay: 150ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 83%; --delay: 180ms;"></div></div>
               <span class="bar-val">~3–4%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Electron-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 240ms;"></div></div>
               <span class="bar-val">~4–5%</span>
             </div>
           </div>
@@ -804,22 +817,22 @@
             </div>
             <div class="bar-row">
               <span class="bar-label">GPU Driver Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 50ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 22%; --delay: 60ms;"></div></div>
               <span class="bar-val">~1%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Studio Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 40%; --delay: 100ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 40%; --delay: 120ms;"></div></div>
               <span class="bar-val">~2%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Overwolf-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 80%; --delay: 150ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 80%; --delay: 180ms;"></div></div>
               <span class="bar-val">~3–4%</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Electron-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 240ms;"></div></div>
               <span class="bar-val">~4–5%</span>
             </div>
           </div>
@@ -838,22 +851,22 @@
             </div>
             <div class="bar-row is-upscale">
               <span class="bar-label">Upscale (Local MP4)</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 50ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 60ms;"></div></div>
               <span class="bar-val">~5.4 GB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Studio Recorders</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 100ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 60%; --delay: 120ms;"></div></div>
               <span class="bar-val">~5.4 GB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">Overwolf-based Apps</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 72%; --delay: 150ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 72%; --delay: 180ms;"></div></div>
               <span class="bar-val">~6.5 GB</span>
             </div>
             <div class="bar-row">
               <span class="bar-label">High-bitrate Local</span>
-              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 200ms;"></div></div>
+              <div class="bar-track"><div class="bar-fill" style="--target: 100%; --delay: 240ms;"></div></div>
               <span class="bar-val">~9.0 GB</span>
             </div>
           </div>
@@ -963,20 +976,65 @@
 
   <script>
     (function () {
-      var fill = document.getElementById('playheadFill');
-      var readout = document.getElementById('markerReadout');
-      var buttons = document.querySelectorAll('.marker-btn');
-      buttons.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          buttons.forEach(function (b) { b.classList.remove('active'); });
-          btn.classList.add('active');
-          if (fill) fill.style.transform = 'scaleX(' + btn.dataset.pos + ')';
-          if (readout) readout.textContent = btn.dataset.info;
-        });
-      });
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      var reveals = document.querySelectorAll('.reveal');
-      if ('IntersectionObserver' in window) {
+      // 1. Top hairline scroll progress bar + active nav link
+      var bar = document.getElementById('scrollProgress');
+      var navPerf = document.querySelector('[data-nav="performance"]');
+      var navComp = document.querySelector('[data-nav="compare"]');
+      var secPerf = document.getElementById('performance');
+      var secComp = document.getElementById('compare');
+
+      function onScroll() {
+        var doc = document.documentElement;
+        var max = doc.scrollHeight - window.innerHeight;
+        if (bar && max > 0 && !reduced) {
+          var ratio = Math.min(1, Math.max(0, window.scrollY / max));
+          bar.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
+        }
+        var y = window.scrollY + 140;
+        if (navPerf && navComp && secPerf && secComp) {
+          var inComp = y >= secComp.offsetTop;
+          var inPerf = !inComp && y >= secPerf.offsetTop;
+          navPerf.classList.toggle('active', inPerf);
+          navComp.classList.toggle('active', inComp);
+        }
+      }
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+
+      // 2. Subtle neutral cursor-follow sheen on feature cards
+      if (!reduced) {
+        document.querySelectorAll('.card').forEach(function (card) {
+          card.addEventListener('pointermove', function (e) {
+            var r = card.getBoundingClientRect();
+            card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+            card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+          });
+        });
+      }
+
+      // 3. Smooth count-up for hero metric on load
+      if (!reduced) {
+        document.querySelectorAll('[data-count]').forEach(function (el) {
+          var target = parseFloat(el.dataset.count);
+          var prefix = el.dataset.prefix || '';
+          var suffix = el.dataset.suffix || '';
+          var start = performance.now();
+          var dur = 700;
+          function tick(now) {
+            var t = Math.min(1, (now - start) / dur);
+            var eased = 1 - Math.pow(1 - t, 3);
+            el.textContent = prefix + Math.round(target * eased) + suffix;
+            if (t < 1) requestAnimationFrame(tick);
+          }
+          setTimeout(function () { requestAnimationFrame(tick); }, 220);
+        });
+      }
+
+      // 4. Scroll reveal for sections, staggered feature grid & table rows
+      var targets = document.querySelectorAll('.reveal, .stagger-grid');
+      if ('IntersectionObserver' in window && !reduced) {
         var io = new IntersectionObserver(function (entries) {
           entries.forEach(function (entry) {
             if (entry.isIntersecting) {
@@ -985,9 +1043,9 @@
             }
           });
         }, { threshold: 0.12 });
-        reveals.forEach(function (el) { io.observe(el); });
+        targets.forEach(function (el) { io.observe(el); });
       } else {
-        reveals.forEach(function (el) { el.classList.add('is-visible'); });
+        targets.forEach(function (el) { el.classList.add('is-visible'); });
       }
     })();
   </script>
