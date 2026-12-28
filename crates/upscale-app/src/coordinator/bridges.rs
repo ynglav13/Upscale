@@ -42,10 +42,10 @@ impl Coordinator {
 
 
     pub fn toggle_manual_recording(&mut self) -> Result<bool> {
-        let Some(rec) = &mut self.recorder else {
+        if self.recorder.is_none() {
             return Ok(false);
-        };
-        if rec.is_recording() {
+        }
+        if self.is_recording() {
             self.stop_active_recording(None)?;
             self.recording_game_name = None;
             Ok(false)
@@ -58,7 +58,17 @@ impl Coordinator {
                 .recordings_dir
                 .join("Screen")
                 .join(file_name);
-            let session = rec.start_screen_recording(&self.settings, &out_path)?;
+            let bcast_title = format!(
+                "Desktop Screen · {}",
+                chrono::Local::now().format("%d/%m %H:%M")
+            );
+            let base = self.settings.clone();
+            let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
+            let session = self
+                .recorder
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+                .start_screen_recording(&eff_settings, &out_path)?;
             let db_id = self.db.insert_match(&MatchRecord {
                 id: 0,
                 match_id: format!("screen-{}", stamp),
@@ -85,7 +95,11 @@ impl Coordinator {
             self.sync_discord_rpc_now();
             self.show_toast(
                 ToastKind::RecordingStarted,
-                "Recording Screen",
+                if session.is_livestream {
+                    "YouTube Live Started"
+                } else {
+                    "Recording Screen"
+                },
                 format!("Capturing full display · {}", self.settings.hotkeys.manual_toggle_key),
             );
             Ok(true)
@@ -134,12 +148,23 @@ impl Coordinator {
                 .recordings_dir
                 .join(Self::sanitize_folder_name(&game_name))
                 .join(file_name);
-            let session = rec.start_recording(
-                &self.settings,
-                &out_path,
-                prefer_val,
-                target_win.as_ref(),
-            )?;
+            let bcast_title = format!(
+                "{} · {}",
+                game_name,
+                chrono::Local::now().format("%d/%m %H:%M")
+            );
+            let base = self.settings.clone();
+            let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
+            let session = self
+                .recorder
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+                .start_recording(
+                    &eff_settings,
+                    &out_path,
+                    prefer_val,
+                    target_win.as_ref(),
+                )?;
             let encoder_label = crate::theme::friendly_encoder_name(&session.encoder_id).to_string();
             let db_id = self.db.insert_match(&MatchRecord {
                 id: 0,
@@ -536,6 +561,12 @@ impl Coordinator {
                     let stamp = Utc::now().format("%Y%m%d_%H%M%S");
                     let file_name = format!("ready_or_not_{}_{}.mkv", safe_map, stamp);
                     let out_path = self.game_recordings_dir("Ready or Not").join(file_name);
+                    let bcast_title = format!(
+                        "Ready or Not · {} · {}",
+                        map_label,
+                        chrono::Local::now().format("%d/%m %H:%M")
+                    );
+                    let ron_settings = self.prepare_stream_settings(&ron_settings, &bcast_title);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_recording(&ron_settings, &out_path, false, win.as_ref()) {
                             Ok(session) => {
@@ -771,6 +802,12 @@ impl Coordinator {
                     let stamp = Utc::now().format("%Y%m%d_%H%M%S");
                     let file_name = format!("{}_{}.mkv", profile.id, stamp);
                     let out_path = self.game_recordings_dir(&profile.name).join(file_name);
+                    let bcast_title = format!(
+                        "{} · {}",
+                        profile.name,
+                        chrono::Local::now().format("%d/%m %H:%M")
+                    );
+                    let eff_settings = self.prepare_stream_settings(&eff_settings, &bcast_title);
                     if let Some(rec) = &mut self.recorder {
                         match rec.start_recording(&eff_settings, &out_path, false, Some(&win)) {
                             Ok(session) => {
@@ -882,6 +919,12 @@ impl Coordinator {
         } else {
             None
         };
+        self.live_bitrate_mbps = None;
+        self.live_drop_pct = 0.0;
+        self.live_reconnecting = false;
+        self.last_stream_health_sample = None;
+        self.was_stream_reconnecting = false;
+
         let mut toast_summary: Option<(i64, String, bool, i64, PathBuf)> = None;
         let mut livestream_summary: Option<(String, i64)> = None;
         if let (Some(session), Some(db_id)) = (stopped, self.active_match_db_id.take()) {
@@ -895,7 +938,29 @@ impl Coordinator {
                     .find(|m| m.id == db_id)
                     .map(|m| if m.map_name.is_empty() { m.game_name } else { m.map_name })
                     .unwrap_or_else(|| "YouTube Live".to_string());
+                let chapter_events: Vec<(i64, String)> = self
+                    .db
+                    .list_highlights(db_id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| (h.video_offset_ms, h.title))
+                    .collect();
                 let _ = self.db.delete_match(db_id);
+
+                if let Some(bcast) = self.active_youtube_broadcast.take() {
+                    let yt_cfg = self.settings.youtube_stream.clone();
+                    let tx = self.bg_tx.clone();
+                    std::thread::spawn(move || {
+                        let res = crate::youtube_live::finish_broadcast_with_chapters(
+                            &yt_cfg,
+                            &bcast.broadcast_id,
+                            &bcast.title,
+                            &chapter_events,
+                        )
+                        .map_err(|e| e.to_string());
+                        let _ = tx.send(BackgroundResult::YouTubeChaptersUpdated(res));
+                    });
+                }
                 livestream_summary = Some((label, duration_ms));
             } else if let Some(mut m) = self
                 .db

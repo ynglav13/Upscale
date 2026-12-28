@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../../installer/upscale.ico");
     println!("cargo:rerun-if-env-changed=UPSCALE_OBS_SOURCE");
     println!("cargo:rerun-if-env-changed=UPSCALE_UPDATE_MANIFEST_URL");
+    println!("cargo:rerun-if-env-changed=UPSCALE_YOUTUBE_CLIENT_ID");
+    println!("cargo:rerun-if-env-changed=UPSCALE_YOUTUBE_CLIENT_SECRET");
 
     embed_windows_icon();
 

@@ -3,8 +3,7 @@ use crate::encoder::create_configured_video_encoder;
 use crate::windows_enum::{CapturableWindow, find_discord_window, find_valorant_window};
 use anyhow::{Result, anyhow};
 use app_config::{
-    AppSettings, AudioCaptureMode, MicFilterMode, QualityPreset, RateControlMode, VideoCodec,
-    app_data_dir,
+    AppSettings, AudioCaptureMode, MicFilterMode, QualityPreset, RateControlMode, app_data_dir,
 };
 use chrono::Utc;
 use libobs_simple::sources::windows::{
@@ -43,8 +42,12 @@ pub struct RecordingSessionInfo {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RecorderHealthStats {
     pub total_frames: u64,
+    pub dropped_frames: u64,
     pub total_bytes: u64,
+    pub is_active: bool,
+    pub is_reconnecting: bool,
     pub is_replay: bool,
+    pub is_livestream: bool,
 }
 
 pub struct RecorderEngine {
@@ -85,7 +88,15 @@ impl RecorderEngine {
     pub fn is_recording(&self) -> bool {
         self.active_pipeline
             .as_ref()
-            .and_then(|p| p.is_active().ok())
+            .and_then(|p| {
+                let active = p.is_active().unwrap_or(false);
+                let reconn = p
+                    .output()
+                    .status_snapshot()
+                    .map(|s| s.reconnecting)
+                    .unwrap_or(false);
+                Some(active || reconn)
+            })
             .unwrap_or(false)
             || self.is_replay_active()
     }
@@ -102,13 +113,21 @@ impl RecorderEngine {
     }
 
     pub fn health_stats(&self) -> Option<RecorderHealthStats> {
+        let is_livestream = self
+            .active_session
+            .as_ref()
+            .is_some_and(|s| s.is_livestream);
         if let Some(p) = &self.active_pipeline
             && let Ok(snap) = p.output().status_snapshot()
         {
             return Some(RecorderHealthStats {
                 total_frames: snap.total_output_frames,
+                dropped_frames: snap.dropped_network_frames.value().copied().unwrap_or(0),
                 total_bytes: snap.total_bytes.value().copied().unwrap_or(0),
+                is_active: snap.active,
+                is_reconnecting: snap.reconnecting,
                 is_replay: false,
+                is_livestream,
             });
         }
         if let Some(r) = &self.active_replay
@@ -116,8 +135,12 @@ impl RecorderEngine {
         {
             return Some(RecorderHealthStats {
                 total_frames: snap.total_output_frames,
+                dropped_frames: 0,
                 total_bytes: snap.total_bytes.value().copied().unwrap_or(0),
+                is_active: snap.active,
+                is_reconnecting: false,
                 is_replay: true,
+                is_livestream: false,
             });
         }
         None
@@ -437,7 +460,7 @@ impl RecorderEngine {
             let stream_key = settings.youtube_stream.stream_key.trim();
             if stream_key.is_empty() {
                 return Err(anyhow!(
-                    "YouTube Stream Key is empty — paste your Stream Key in Settings -> Auto Capture -> YouTube Live"
+                    "YouTube Stream Key is empty — Sign in with Google or paste a Stream Key in Settings -> Auto Capture -> YouTube Live"
                 ));
             }
             let rtmp_url = {
@@ -449,13 +472,21 @@ impl RecorderEngine {
                 }
             };
 
-            // Standard YouTube RTMP expects H.264 CBR with 2s keyframe interval.
+            // Use Recording video settings when synced, or dedicated Stream Encoder settings when separated.
             let mut stream_settings = settings.clone();
-            stream_settings.video.codec = VideoCodec::NvencH264;
+            if !settings.youtube_stream.sync_encoder_with_recording {
+                stream_settings.video.resolution = settings.youtube_stream.stream_resolution;
+                stream_settings.video.fps = settings.youtube_stream.stream_fps.clamp(24, 120);
+                stream_settings.video.codec = settings.youtube_stream.stream_codec;
+                if !settings.youtube_stream.stream_nvenc_preset.is_empty() {
+                    stream_settings.video.nvenc_preset =
+                        settings.youtube_stream.stream_nvenc_preset.clone();
+                }
+            }
             stream_settings.video.rate_control = RateControlMode::Cbr;
             stream_settings.video.quality_preset = QualityPreset::Custom;
             stream_settings.video.custom_bitrate_kbps =
-                settings.youtube_stream.bitrate_kbps.clamp(2_500, 18_000);
+                settings.youtube_stream.bitrate_kbps.clamp(2_500, 25_000);
 
             let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
                 self.setup_capture_scene_and_encoders(

@@ -17,6 +17,7 @@ mod theme;
 mod thumbnails;
 mod ui;
 mod updater;
+mod youtube_live;
 
 use anyhow::Result;
 use app_config::AppSettings;
