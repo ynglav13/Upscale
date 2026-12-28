@@ -24,6 +24,7 @@ pub enum SettingsTab {
     Games,
     VideoQuality,
     Audio,
+    YouTubeLive,
     StorageAndKeys,
 }
 
@@ -104,6 +105,8 @@ pub fn draw_settings_panel(
             ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
             ui.add_space(4.0);
+            settings_nav_item(ui, &mut state.tab, SettingsTab::YouTubeLive, Icon::Radar, "YouTube Live");
+            ui.add_space(4.0);
             settings_nav_item(ui, &mut state.tab, SettingsTab::StorageAndKeys, Icon::HardDrive, "Storage & Hotkeys");
         });
 
@@ -126,6 +129,9 @@ pub fn draw_settings_panel(
                         }
                         SettingsTab::Audio => {
                             draw_audio_tab(ui, coord, &state.mic_tester, &mut changed);
+                        }
+                        SettingsTab::YouTubeLive => {
+                            draw_youtube_live_tab(ui, coord, &mut changed);
                         }
                         SettingsTab::StorageAndKeys => {
                             draw_storage_and_keys_tab(
@@ -155,315 +161,6 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
     );
 
     draw_capture_mode_section(ui, &mut coord.settings.capture_mode, &mut coord.settings.storage.replay_buffer_sec, changed);
-
-    section_card(ui, "YouTube Live (Zero-Disk Mode)", |ui| {
-        *changed |= setting_toggle_row(
-            ui,
-            "Stream Live to YouTube (0 GB Disk)",
-            "Stream matches & captures straight to YouTube RTMP with live drop-frame/disconnect alerts",
-            &mut coord.settings.youtube_stream.enabled,
-        );
-        if coord.settings.youtube_stream.enabled {
-            divider(ui);
-            setting_row(
-                ui,
-                "YouTube Account (Auto-Broadcast & Chapters)",
-                "Auto-creates a titled Broadcast per match/map and writes Kill/Evidence/Objective timestamps as YouTube Chapters",
-                |ui| {
-                    ui.horizontal(|ui| {
-                        if coord.settings.youtube_stream.is_oauth_connected() {
-                            let ch = if coord.settings.youtube_stream.oauth_channel_title.is_empty() {
-                                "Connected"
-                            } else {
-                                coord.settings.youtube_stream.oauth_channel_title.as_str()
-                            };
-                            ui.label(
-                                RichText::new(format!("●  {}", ch))
-                                    .font(font_semibold(12.5))
-                                    .color(SEMANTIC_POS),
-                            );
-                            ui.add_space(6.0);
-                            if secondary_button(ui, None, "Sign Out").clicked() {
-                                coord.sign_out_youtube();
-                            }
-                        } else if coord.youtube_auth_busy {
-                            ui.add(egui::Spinner::new().size(14.0).color(ACCENT_CRIMSON));
-                            ui.label(
-                                RichText::new("Waiting for browser sign-in...")
-                                    .size(12.0)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        } else if primary_button(ui, None, "Sign in with Google").clicked() {
-                            coord.start_youtube_oauth_sign_in();
-                        }
-                    });
-                },
-            );
-
-            if coord.settings.youtube_stream.is_oauth_connected() {
-                divider(ui);
-                setting_row(
-                    ui,
-                    "Broadcast Privacy",
-                    "Default visibility for each auto-created YouTube Live session",
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            for p in [
-                                app_config::YouTubePrivacy::Unlisted,
-                                app_config::YouTubePrivacy::Private,
-                                app_config::YouTubePrivacy::Public,
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut coord.settings.youtube_stream.privacy,
-                                        p,
-                                        p.label(),
-                                    )
-                                    .changed()
-                                {
-                                    *changed = true;
-                                }
-                            }
-                        });
-                    },
-                );
-            }
-
-            divider(ui);
-            *changed |= setting_toggle_row(
-                ui,
-                "Stream Encoder: Match Recording Settings",
-                "Use the same Resolution, FPS, Codec & NVENC preset as Video & NVENC (or turn OFF to configure separately)",
-                &mut coord.settings.youtube_stream.sync_encoder_with_recording,
-            );
-
-            if !coord.settings.youtube_stream.sync_encoder_with_recording {
-                divider(ui);
-                setting_row(
-                    ui,
-                    "Stream Resolution & FPS",
-                    "Independent output size and frame rate for YouTube Live",
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            for (res, label) in [
-                                (ResolutionOption::Native, "Native"),
-                                (ResolutionOption::P1440, "1440p"),
-                                (ResolutionOption::P1080, "1080p"),
-                                (ResolutionOption::P720, "720p"),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut coord.settings.youtube_stream.stream_resolution,
-                                        res,
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    *changed = true;
-                                }
-                            }
-                            ui.add_space(8.0);
-                            for fps in [60u32, 30] {
-                                if ui
-                                    .selectable_value(
-                                        &mut coord.settings.youtube_stream.stream_fps,
-                                        fps,
-                                        format!("{} FPS", fps),
-                                    )
-                                    .changed()
-                                {
-                                    *changed = true;
-                                }
-                            }
-                        });
-                    },
-                );
-                divider(ui);
-                setting_row(
-                    ui,
-                    "Stream Video Codec",
-                    "H.264 is universal · HEVC & AV1 work via YouTube Enhanced RTMP",
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            for (codec, label) in [
-                                (VideoCodec::NvencH264, "NVENC H.264"),
-                                (VideoCodec::NvencHevc, "NVENC HEVC"),
-                                (VideoCodec::NvencAv1, "NVENC AV1"),
-                                (VideoCodec::X264, "x264"),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut coord.settings.youtube_stream.stream_codec,
-                                        codec,
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    *changed = true;
-                                }
-                            }
-                        });
-                    },
-                );
-                divider(ui);
-                setting_row(
-                    ui,
-                    "Stream NVENC Preset",
-                    "p1 (fastest) to p7 (highest quality)",
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            for p in ["p3", "p4", "p5", "p6"] {
-                                if ui
-                                    .selectable_value(
-                                        &mut coord.settings.youtube_stream.stream_nvenc_preset,
-                                        p.to_string(),
-                                        p,
-                                    )
-                                    .changed()
-                                {
-                                    *changed = true;
-                                }
-                            }
-                        });
-                    },
-                );
-            }
-
-            divider(ui);
-            setting_row(
-                ui,
-                "Stream Bitrate (CBR)",
-                "Recommended: 6 Mbps for 1080p60 · 9–12 Mbps for 1440p60",
-                |ui| {
-                    ui.horizontal(|ui| {
-                        for (kbps, label) in [
-                            (4500u32, "4.5 Mbps"),
-                            (6000, "6 Mbps"),
-                            (9000, "9 Mbps"),
-                            (12000, "12 Mbps"),
-                            (18000, "18 Mbps"),
-                        ] {
-                            if ui
-                                .selectable_value(
-                                    &mut coord.settings.youtube_stream.bitrate_kbps,
-                                    kbps,
-                                    label,
-                                )
-                                .changed()
-                            {
-                                *changed = true;
-                            }
-                        }
-                    });
-                },
-            );
-
-            divider(ui);
-            egui::CollapsingHeader::new(
-                RichText::new("Manual Stream Key & Advanced OAuth")
-                    .font(font_semibold(12.0))
-                    .color(TEXT_SECONDARY),
-            )
-            .default_open(!coord.settings.youtube_stream.is_oauth_connected() && !crate::youtube_live::has_builtin_oauth_client())
-            .show(ui, |ui| {
-                ui.add_space(6.0);
-                let show_key_id = egui::Id::unique("yt_show_stream_key");
-                let mut show_key = ui.ctx().data(|d| d.get_temp::<bool>(show_key_id)).unwrap_or(false);
-                setting_row(
-                    ui,
-                    "Manual Stream Key",
-                    "Fallback if not signed in with Google (YouTube Studio -> Go Live)",
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut coord.settings.youtube_stream.stream_key)
-                                    .password(!show_key)
-                                    .desired_width(210.0)
-                                    .hint_text("xxxx-xxxx-xxxx-xxxx-xxxx"),
-                            );
-                            if resp.changed() {
-                                *changed = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(if show_key { "Hide" } else { "Show" })
-                                            .size(12.0)
-                                            .color(TEXT_SECONDARY),
-                                    )
-                                    .fill(BG_RAISED),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                show_key = !show_key;
-                                ui.ctx().data_mut(|d| d.insert_temp(show_key_id, show_key));
-                            }
-                        });
-                    },
-                );
-                divider(ui);
-                setting_row(
-                    ui,
-                    "RTMP Ingest URL",
-                    "Default YouTube Primary Ingest server",
-                    |ui| {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut coord.settings.youtube_stream.rtmp_url)
-                                    .desired_width(260.0)
-                                    .hint_text("rtmp://a.rtmp.youtube.com/live2"),
-                            )
-                            .changed()
-                        {
-                            *changed = true;
-                        }
-                    },
-                );
-                divider(ui);
-                setting_row(
-                    ui,
-                    "Custom Google OAuth Client ID",
-                    "Optional: override built-in Google Desktop OAuth Client ID",
-                    |ui| {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(
-                                    &mut coord.settings.youtube_stream.custom_oauth_client_id,
-                                )
-                                .desired_width(260.0)
-                                .hint_text("xxxx.apps.googleusercontent.com"),
-                            )
-                            .changed()
-                        {
-                            *changed = true;
-                        }
-                    },
-                );
-                ui.add_space(6.0);
-                setting_row(
-                    ui,
-                    "Custom Google OAuth Client Secret",
-                    "Optional Desktop Client Secret paired with the Client ID above",
-                    |ui| {
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(
-                                    &mut coord.settings.youtube_stream.custom_oauth_client_secret,
-                                )
-                                .password(true)
-                                .desired_width(260.0)
-                                .hint_text("GOCSPX-..."),
-                            )
-                            .changed()
-                        {
-                            *changed = true;
-                        }
-                    },
-                );
-            });
-        }
-    });
 
     section_card(ui, "Recording Behavior", |ui| {
         *changed |= setting_toggle_row(
@@ -500,6 +197,348 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             "Closing the window keeps Upscale running quietly in the Windows tray",
             &mut coord.settings.minimize_to_tray_on_close,
         );
+    });
+}
+
+fn draw_youtube_live_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
+    page_heading(
+        ui,
+        "YouTube Live",
+        "Stream matches straight to YouTube (0 GB local disk) with auto-created broadcasts, chapters, and live health alerts",
+    );
+
+    let stacked_row = |ui: &mut Ui, title: &str, desc: &str, body: &mut dyn FnMut(&mut Ui)| {
+        ui.label(
+            RichText::new(title)
+                .font(font_semibold(13.5))
+                .color(TEXT_PRIMARY),
+        );
+        if !desc.is_empty() {
+            ui.add_space(2.0);
+            ui.label(RichText::new(desc).size(12.0).color(TEXT_MUTED));
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            body(ui);
+        });
+    };
+
+    section_card(ui, "Broadcast & Account", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Stream Live to YouTube (0 GB Disk)",
+            "Push matches and captures straight to YouTube RTMP instead of saving local MP4 files",
+            &mut coord.settings.youtube_stream.enabled,
+        );
+        divider(ui);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("YouTube Account")
+                        .font(font_semibold(13.5))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.label(
+                    RichText::new("Auto-creates a titled broadcast per match/map and writes highlight timestamps as YouTube Chapters")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if coord.settings.youtube_stream.is_oauth_connected() {
+                    if secondary_button(ui, None, "Sign Out").clicked() {
+                        coord.sign_out_youtube();
+                    }
+                    ui.add_space(10.0);
+                    let ch = if coord.settings.youtube_stream.oauth_channel_title.is_empty() {
+                        "Connected"
+                    } else {
+                        coord.settings.youtube_stream.oauth_channel_title.as_str()
+                    };
+                    ui.label(
+                        RichText::new(format!("●  {}", ch))
+                            .font(font_semibold(12.5))
+                            .color(SEMANTIC_POS),
+                    );
+                } else if coord.youtube_auth_busy {
+                    ui.label(
+                        RichText::new("Waiting for browser...")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.add(egui::Spinner::new().size(14.0).color(ACCENT_CRIMSON));
+                } else if primary_button(ui, None, "Sign in with Google").clicked() {
+                    coord.start_youtube_oauth_sign_in();
+                }
+            });
+        });
+
+        if coord.settings.youtube_stream.is_oauth_connected() {
+            divider(ui);
+            stacked_row(
+                ui,
+                "Broadcast Privacy",
+                "Default visibility for each auto-created YouTube Live session",
+                &mut |ui| {
+                    for p in [
+                        app_config::YouTubePrivacy::Unlisted,
+                        app_config::YouTubePrivacy::Private,
+                        app_config::YouTubePrivacy::Public,
+                    ] {
+                        if ui
+                            .selectable_value(
+                                &mut coord.settings.youtube_stream.privacy,
+                                p,
+                                p.label(),
+                            )
+                            .changed()
+                        {
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+        }
+    });
+
+    section_card(ui, "Stream Encoder", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Match Recording Settings",
+            "Mirror Resolution, FPS, Codec, and NVENC preset from Video & NVENC — turn off to configure separately",
+            &mut coord.settings.youtube_stream.sync_encoder_with_recording,
+        );
+
+        if !coord.settings.youtube_stream.sync_encoder_with_recording {
+            divider(ui);
+            stacked_row(
+                ui,
+                "Stream Resolution",
+                "Output canvas resolution sent to YouTube",
+                &mut |ui| {
+                    for (res, label) in [
+                        (ResolutionOption::Native, "Native"),
+                        (ResolutionOption::P1440, "1440p"),
+                        (ResolutionOption::P1080, "1080p"),
+                        (ResolutionOption::P720, "720p"),
+                    ] {
+                        if ui
+                            .selectable_value(
+                                &mut coord.settings.youtube_stream.stream_resolution,
+                                res,
+                                label,
+                            )
+                            .changed()
+                        {
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "Stream Frame Rate",
+                "Higher FPS requires more upload bandwidth",
+                &mut |ui| {
+                    for fps in [60u32, 30] {
+                        if ui
+                            .selectable_value(
+                                &mut coord.settings.youtube_stream.stream_fps,
+                                fps,
+                                format!("{} FPS", fps),
+                            )
+                            .changed()
+                        {
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "Stream Video Codec",
+                "H.264 works everywhere · HEVC and AV1 use YouTube Enhanced RTMP",
+                &mut |ui| {
+                    for (codec, label) in [
+                        (VideoCodec::NvencH264, "NVENC H.264"),
+                        (VideoCodec::NvencHevc, "NVENC HEVC"),
+                        (VideoCodec::NvencAv1, "NVENC AV1"),
+                        (VideoCodec::X264, "x264"),
+                    ] {
+                        if ui
+                            .selectable_value(
+                                &mut coord.settings.youtube_stream.stream_codec,
+                                codec,
+                                label,
+                            )
+                            .changed()
+                        {
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "NVENC Preset",
+                "p3 (fastest) to p6 (higher quality)",
+                &mut |ui| {
+                    for p in ["p3", "p4", "p5", "p6"] {
+                        if ui
+                            .selectable_value(
+                                &mut coord.settings.youtube_stream.stream_nvenc_preset,
+                                p.to_string(),
+                                p,
+                            )
+                            .changed()
+                        {
+                            *changed = true;
+                        }
+                    }
+                },
+            );
+        }
+
+        divider(ui);
+        stacked_row(
+            ui,
+            "Stream Bitrate (CBR)",
+            "Recommended: 6 Mbps for 1080p60 · 9–12 Mbps for 1440p60",
+            &mut |ui| {
+                for (kbps, label) in [
+                    (4500u32, "4.5 Mbps"),
+                    (6000, "6 Mbps"),
+                    (9000, "9 Mbps"),
+                    (12000, "12 Mbps"),
+                    (18000, "18 Mbps"),
+                ] {
+                    if ui
+                        .selectable_value(
+                            &mut coord.settings.youtube_stream.bitrate_kbps,
+                            kbps,
+                            label,
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                }
+            },
+        );
+    });
+
+    section_card(ui, "Manual RTMP & Advanced OAuth", |ui| {
+        egui::CollapsingHeader::new(
+            RichText::new("Manual Stream Key & Custom OAuth Client")
+                .font(font_semibold(12.5))
+                .color(TEXT_SECONDARY),
+        )
+        .default_open(
+            !coord.settings.youtube_stream.is_oauth_connected()
+                && !crate::youtube_live::has_builtin_oauth_client(),
+        )
+        .show(ui, |ui| {
+            ui.add_space(8.0);
+            let show_key_id = egui::Id::unique("yt_show_stream_key");
+            let mut show_key = ui
+                .ctx()
+                .data(|d| d.get_temp::<bool>(show_key_id))
+                .unwrap_or(false);
+            stacked_row(
+                ui,
+                "Manual Stream Key",
+                "Fallback when not signed in with Google (YouTube Studio -> Go Live)",
+                &mut |ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut coord.settings.youtube_stream.stream_key)
+                            .password(!show_key)
+                            .desired_width(280.0)
+                            .hint_text("xxxx-xxxx-xxxx-xxxx-xxxx"),
+                    );
+                    if resp.changed() {
+                        *changed = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if show_key { "Hide" } else { "Show" })
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                            )
+                            .fill(BG_RAISED),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        show_key = !show_key;
+                        ui.ctx().data_mut(|d| d.insert_temp(show_key_id, show_key));
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "RTMP Ingest URL",
+                "Default YouTube Primary Ingest server",
+                &mut |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut coord.settings.youtube_stream.rtmp_url)
+                                .desired_width(340.0)
+                                .hint_text("rtmp://a.rtmp.youtube.com/live2"),
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "Custom Google OAuth Client ID",
+                "Optional: override built-in Google Desktop OAuth Client ID",
+                &mut |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(
+                                &mut coord.settings.youtube_stream.custom_oauth_client_id,
+                            )
+                            .desired_width(340.0)
+                            .hint_text("xxxx.apps.googleusercontent.com"),
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                },
+            );
+            divider(ui);
+            stacked_row(
+                ui,
+                "Custom Google OAuth Client Secret",
+                "Optional Desktop Client Secret paired with the Client ID above",
+                &mut |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(
+                                &mut coord.settings.youtube_stream.custom_oauth_client_secret,
+                            )
+                            .password(true)
+                            .desired_width(340.0)
+                            .hint_text("GOCSPX-..."),
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                },
+            );
+        });
     });
 }
 
