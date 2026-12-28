@@ -703,6 +703,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub manual_capture_screen: bool,
     #[serde(default)]
+    pub manual_capture_monitor_id: Option<String>,
+    #[serde(default)]
     pub youtube_stream: YouTubeStreamSettings,
     pub video: VideoSettings,
     pub audio: AudioSettings,
@@ -732,6 +734,7 @@ impl Default for AppSettings {
             last_seen_version: String::new(),
             onboarding_completed: false,
             manual_capture_screen: false,
+            manual_capture_monitor_id: None,
             youtube_stream: YouTubeStreamSettings::default(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),

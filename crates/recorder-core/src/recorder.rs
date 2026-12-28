@@ -323,10 +323,18 @@ impl RecorderEngine {
 
             capture_source_label = format!("WGC Window ({})", win.exe_name);
         } else {
-            log::info!("recorder[3/8]: adding WGC monitor capture");
-            let monitor = MonitorCaptureSourceBuilder::get_monitors()?
-                .into_iter()
-                .next();
+            let monitors = MonitorCaptureSourceBuilder::get_monitors()?;
+            let monitor = settings
+                .manual_capture_monitor_id
+                .as_deref()
+                .and_then(|wanted| monitors.iter().find(|m| m.name == wanted))
+                .or_else(|| monitors.iter().find(|m| m.is_primary))
+                .or_else(|| monitors.first())
+                .cloned();
+            log::info!(
+                "recorder[3/8]: adding WGC monitor capture (monitor={:?})",
+                monitor.as_ref().map(|m| (&m.name, m.width, m.height, m.is_primary))
+            );
             let mut builder = self
                 .context
                 .source_builder::<MonitorCaptureSourceBuilder, _>(format!(
@@ -468,7 +476,7 @@ impl RecorderEngine {
             let stream_key = settings.youtube_stream.stream_key.trim();
             if stream_key.is_empty() {
                 return Err(anyhow!(
-                    "YouTube Stream Key is empty — Sign in with Google or paste a Stream Key in Settings -> Auto Capture -> YouTube Live"
+                    "YouTube Stream Key is empty — Sign in with Google or paste a Stream Key in Settings -> YouTube Live"
                 ));
             }
             let rtmp_url = {

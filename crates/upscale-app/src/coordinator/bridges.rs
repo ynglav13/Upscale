@@ -69,12 +69,24 @@ impl Coordinator {
                 .as_mut()
                 .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
                 .start_screen_recording(&eff_settings, &out_path)?;
+            let mon_label = self
+                .settings
+                .manual_capture_monitor_id
+                .as_deref()
+                .and_then(|id| {
+                    self.capabilities
+                        .monitors
+                        .iter()
+                        .find(|m| m.id == id)
+                        .map(|m| m.short_label.clone())
+                })
+                .unwrap_or_else(|| "Primary Screen".to_string());
             let db_id = self.db.insert_match(&MatchRecord {
                 id: 0,
                 match_id: format!("screen-{}", stamp),
                 game_id: "screen".to_string(),
                 game_name: "Screen".to_string(),
-                map_name: "Screen Recording".to_string(),
+                map_name: mon_label.clone(),
                 game_mode: "Screen".to_string(),
                 agent_name: "Desktop".to_string(),
                 score_display: String::new(),
@@ -90,7 +102,7 @@ impl Coordinator {
                 is_manual: true,
             })?;
             self.active_match_db_id = Some(db_id);
-            self.recording_game_name = Some("Screen".to_string());
+            self.recording_game_name = Some(mon_label.clone());
             self.refresh_library();
             self.sync_discord_rpc_now();
             self.show_toast(
@@ -100,7 +112,7 @@ impl Coordinator {
                 } else {
                     "Recording Screen"
                 },
-                format!("Capturing full display · {}", self.settings.hotkeys.manual_toggle_key),
+                format!("Capturing {} · {}", mon_label, self.settings.hotkeys.manual_toggle_key),
             );
             Ok(true)
         } else {
