@@ -91,12 +91,14 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         )
                         .clicked()
                         {
-                            if !yt_on && coord.settings.youtube_stream.stream_key.trim().is_empty() {
+                            let ready = coord.settings.youtube_stream.is_oauth_connected()
+                                || !coord.settings.youtube_stream.stream_key.trim().is_empty();
+                            if !yt_on && !ready {
                                 coord.settings.youtube_stream.enabled = true;
                                 let _ = coord.settings.save();
                                 *active_tab = AppTab::Settings;
                                 coord.banner_message = Some(
-                                    "Paste your YouTube Stream Key in Settings -> Auto Capture -> YouTube Live"
+                                    "Sign in with Google or paste a Stream Key in Settings -> Auto Capture -> YouTube Live"
                                         .to_string(),
                                 );
                             } else {
@@ -155,18 +157,42 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     if let Some(session) = coord.active_session() {
                         let elapsed =
                             (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
-                        let prefix = if session.is_livestream {
-                            "LIVE"
+                        if session.is_livestream {
+                            let (dot_col, label) = if coord.live_reconnecting {
+                                (
+                                    PIN_GOLD,
+                                    format!("LIVE · Reconnecting ({})", format_ms(elapsed)),
+                                )
+                            } else if let Some(mbps) = coord.live_bitrate_mbps {
+                                if coord.live_drop_pct >= 5.0 {
+                                    (
+                                        PIN_GOLD,
+                                        format!(
+                                            "LIVE · {} · {:.1} Mbps ({:.0}% drop)",
+                                            format_ms(elapsed),
+                                            mbps,
+                                            coord.live_drop_pct
+                                        ),
+                                    )
+                                } else {
+                                    (
+                                        SIGNAL_REC,
+                                        format!("LIVE · {} · {:.1} Mbps", format_ms(elapsed), mbps),
+                                    )
+                                }
+                            } else {
+                                (SIGNAL_REC, format!("LIVE · {}", format_ms(elapsed)))
+                            };
+                            status_pill(ui, Some(dot_col), BG_CARD, dot_col, &label);
                         } else {
-                            "Recording"
-                        };
-                        status_pill(
-                            ui,
-                            Some(SIGNAL_REC),
-                            BG_CARD,
-                            SIGNAL_REC,
-                            &format!("{} · {}", prefix, format_ms(elapsed)),
-                        );
+                            status_pill(
+                                ui,
+                                Some(SIGNAL_REC),
+                                BG_CARD,
+                                SIGNAL_REC,
+                                &format!("Recording · {}", format_ms(elapsed)),
+                            );
+                        }
                     } else if coord.is_replay_active() {
                         status_pill(
                             ui,

@@ -53,6 +53,8 @@ pub enum BackgroundResult {
     DiscordShared(Result<String, String>),
     RonBridgeInstalled(Result<PathBuf, String>),
     LolLiveState(Option<crate::lol_bridge::LolLiveState>),
+    YouTubeOAuthFinished(Result<crate::youtube_live::OAuthSignInResult, String>),
+    YouTubeChaptersUpdated(Result<String, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,11 @@ pub struct Coordinator {
     pub ffmpeg_path: Option<PathBuf>,
     pub ffmpeg_downloading: bool,
     pub clip_busy: bool,
+    pub youtube_auth_busy: bool,
+    pub active_youtube_broadcast: Option<crate::youtube_live::ActiveBroadcast>,
+    pub live_bitrate_mbps: Option<f64>,
+    pub live_drop_pct: f64,
+    pub live_reconnecting: bool,
     pub update_state: UpdateState,
     pub pending_update: Option<PreparedUpdate>,
     pub banner_message: Option<String>,
@@ -135,6 +142,9 @@ pub struct Coordinator {
     last_backfill_check: Option<Instant>,
     last_hud_update: Option<Instant>,
     last_health_sample: Option<(Instant, u64)>,
+    last_stream_health_sample: Option<(Instant, u64, u64, u64)>,
+    last_drop_toast_at: Option<Instant>,
+    was_stream_reconnecting: bool,
     current_obs_fps: Option<f64>,
     started_epoch_secs: i64,
     started_instant: Instant,
@@ -201,6 +211,11 @@ impl Coordinator {
             ffmpeg_path,
             ffmpeg_downloading: false,
             clip_busy: false,
+            youtube_auth_busy: false,
+            active_youtube_broadcast: None,
+            live_bitrate_mbps: None,
+            live_drop_pct: 0.0,
+            live_reconnecting: false,
             update_state: UpdateState::Idle,
             pending_update: None,
             banner_message: None,
@@ -252,6 +267,9 @@ impl Coordinator {
             last_backfill_check: None,
             last_hud_update: None,
             last_health_sample: None,
+            last_stream_health_sample: None,
+            last_drop_toast_at: None,
+            was_stream_reconnecting: false,
             current_obs_fps: None,
             started_epoch_secs: Utc::now().timestamp(),
             started_instant: Instant::now(),
@@ -386,6 +404,13 @@ impl Coordinator {
                             stamp
                         );
                         let out_path = self.game_recordings_dir("Valorant").join(file_name);
+                        let bcast_title = format!(
+                            "VALORANT · {} ({}) · {}",
+                            ctx.map_name,
+                            ctx.queue_mode.display_name(),
+                            chrono::Local::now().format("%d/%m %H:%M")
+                        );
+                        let val_settings = self.prepare_stream_settings(&val_settings, &bcast_title);
                         if let Some(rec) = &mut self.recorder {
                             match rec.start_recording(&val_settings, &out_path, true, None) {
                                 Ok(session) => {
@@ -858,6 +883,38 @@ impl Coordinator {
                     self.ron_bridge_status = RonBridgeStatus::Error(err.clone());
                     self.banner_message = Some(format!("Ready or Not bridge install failed: {}", err));
                 }
+                BackgroundResult::YouTubeOAuthFinished(Ok(res)) => {
+                    self.youtube_auth_busy = false;
+                    self.settings.youtube_stream.oauth_access_token = res.access_token;
+                    if !res.refresh_token.is_empty() {
+                        self.settings.youtube_stream.oauth_refresh_token = res.refresh_token;
+                    }
+                    self.settings.youtube_stream.oauth_expires_at_epoch = res.expires_at_epoch;
+                    self.settings.youtube_stream.oauth_channel_title = res.channel_title.clone();
+                    let _ = self.settings.save();
+                    self.banner_message = Some(format!("Connected YouTube: {}", res.channel_title));
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "YouTube Connected",
+                        format!("{} · Auto-Broadcast & Chapters ready", res.channel_title),
+                    );
+                }
+                BackgroundResult::YouTubeOAuthFinished(Err(err)) => {
+                    self.youtube_auth_busy = false;
+                    self.banner_message = Some(format!("YouTube sign-in failed: {}", err));
+                    self.show_toast(ToastKind::Warning, "YouTube Sign-In Failed", err);
+                }
+                BackgroundResult::YouTubeChaptersUpdated(Ok(watch_url)) => {
+                    self.banner_message = Some(format!("YouTube VOD & Chapters saved: {}", watch_url));
+                    self.show_toast(
+                        ToastKind::RecordingSaved,
+                        "YouTube Chapters Saved",
+                        watch_url,
+                    );
+                }
+                BackgroundResult::YouTubeChaptersUpdated(Err(err)) => {
+                    log::warn!("YouTube chapters update failed: {}", err);
+                }
                 BackgroundResult::LolLiveState(opt_state) => {
                     self.lol_poll_in_flight = false;
                     if let Some(st) = opt_state
@@ -1076,6 +1133,85 @@ impl Coordinator {
         }
     }
 
+    pub fn start_youtube_oauth_sign_in(&mut self) {
+        if self.youtube_auth_busy {
+            return;
+        }
+        let Some((client_id, client_secret)) =
+            crate::youtube_live::resolve_oauth_client(&self.settings.youtube_stream)
+        else {
+            self.banner_message = Some(
+                "No Google OAuth Client ID configured — expand Advanced below to paste your Desktop OAuth Client ID"
+                    .to_string(),
+            );
+            return;
+        };
+        self.youtube_auth_busy = true;
+        self.banner_message = Some("Opening Google Sign-In in your browser...".to_string());
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let res = crate::youtube_live::sign_in_with_google(&client_id, &client_secret)
+                .map_err(|e| e.to_string());
+            let _ = tx.send(BackgroundResult::YouTubeOAuthFinished(res));
+        });
+    }
+
+    pub fn sign_out_youtube(&mut self) {
+        self.settings.youtube_stream.oauth_access_token.clear();
+        self.settings.youtube_stream.oauth_refresh_token.clear();
+        self.settings.youtube_stream.oauth_expires_at_epoch = 0;
+        self.settings.youtube_stream.oauth_channel_title.clear();
+        let _ = self.settings.save();
+        self.banner_message = Some("Signed out of YouTube".to_string());
+    }
+
+    /// When YouTube Live is enabled and signed in via Google OAuth, creates a dedicated
+    /// YouTube Live Broadcast with `session_title`, binds a reusable RTMP stream, and
+    /// returns cloned settings populated with the broadcast's ingest URL & Stream Key.
+    pub(super) fn prepare_stream_settings(
+        &mut self,
+        base: &AppSettings,
+        session_title: &str,
+    ) -> AppSettings {
+        self.active_youtube_broadcast = None;
+        if !base.youtube_stream.enabled || !base.youtube_stream.is_oauth_connected() {
+            return base.clone();
+        }
+        match crate::youtube_live::create_session_broadcast(
+            &base.youtube_stream,
+            session_title,
+            "Live gaming session streamed with Upscale",
+        ) {
+            Ok(bcast) => {
+                log::info!(
+                    "YouTube Broadcast created: id={} title=\"{}\" url={}",
+                    bcast.broadcast_id,
+                    bcast.title,
+                    bcast.watch_url
+                );
+                if bcast.access_token != self.settings.youtube_stream.oauth_access_token {
+                    self.settings.youtube_stream.oauth_access_token = bcast.access_token.clone();
+                    self.settings.youtube_stream.oauth_expires_at_epoch = bcast.expires_at_epoch;
+                    let _ = self.settings.save();
+                }
+                let mut eff = base.clone();
+                eff.youtube_stream.rtmp_url = bcast.rtmp_url.clone();
+                eff.youtube_stream.stream_key = bcast.stream_key.clone();
+                self.active_youtube_broadcast = Some(bcast);
+                eff
+            }
+            Err(err) => {
+                log::error!("YouTube Auto-Broadcast creation failed: {}", err);
+                self.show_toast(
+                    ToastKind::Warning,
+                    "YouTube Broadcast Failed",
+                    err.to_string(),
+                );
+                base.clone()
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn test_stub() -> Self {
         let (_r_tx, riot_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1102,6 +1238,11 @@ impl Coordinator {
             ffmpeg_path: None,
             ffmpeg_downloading: false,
             clip_busy: false,
+            youtube_auth_busy: false,
+            active_youtube_broadcast: None,
+            live_bitrate_mbps: None,
+            live_drop_pct: 0.0,
+            live_reconnecting: false,
             update_state: UpdateState::Idle,
             pending_update: None,
             banner_message: None,
@@ -1153,6 +1294,9 @@ impl Coordinator {
             last_backfill_check: None,
             last_hud_update: None,
             last_health_sample: None,
+            last_stream_health_sample: None,
+            last_drop_toast_at: None,
+            was_stream_reconnecting: false,
             current_obs_fps: None,
             started_epoch_secs: 0,
             started_instant: Instant::now(),

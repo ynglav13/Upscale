@@ -72,9 +72,9 @@ impl Coordinator {
 
 
     pub fn sync_recording_hud_now(&mut self) {
-        let Some(toast) = &self.toast else {
-            return;
-        };
+        let mut drop_toast: Option<(f64, f64)> = None;
+        let mut reconn_toast: Option<bool> = None;
+
         if self.is_recording() {
             if let Some(health) = self.recorder.as_ref().and_then(|r| r.health_stats()) {
                 let now = Instant::now();
@@ -88,11 +88,93 @@ impl Coordinator {
                 } else {
                     self.last_health_sample = Some((now, health.total_frames));
                 }
+
+                if health.is_livestream {
+                    self.live_reconnecting = health.is_reconnecting;
+                    if health.is_reconnecting && !self.was_stream_reconnecting {
+                        self.was_stream_reconnecting = true;
+                        reconn_toast = Some(true);
+                    } else if !health.is_reconnecting && self.was_stream_reconnecting && health.is_active {
+                        self.was_stream_reconnecting = false;
+                        reconn_toast = Some(false);
+                    }
+
+                    if let Some((prev_t, prev_b, prev_f, prev_d)) = self.last_stream_health_sample {
+                        let dt = now.duration_since(prev_t).as_secs_f64();
+                        if dt >= 1.8 {
+                            let db = health.total_bytes.saturating_sub(prev_b);
+                            let mbps = ((db as f64) * 8.0) / (dt * 1_000_000.0);
+                            self.live_bitrate_mbps = Some(mbps);
+
+                            let df = health.total_frames.saturating_sub(prev_f);
+                            let dd = health.dropped_frames.saturating_sub(prev_d);
+                            let drop_pct = if df > 0 {
+                                ((dd as f64) / (df as f64) * 100.0).min(100.0)
+                            } else {
+                                0.0
+                            };
+                            self.live_drop_pct = drop_pct;
+                            self.last_stream_health_sample = Some((
+                                now,
+                                health.total_bytes,
+                                health.total_frames,
+                                health.dropped_frames,
+                            ));
+
+                            let cooldown_ok = self
+                                .last_drop_toast_at
+                                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(20));
+                            if drop_pct >= 5.0 && dd >= 15 && cooldown_ok {
+                                self.last_drop_toast_at = Some(now);
+                                drop_toast = Some((drop_pct, mbps));
+                            }
+                        }
+                    } else {
+                        self.last_stream_health_sample = Some((
+                            now,
+                            health.total_bytes,
+                            health.total_frames,
+                            health.dropped_frames,
+                        ));
+                    }
+                }
             }
         } else {
             self.last_health_sample = None;
+            self.last_stream_health_sample = None;
             self.current_obs_fps = None;
+            self.live_bitrate_mbps = None;
+            self.live_drop_pct = 0.0;
+            self.live_reconnecting = false;
+            self.was_stream_reconnecting = false;
         }
+
+        if let Some(disconnected) = reconn_toast {
+            if disconnected {
+                self.banner_message = Some("Stream disconnected — reconnecting to YouTube...".to_string());
+                self.show_toast(
+                    ToastKind::Warning,
+                    "Stream Disconnected",
+                    "Connection lost — reconnecting to YouTube...",
+                );
+            } else {
+                self.banner_message = Some("Stream reconnected to YouTube".to_string());
+                self.show_toast(
+                    ToastKind::RecordingStarted,
+                    "Stream Reconnected",
+                    "Back live on YouTube",
+                );
+            }
+        }
+        if let Some((drop_pct, mbps)) = drop_toast {
+            let msg = format!("{:.0}% dropped ({:.1} Mbps) — network congestion", drop_pct, mbps);
+            self.banner_message = Some(format!("Dropped frames: {}", msg));
+            self.show_toast(ToastKind::Warning, "Dropped Frames", msg);
+        }
+
+        let Some(toast) = &self.toast else {
+            return;
+        };
 
         if self.settings.show_recording_hud
             && let Some(session) = self.active_session()
@@ -100,16 +182,30 @@ impl Coordinator {
         {
             let elapsed_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
             let pulse_on = ((elapsed_ms / 500) % 2) == 0;
-            let prefix = if self.is_replay_active() { "BUF" } else { "REC" };
-            let text = if let Some(fps) = self.current_obs_fps {
-                let target = self.settings.video.fps as f64;
-                if fps > 1.0 && fps < target * 0.85 {
-                    format!("{} {} · {:.0}fps!", prefix, format_ms(elapsed_ms), fps)
+            let text = if session.is_livestream {
+                if self.live_reconnecting {
+                    format!("LIVE RECONN · {}", format_ms(elapsed_ms))
+                } else if let Some(mbps) = self.live_bitrate_mbps {
+                    if self.live_drop_pct >= 5.0 {
+                        format!("LIVE {} · {:.0}% drop!", format_ms(elapsed_ms), self.live_drop_pct)
+                    } else {
+                        format!("LIVE {} · {:.1}M", format_ms(elapsed_ms), mbps)
+                    }
                 } else {
-                    format!("{} {} · {:.0}fps", prefix, format_ms(elapsed_ms), fps)
+                    format!("LIVE {}", format_ms(elapsed_ms))
                 }
             } else {
-                format!("{} {}", prefix, format_ms(elapsed_ms))
+                let prefix = if self.is_replay_active() { "BUF" } else { "REC" };
+                if let Some(fps) = self.current_obs_fps {
+                    let target = self.settings.video.fps as f64;
+                    if fps > 1.0 && fps < target * 0.85 {
+                        format!("{} {} · {:.0}fps!", prefix, format_ms(elapsed_ms), fps)
+                    } else {
+                        format!("{} {} · {:.0}fps", prefix, format_ms(elapsed_ms), fps)
+                    }
+                } else {
+                    format!("{} {}", prefix, format_ms(elapsed_ms))
+                }
             };
             toast.set_recording_hud(Some((pulse_on, text)));
         } else {

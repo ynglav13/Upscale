@@ -504,9 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "YouTube Live (Zero-Disk Mode): toggle YouTube Live ON/OFF from Settings -> Auto Capture or the Top Bar to stream matches and screen captures straight to YouTube RTMP (Unlisted/Private) using 0 MB of disk space",
-                "Configurable Stream Key & Bitrate: paste your YouTube Studio Stream Key (masked), choose 4.5 / 6 / 9 / 12 Mbps CBR H.264, and bundle OBS rtmp-services automatically",
-                "Clean LIVE Status & Zero-Disk Finish: Top Bar shows LIVE · MM:SS while streaming and cleanly closes without leaving empty local files behind",
+                "YouTube Sign in with Google, Auto-Broadcast & Chapters: sign in once to automatically create a titled Broadcast per match/map (Valorant, Ready or Not, CS2, etc.) and write all Kill/Evidence/Objective timestamps as YouTube Chapters",
+                "Flexible Stream Encoder: choose 'Match Recording Settings' to mirror your Video & NVENC config, or turn it off to configure Stream Resolution, FPS, Codec (H.264/HEVC/AV1/x264), NVENC Preset, and CBR Bitrate independently",
+                "OBS-Grade Stream Health Monitor & Toasts: live upload bitrate pill on Top Bar & HUD, plus automatic Toast alerts for Dropped Frames (>5%) and Stream Disconnected / Reconnected",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))

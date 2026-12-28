@@ -580,6 +580,31 @@ pub fn default_game_profiles() -> Vec<GameProfile> {
     ]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum YouTubePrivacy {
+    Unlisted,
+    Private,
+    Public,
+}
+
+impl YouTubePrivacy {
+    pub fn api_str(&self) -> &'static str {
+        match self {
+            YouTubePrivacy::Unlisted => "unlisted",
+            YouTubePrivacy::Private => "private",
+            YouTubePrivacy::Public => "public",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            YouTubePrivacy::Unlisted => "Unlisted",
+            YouTubePrivacy::Private => "Private",
+            YouTubePrivacy::Public => "Public",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct YouTubeStreamSettings {
@@ -587,10 +612,36 @@ pub struct YouTubeStreamSettings {
     pub enabled: bool,
     /// YouTube ingest server URL (default: rtmp://a.rtmp.youtube.com/live2).
     pub rtmp_url: String,
-    /// YouTube Studio Stream Key.
+    /// Manual YouTube Studio Stream Key (fallback when Google OAuth is not connected).
     pub stream_key: String,
     /// Constant bitrate in kbps for YouTube RTMP (default: 6000 kbps for 1080p60).
     pub bitrate_kbps: u32,
+    /// Default privacy for auto-created YouTube Live broadcasts.
+    pub privacy: YouTubePrivacy,
+    /// When true, stream uses the same Resolution, FPS, Codec & NVENC preset as Recording settings.
+    pub sync_encoder_with_recording: bool,
+    /// Custom stream resolution (used when sync_encoder_with_recording is false).
+    pub stream_resolution: ResolutionOption,
+    /// Custom stream FPS (used when sync_encoder_with_recording is false).
+    pub stream_fps: u32,
+    /// Custom stream codec (used when sync_encoder_with_recording is false).
+    pub stream_codec: VideoCodec,
+    /// Custom stream NVENC preset (used when sync_encoder_with_recording is false).
+    pub stream_nvenc_preset: String,
+    /// Google OAuth 2.0 tokens for 1-click Auto-Broadcast, Auto-Title & Auto-Chapters.
+    pub oauth_access_token: String,
+    pub oauth_refresh_token: String,
+    pub oauth_expires_at_epoch: i64,
+    pub oauth_channel_title: String,
+    /// Optional user-provided Google OAuth Desktop Client ID / Secret override.
+    pub custom_oauth_client_id: String,
+    pub custom_oauth_client_secret: String,
+}
+
+impl YouTubeStreamSettings {
+    pub fn is_oauth_connected(&self) -> bool {
+        !self.oauth_refresh_token.trim().is_empty() || !self.oauth_access_token.trim().is_empty()
+    }
 }
 
 impl Default for YouTubeStreamSettings {
@@ -600,6 +651,18 @@ impl Default for YouTubeStreamSettings {
             rtmp_url: "rtmp://a.rtmp.youtube.com/live2".to_string(),
             stream_key: String::new(),
             bitrate_kbps: 6000,
+            privacy: YouTubePrivacy::Unlisted,
+            sync_encoder_with_recording: true,
+            stream_resolution: ResolutionOption::P1080,
+            stream_fps: 60,
+            stream_codec: VideoCodec::NvencH264,
+            stream_nvenc_preset: "p4".to_string(),
+            oauth_access_token: String::new(),
+            oauth_refresh_token: String::new(),
+            oauth_expires_at_epoch: 0,
+            oauth_channel_title: String::new(),
+            custom_oauth_client_id: String::new(),
+            custom_oauth_client_secret: String::new(),
         }
     }
 }

@@ -101,6 +101,9 @@ jobs:
 
       - name: Build Windows release and installer
         shell: pwsh
+        env:
+          UPSCALE_YOUTUBE_CLIENT_ID: ${{ secrets.UPSCALE_YOUTUBE_CLIENT_ID }}
+          UPSCALE_YOUTUBE_CLIENT_SECRET: ${{ secrets.UPSCALE_YOUTUBE_CLIENT_SECRET }}
         run: |
           $baseUrl = "https://github.com/${{ github.repository }}/releases/latest/download"
           & .\scripts\build_release.ps1 -Version "${{ steps.ver.outputs.version }}" -BaseReleaseUrl $baseUrl
