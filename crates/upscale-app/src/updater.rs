@@ -78,21 +78,13 @@ pub fn check_for_updates_blocking(manifest_url: &str) -> Result<Option<UpdateMan
 }
 
 fn has_required_runtime_plugins(install_dir: &Path) -> bool {
-    install_dir
-        .join("obs-plugins")
-        .join("64bit")
-        .join("obs-filters.dll")
-        .is_file()
-        && install_dir
-            .join("data")
-            .join("obs-plugins")
-            .join("obs-filters")
-            .is_dir()
-        && install_dir
-            .join("obs-plugins")
-            .join("64bit")
-            .join("win-wasapi.dll")
-            .is_file()
+    let plugins = install_dir.join("obs-plugins").join("64bit");
+    let data = install_dir.join("data").join("obs-plugins");
+    plugins.join("obs-filters.dll").is_file()
+        && data.join("obs-filters").is_dir()
+        && plugins.join("win-wasapi.dll").is_file()
+        && plugins.join("obs-outputs.dll").is_file()
+        && plugins.join("rtmp-services.dll").is_file()
 }
 
 pub fn download_and_prepare_update_blocking(manifest: &UpdateManifest) -> Result<PreparedUpdate> {

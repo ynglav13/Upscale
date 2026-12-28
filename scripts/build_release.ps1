@@ -71,17 +71,19 @@ foreach ($dirName in @("obs-plugins", "data")) {
     }
 }
 
-$ObsFiltersDll = "C:\Program Files\obs-studio\obs-plugins\64bit\obs-filters.dll"
-if (Test-Path $ObsFiltersDll) {
-    $Plugins64Dst = Join-Path $StageDir "obs-plugins\64bit"
-    New-Item -ItemType Directory -Force -Path $Plugins64Dst | Out-Null
-    Copy-Item $ObsFiltersDll -Destination $Plugins64Dst -Force
-}
-$ObsFiltersData = "C:\Program Files\obs-studio\data\obs-plugins\obs-filters"
-if (Test-Path $ObsFiltersData) {
-    $FiltersDataDst = Join-Path $StageDir "data\obs-plugins\obs-filters"
-    New-Item -ItemType Directory -Force -Path $FiltersDataDst | Out-Null
-    Copy-Item (Join-Path $ObsFiltersData "*") -Destination $FiltersDataDst -Recurse -Force
+foreach ($pluginName in @("obs-filters", "obs-outputs", "rtmp-services")) {
+    $PluginDll = "C:\Program Files\obs-studio\obs-plugins\64bit\$pluginName.dll"
+    if (Test-Path $PluginDll) {
+        $Plugins64Dst = Join-Path $StageDir "obs-plugins\64bit"
+        New-Item -ItemType Directory -Force -Path $Plugins64Dst | Out-Null
+        Copy-Item $PluginDll -Destination $Plugins64Dst -Force
+    }
+    $PluginData = "C:\Program Files\obs-studio\data\obs-plugins\$pluginName"
+    if (Test-Path $PluginData) {
+        $PluginDataDst = Join-Path $StageDir "data\obs-plugins\$pluginName"
+        New-Item -ItemType Directory -Force -Path $PluginDataDst | Out-Null
+        Copy-Item (Join-Path $PluginData "*") -Destination $PluginDataDst -Recurse -Force
+    }
 }
 
 $PortableZip = Join-Path $DistRoot "Upscale-v$Version-win64-portable.zip"
@@ -116,12 +118,14 @@ if ($Iscc) {
 $ExeHash = (Get-FileHash (Join-Path $StageDir "upscale.exe") -Algorithm SHA256).Hash.ToLower()
 $SetupHash = if (Test-Path $SetupExe) { (Get-FileHash $SetupExe -Algorithm SHA256).Hash.ToLower() } else { "" }
 
+# Force full silent Setup installer on v0.10.4 so existing users on <= v0.10.3 automatically receive rtmp-services.dll.
+$UseQuickExe = ($Version -ne "0.10.4")
 $Manifest = [ordered]@{
     version = $Version
     setup_url = "$BaseReleaseUrl/Upscale-Setup-v$Version.exe"
     setup_sha256 = $SetupHash
-    exe_url = "$BaseReleaseUrl/upscale.exe"
-    exe_sha256 = $ExeHash
+    exe_url = if ($UseQuickExe) { "$BaseReleaseUrl/upscale.exe" } else { "" }
+    exe_sha256 = if ($UseQuickExe) { $ExeHash } else { "" }
     notes = "Upscale v$Version release"
 } | ConvertTo-Json -Depth 4
 
