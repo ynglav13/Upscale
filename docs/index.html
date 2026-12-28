@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- GOOGLE_SITE_VERIFICATION_PLACEHOLDER -->
+  <title>Upscale — Lightweight PC Game Recorder &amp; Highlight Clipper</title>
+  <meta name="description" content="Upscale is a native Rust + libobs desktop recorder, automatic highlight clipper, and optional YouTube Live zero-disk streamer for PC gamers." />
+  <style>
+    :root {
+      --bg-sidebar: #0d0d0f;
+      --bg-page: #121215;
+      --bg-card: #18181c;
+      --bg-raised: #212126;
+      --hairline: #27272e;
+      --text-primary: #ededef;
+      --text-secondary: #9e9ea8;
+      --text-muted: #6e6e78;
+      --accent: #e5484d;
+      --accent-hover: #f05a5f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-page);
+      color: var(--text-primary);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--text-primary); text-decoration: none; }
+    header {
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--hairline);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+    .rec-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      display: inline-block;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+    }
+    .nav-links a { color: var(--text-secondary); }
+    .nav-links a:hover { color: var(--text-primary); }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 56px 24px 72px;
+    }
+    .hero {
+      max-width: 680px;
+      margin-bottom: 48px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      padding: 4px 10px;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: 38px;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .lead {
+      font-size: 16px;
+      color: var(--text-secondary);
+      margin-bottom: 28px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 7px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--bg-card);
+      border-color: var(--hairline);
+      color: var(--text-primary);
+    }
+    .btn-secondary:hover { background: var(--bg-raised); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-bottom: 48px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .card p {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+    .notice {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      padding: 20px 24px;
+      margin-bottom: 32px;
+    }
+    .notice h2 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .notice p {
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+    footer {
+      border-top: 1px solid var(--hairline);
+      background: var(--bg-sidebar);
+    }
+    .footer-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 20px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .footer-links {
+      display: flex;
+      gap: 18px;
+    }
+    .footer-links a { color: var(--text-secondary); }
+    .footer-links a:hover { color: var(--text-primary); }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="./">
+        <span class="rec-dot"></span>
+        <span>Upscale</span>
+      </a>
+      <div class="nav-links">
+        <a href="https://github.com/ynglav13/Upscale">GitHub</a>
+        <a href="https://github.com/ynglav13/Upscale/releases/latest">Releases</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow">
+        <span class="rec-dot"></span>
+        Native Windows · Rust &amp; libobs
+      </div>
+      <h1>Zero-bloat auto-recorder &amp; highlight clipper for PC games.</h1>
+      <p class="lead">
+        Upscale records your matches automatically using hardware NVENC, pins live combat and mission events onto an APM timeline, and optionally streams sessions directly to YouTube Live (Unlisted or Private) with automatic YouTube Chapters so your disk stays free.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/ynglav13/Upscale/releases/latest">Download for Windows</a>
+        <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View Source on GitHub</a>
+      </div>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Automatic Match &amp; Mission Capture</h2>
+        <p>Detects Valorant matches, Ready or Not missions, CS2, Dota 2, League of Legends, and custom PC games automatically with per-game Capture, Video, and Audio profiles.</p>
+      </article>
+      <article class="card">
+        <h2>Live Event Timeline &amp; Fast Clipping</h2>
+        <p>Pins Kills, Clutches, Aces, Suspect Down, Arrested, Evidence, and Objective markers onto a dual-layer timeline for instant review and lossless FFmpeg highlight export.</p>
+      </article>
+      <article class="card">
+        <h2>YouTube Live (Zero-Disk Mode)</h2>
+        <p>Sign in with Google to auto-create a titled YouTube Live broadcast (Unlisted, Private, or Public) per session, monitor live bitrate &amp; dropped frames, and publish highlight timestamps as YouTube Chapters.</p>
+      </article>
+      <article class="card">
+        <h2>Per-App Audio &amp; Clean Mic</h2>
+        <p>Captures Game audio, Discord voice, and Microphone on separate tracks with a built-in native microphone voice test and real-time noise gate.</p>
+      </article>
+    </section>
+
+    <section class="notice">
+      <h2>How Upscale Uses Google &amp; YouTube APIs</h2>
+      <p>
+        Connecting a Google account in Upscale is completely optional. When enabled, Upscale uses the YouTube Data API v3 solely on your local machine to create YouTube Live broadcasts for your gameplay sessions, bind your RTMP stream, and add highlight timestamps as YouTube Chapters to your own videos. Upscale has no backend server and never collects, sells, or shares your Google account data. Read our full <a href="./privacy.html" style="text-decoration:underline;">Privacy Policy</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>© 2026 Upscale · Open-source Windows desktop application</span>
+      <div class="footer-links">
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="./terms.html">Terms of Service</a>
+        <a href="mailto:laavie2k@gmail.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
