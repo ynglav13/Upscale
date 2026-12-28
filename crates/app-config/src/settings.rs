@@ -581,6 +581,30 @@ pub fn default_game_profiles() -> Vec<GameProfile> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YouTubeStreamSettings {
+    /// Master on/off toggle: when enabled, recordings stream live to YouTube RTMP (0 GB local disk).
+    pub enabled: bool,
+    /// YouTube ingest server URL (default: rtmp://a.rtmp.youtube.com/live2).
+    pub rtmp_url: String,
+    /// YouTube Studio Stream Key.
+    pub stream_key: String,
+    /// Constant bitrate in kbps for YouTube RTMP (default: 6000 kbps for 1080p60).
+    pub bitrate_kbps: u32,
+}
+
+impl Default for YouTubeStreamSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rtmp_url: "rtmp://a.rtmp.youtube.com/live2".to_string(),
+            stream_key: String::new(),
+            bitrate_kbps: 6000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub capture_mode: CaptureMode,
     pub stealth_in_game: bool,
@@ -615,6 +639,8 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     #[serde(default)]
     pub manual_capture_screen: bool,
+    #[serde(default)]
+    pub youtube_stream: YouTubeStreamSettings,
     pub video: VideoSettings,
     pub audio: AudioSettings,
     pub modes: EnabledGameModes,
@@ -643,6 +669,7 @@ impl Default for AppSettings {
             last_seen_version: String::new(),
             onboarding_completed: false,
             manual_capture_screen: false,
+            youtube_stream: YouTubeStreamSettings::default(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),
             modes: EnabledGameModes::default(),
