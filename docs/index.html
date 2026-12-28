@@ -163,6 +163,85 @@
       font-size: 13.5px;
       color: var(--text-secondary);
     }
+    .compare {
+      margin-bottom: 48px;
+    }
+    .section-head {
+      margin-bottom: 18px;
+    }
+    .section-head h2 {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .section-head p {
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .table-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      overflow-x: auto;
+    }
+    table.compare-table {
+      width: 100%;
+      min-width: 720px;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+    .compare-table th,
+    .compare-table td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--hairline);
+      vertical-align: middle;
+    }
+    .compare-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+    .compare-table thead th {
+      background: var(--bg-sidebar);
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
+    .compare-table thead th:first-child {
+      color: var(--text-muted);
+      width: 24%;
+    }
+    .compare-table tbody td:first-child {
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+    .compare-table th.col-upscale {
+      color: var(--text-primary);
+      background: rgba(229, 72, 77, 0.10);
+      box-shadow: inset 0 2px 0 var(--accent);
+    }
+    .compare-table td.col-upscale {
+      background: rgba(229, 72, 77, 0.04);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+    .compare-table td {
+      color: var(--text-secondary);
+    }
+    .mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot-yes { color: #3fb950; font-weight: 700; }
+    .dot-part { color: #d29922; font-weight: 700; }
+    .dot-no { color: var(--text-muted); font-weight: 700; }
+    .compare-note {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
     footer {
       border-top: 1px solid var(--hairline);
       background: var(--bg-sidebar);
@@ -195,6 +274,7 @@
         <span>Upscale</span>
       </a>
       <div class="nav-links">
+        <a href="#compare">Compare</a>
         <a href="https://github.com/ynglav13/Upscale">GitHub</a>
         <a href="https://github.com/ynglav13/Upscale/releases/latest">Releases</a>
         <a href="./privacy.html">Privacy Policy</a>
@@ -236,6 +316,86 @@
         <h2>Per-App Audio &amp; Clean Mic</h2>
         <p>Captures Game audio, Discord voice, and Microphone on separate tracks with a built-in native microphone voice test and real-time noise gate.</p>
       </article>
+    </section>
+
+    <section id="compare" class="compare">
+      <div class="section-head">
+        <h2>How Upscale compares</h2>
+        <p>Built specifically for automatic gameplay capture without Electron overhead, Overwolf ads, or paid cloud storage.</p>
+      </div>
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th class="col-upscale">Upscale</th>
+              <th>OBS Studio</th>
+              <th>Medal.tv</th>
+              <th>Outplayed</th>
+              <th>NVIDIA App</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>App Engine &amp; Footprint</td>
+              <td class="col-upscale">Native Rust + libobs (~40 MB RAM)</td>
+              <td>Native C++ (Manual setup)</td>
+              <td>Electron + Ads</td>
+              <td>Overwolf + Ads</td>
+              <td>Native (NVIDIA GPU only)</td>
+            </tr>
+            <tr>
+              <td>Auto-Record per Match / Mission</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Valorant, RoN, CS2, LoL &amp; more</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> Manual / plugins</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Highlights only</span></td>
+            </tr>
+            <tr>
+              <td>In-Game Event Bookmarks</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Dual APM timeline</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> No</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Selected games</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Selected games</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Selected games</span></td>
+            </tr>
+            <tr>
+              <td>YouTube Live Zero-Disk + Chapters</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> 1-click per match</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Manual stream only</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> Paid cloud storage</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> Local disk only</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Manual stream only</span></td>
+            </tr>
+            <tr>
+              <td>Per-App Audio &amp; Clean Mic</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Game + Discord + Mic</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Manual routing</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> System + Mic</span></td>
+            </tr>
+            <tr>
+              <td>Lossless Instant Clipping</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> FFmpeg stream copy</span></td>
+              <td><span class="mark"><span class="dot-no">✕</span> External editor</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Re-encodes*</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Yes</span></td>
+              <td><span class="mark"><span class="dot-part">~</span> Basic trim</span></td>
+            </tr>
+            <tr>
+              <td>Pricing &amp; Privacy</td>
+              <td class="col-upscale"><span class="mark"><span class="dot-yes">✓</span> Free, No Ads, Open-Source</span></td>
+              <td><span class="mark"><span class="dot-yes">✓</span> Free &amp; Open-Source</span></td>
+              <td>Account + Subscription</td>
+              <td>Ads + Subscription</td>
+              <td>Free (Closed-source)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="compare-note">*Comparison reflects default out-of-the-box behavior on Windows without third-party plugins or paid plans.</p>
     </section>
 
     <section class="notice">
