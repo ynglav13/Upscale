@@ -138,26 +138,37 @@ pub fn draw_library_panel(
         .ctx()
         .data(|d| d.get_temp::<String>(game_filter_id))
         .unwrap_or_default();
+    let hl_filter_id = egui::Id::unique("library_only_highlights_filter");
+    let mut only_highlights: bool = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(hl_filter_id))
+        .unwrap_or(false);
 
-    if distinct_games.len() > 1 && *filter != LibraryFilter::Clips {
+    if *filter != LibraryFilter::Clips && !coord.matches.is_empty() {
         ui.add_space(8.0);
         egui::ScrollArea::horizontal()
             .id_salt("library_game_filter_strip")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if game_filter_chip(ui, "All Games", selected_game.is_empty()) {
-                        selected_game.clear();
+                    if game_filter_chip(ui, "Highlights", only_highlights) {
+                        only_highlights = !only_highlights;
                     }
-                    for (gid, gname) in &distinct_games {
-                        if game_filter_chip(ui, gname, selected_game == *gid) {
-                            selected_game = gid.clone();
+                    if distinct_games.len() > 1 {
+                        if game_filter_chip(ui, "All Games", selected_game.is_empty()) {
+                            selected_game.clear();
+                        }
+                        for (gid, gname) in &distinct_games {
+                            if game_filter_chip(ui, gname, selected_game == *gid) {
+                                selected_game = gid.clone();
+                            }
                         }
                     }
                 });
             });
         ui.ctx().data_mut(|d| {
             d.insert_temp(game_filter_id, selected_game.clone());
+            d.insert_temp(hl_filter_id, only_highlights);
         });
     }
 
@@ -170,6 +181,9 @@ pub fn draw_library_panel(
             .iter()
             .filter(|m| {
                 if *filter == LibraryFilter::Starred && !m.starred {
+                    return false;
+                }
+                if only_highlights && coord.highlights_for(m.id).is_empty() {
                     return false;
                 }
                 if !selected_game.is_empty() && m.game_id != selected_game {
@@ -295,6 +309,9 @@ pub fn draw_library_panel(
                 let mut shown = 0usize;
                 for m in &coord.matches {
                     if *filter == LibraryFilter::Starred && !m.starred {
+                        continue;
+                    }
+                    if only_highlights && coord.highlights_for(m.id).is_empty() {
                         continue;
                     }
                     if !selected_game.is_empty() && m.game_id != selected_game {

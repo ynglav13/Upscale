@@ -50,25 +50,6 @@ impl Coordinator {
             self.recording_game_name = None;
             Ok(false)
         } else if self.settings.manual_capture_screen {
-            let stamp = Utc::now().format("%Y%m%d_%H%M%S");
-            let file_name = format!("screen_{}.mkv", stamp);
-            let out_path = self
-                .settings
-                .storage
-                .recordings_dir
-                .join("Screen")
-                .join(file_name);
-            let bcast_title = format!(
-                "Desktop Screen · {}",
-                chrono::Local::now().format("%d/%m %H:%M")
-            );
-            let base = self.settings.clone();
-            let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
-            let session = self
-                .recorder
-                .as_mut()
-                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
-                .start_screen_recording(&eff_settings, &out_path)?;
             let mon_label = self
                 .settings
                 .manual_capture_monitor_id
@@ -81,6 +62,47 @@ impl Coordinator {
                         .map(|m| m.short_label.clone())
                 })
                 .unwrap_or_else(|| "Primary Screen".to_string());
+            let screen_dir = self.settings.storage.recordings_dir.join("Screen");
+
+            if !self.settings.youtube_stream.enabled
+                && self.settings.capture_mode == CaptureMode::InstantReplay
+            {
+                let session = self
+                    .recorder
+                    .as_mut()
+                    .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+                    .start_screen_replay_buffer(&self.settings, &screen_dir)?;
+                self.active_match_db_id = None;
+                self.recording_game_name = Some(mon_label.clone());
+                self.sync_recording_hud_now();
+                self.sync_discord_rpc_now();
+                self.show_toast(
+                    ToastKind::RecordingStarted,
+                    format!("Replay Buffer · {}", mon_label),
+                    format!(
+                        "{} · {}s · {} to save",
+                        crate::theme::friendly_encoder_name(&session.encoder_id),
+                        self.settings.storage.replay_buffer_sec,
+                        self.settings.hotkeys.bookmark_key
+                    ),
+                );
+                return Ok(true);
+            }
+
+            let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+            let file_name = format!("screen_{}.mkv", stamp);
+            let out_path = screen_dir.join(file_name);
+            let bcast_title = format!(
+                "Desktop Screen · {}",
+                chrono::Local::now().format("%d/%m %H:%M")
+            );
+            let base = self.settings.clone();
+            let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
+            let session = self
+                .recorder
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+                .start_screen_recording(&eff_settings, &out_path)?;
             let db_id = self.db.insert_match(&MatchRecord {
                 id: 0,
                 match_id: format!("screen-{}", stamp),
@@ -989,6 +1011,8 @@ impl Coordinator {
                 let _ = self.db.delete_match(db_id);
 
                 if let Some(bcast) = self.active_youtube_broadcast.take() {
+                    let vod_url = format!("https://youtu.be/{}", bcast.broadcast_id);
+                    self.last_youtube_vod = Some((bcast.title.clone(), vod_url));
                     let yt_cfg = self.settings.youtube_stream.clone();
                     let tx = self.bg_tx.clone();
                     std::thread::spawn(move || {

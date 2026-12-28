@@ -618,6 +618,14 @@ impl RecorderEngine {
         Ok(info)
     }
 
+    pub fn start_screen_replay_buffer(
+        &mut self,
+        settings: &AppSettings,
+        output_dir: &Path,
+    ) -> Result<RecordingSessionInfo> {
+        self.start_replay_buffer_inner(settings, output_dir, false, None, true)
+    }
+
     pub fn start_replay_buffer(
         &mut self,
         settings: &AppSettings,
@@ -625,13 +633,24 @@ impl RecorderEngine {
         prefer_valorant: bool,
         fallback_window: Option<&CapturableWindow>,
     ) -> Result<RecordingSessionInfo> {
+        self.start_replay_buffer_inner(settings, output_dir, prefer_valorant, fallback_window, false)
+    }
+
+    fn start_replay_buffer_inner(
+        &mut self,
+        settings: &AppSettings,
+        output_dir: &Path,
+        prefer_valorant: bool,
+        fallback_window: Option<&CapturableWindow>,
+        force_display: bool,
+    ) -> Result<RecordingSessionInfo> {
         if self.is_recording() {
             return Err(anyhow!("Phien quay dang hoat dong"));
         }
         std::fs::create_dir_all(output_dir)?;
 
         let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
-            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window, false)?;
+            self.setup_capture_scene_and_encoders(settings, prefer_valorant, fallback_window, force_display)?;
 
         let caps = self.context.capabilities()?;
         let replay_type = caps
