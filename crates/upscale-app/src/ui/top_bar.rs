@@ -65,10 +65,12 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             coord.banner_message = Some(format!("Stop error: {}", err));
                         }
                     } else {
-                        let rec_label = if coord.settings.manual_capture_screen {
-                            "Record Screen"
-                        } else {
-                            "Record"
+                        let yt_on = coord.settings.youtube_stream.enabled;
+                        let rec_label = match (yt_on, coord.settings.manual_capture_screen) {
+                            (true, true) => "Go Live Screen",
+                            (true, false) => "Go Live",
+                            (false, true) => "Record Screen",
+                            (false, false) => "Record",
                         };
                         if primary_button(ui, Some(Icon::RecordDot), rec_label).clicked()
                             && let Err(err) = coord.toggle_manual_recording()
@@ -76,6 +78,33 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             coord.banner_message = Some(format!("Record error: {}", err));
                         }
                         ui.add_space(8.0);
+                        let yt_tip = if yt_on {
+                            "YouTube Live (0 GB disk): ON · Click to switch back to local recording"
+                        } else {
+                            "YouTube Live (0 GB disk): OFF · Click to stream directly to YouTube RTMP"
+                        };
+                        if icon_square_button(
+                            ui,
+                            Icon::Radar,
+                            if yt_on { ACCENT_CRIMSON } else { TEXT_SECONDARY },
+                            yt_tip,
+                        )
+                        .clicked()
+                        {
+                            if !yt_on && coord.settings.youtube_stream.stream_key.trim().is_empty() {
+                                coord.settings.youtube_stream.enabled = true;
+                                let _ = coord.settings.save();
+                                *active_tab = AppTab::Settings;
+                                coord.banner_message = Some(
+                                    "Paste your YouTube Stream Key in Settings -> Auto Capture -> YouTube Live"
+                                        .to_string(),
+                                );
+                            } else {
+                                coord.settings.youtube_stream.enabled = !yt_on;
+                                let _ = coord.settings.save();
+                            }
+                        }
+                        ui.add_space(6.0);
                         let screen_on = coord.settings.manual_capture_screen;
                         let screen_tip = if screen_on {
                             "Manual mode: Full Screen · Click to switch to Active Game / Window"
@@ -126,12 +155,17 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     if let Some(session) = coord.active_session() {
                         let elapsed =
                             (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
+                        let prefix = if session.is_livestream {
+                            "LIVE"
+                        } else {
+                            "Recording"
+                        };
                         status_pill(
                             ui,
                             Some(SIGNAL_REC),
                             BG_CARD,
                             SIGNAL_REC,
-                            &format!("Recording · {}", format_ms(elapsed)),
+                            &format!("{} · {}", prefix, format_ms(elapsed)),
                         );
                     } else if coord.is_replay_active() {
                         status_pill(

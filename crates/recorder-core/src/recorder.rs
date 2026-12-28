@@ -2,7 +2,10 @@ use crate::capabilities::{SystemCapabilities, probe_capabilities};
 use crate::encoder::create_configured_video_encoder;
 use crate::windows_enum::{CapturableWindow, find_discord_window, find_valorant_window};
 use anyhow::{Result, anyhow};
-use app_config::{AppSettings, AudioCaptureMode, MicFilterMode, app_data_dir};
+use app_config::{
+    AppSettings, AudioCaptureMode, MicFilterMode, QualityPreset, RateControlMode, VideoCodec,
+    app_data_dir,
+};
 use chrono::Utc;
 use libobs_simple::sources::windows::{
     MonitorCaptureSourceBuilder, ObsDisplayCaptureMethod, ObsWindowCaptureMethod,
@@ -34,6 +37,7 @@ pub struct RecordingSessionInfo {
     pub started_at_epoch_ms: i64,
     pub encoder_id: String,
     pub capture_source: String,
+    pub is_livestream: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -428,6 +432,96 @@ impl RecorderEngine {
         if self.is_recording() {
             return Err(anyhow!("Phien quay dang hoat dong"));
         }
+
+        if settings.youtube_stream.enabled {
+            let stream_key = settings.youtube_stream.stream_key.trim();
+            if stream_key.is_empty() {
+                return Err(anyhow!(
+                    "YouTube Stream Key is empty — paste your Stream Key in Settings -> Auto Capture -> YouTube Live"
+                ));
+            }
+            let rtmp_url = {
+                let u = settings.youtube_stream.rtmp_url.trim();
+                if u.is_empty() {
+                    "rtmp://a.rtmp.youtube.com/live2"
+                } else {
+                    u
+                }
+            };
+
+            // Standard YouTube RTMP expects H.264 CBR with 2s keyframe interval.
+            let mut stream_settings = settings.clone();
+            stream_settings.video.codec = VideoCodec::NvencH264;
+            stream_settings.video.rate_control = RateControlMode::Cbr;
+            stream_settings.video.quality_preset = QualityPreset::Custom;
+            stream_settings.video.custom_bitrate_kbps =
+                settings.youtube_stream.bitrate_kbps.clamp(2_500, 18_000);
+
+            let (capture_source_label, encoder_id, video_encoder, audio_encoders) =
+                self.setup_capture_scene_and_encoders(
+                    &stream_settings,
+                    prefer_valorant,
+                    fallback_window,
+                    force_display,
+                )?;
+
+            log::info!("recorder[8/8]: building & starting YouTube RTMP stream ({})", rtmp_url);
+            let service_type = self
+                .context
+                .service_type("rtmp_custom")?
+                .ok_or_else(|| anyhow!("OBS rtmp_custom service unavailable (rtmp-services.dll missing)"))?;
+            let mut svc_settings = service_type.default_settings_mut()?;
+            svc_settings.set_string("server", rtmp_url)?;
+            svc_settings.set_string("key", stream_key)?;
+            let service = self.context.create_service(
+                &service_type,
+                format!("upscale_yt_svc_{}", Utc::now().timestamp_millis()),
+                Some(svc_settings),
+            )?;
+
+            let caps = self.context.capabilities()?;
+            let output_type = caps
+                .outputs()
+                .iter()
+                .find(|o| o.id() == "rtmp_output")
+                .cloned()
+                .ok_or_else(|| anyhow!("OBS rtmp_output unavailable (obs-outputs.dll missing)"))?;
+            let out_settings = output_type.default_settings_mut()?;
+
+            let mut pipeline = self
+                .context
+                .output_pipeline(
+                    &output_type,
+                    format!("upscale_rtmp_{}", Utc::now().timestamp_millis()),
+                    Some(out_settings),
+                )
+                .service(service)
+                .video_encoder(video_encoder);
+
+            // RTMP carries a single stereo audio track (mix 0 = combined Game + Discord + Mic).
+            if let Some(combined_audio) = audio_encoders.into_iter().next() {
+                pipeline = pipeline.audio_encoder_at_slot(
+                    AudioEncoderSlot::new(0).map_err(|e| anyhow!("{e}"))?,
+                    combined_audio,
+                );
+            }
+
+            let built = pipeline.build()?;
+            built.start()?;
+            log::info!("recorder: YouTube RTMP stream started OK");
+
+            let info = RecordingSessionInfo {
+                output_path: PathBuf::new(),
+                started_at_epoch_ms: Utc::now().timestamp_millis(),
+                encoder_id,
+                capture_source: format!("{} · YouTube Live", capture_source_label),
+                is_livestream: true,
+            };
+            self.active_pipeline = Some(built);
+            self.active_session = Some(info.clone());
+            return Ok(info);
+        }
+
         if let Some(parent) = output_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -470,6 +564,7 @@ impl RecorderEngine {
             started_at_epoch_ms: Utc::now().timestamp_millis(),
             encoder_id,
             capture_source: capture_source_label,
+            is_livestream: false,
         };
         self.active_pipeline = Some(built);
         self.active_session = Some(info.clone());
@@ -524,6 +619,7 @@ impl RecorderEngine {
             started_at_epoch_ms: Utc::now().timestamp_millis(),
             encoder_id,
             capture_source: format!("{} · Replay Buffer", capture_source_label),
+            is_livestream: false,
         };
         self.active_replay = Some(replay);
         self.active_session = Some(info.clone());

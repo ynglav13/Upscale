@@ -156,6 +156,98 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
 
     draw_capture_mode_section(ui, &mut coord.settings.capture_mode, &mut coord.settings.storage.replay_buffer_sec, changed);
 
+    section_card(ui, "YouTube Live (Zero-Disk Mode)", |ui| {
+        *changed |= setting_toggle_row(
+            ui,
+            "Stream Live to YouTube (0 GB Disk)",
+            "Push live matches & manual captures straight to YouTube RTMP instead of saving local MP4 files",
+            &mut coord.settings.youtube_stream.enabled,
+        );
+        if coord.settings.youtube_stream.enabled {
+            divider(ui);
+            let show_key_id = egui::Id::unique("yt_show_stream_key");
+            let mut show_key = ui.ctx().data(|d| d.get_temp::<bool>(show_key_id)).unwrap_or(false);
+            setting_row(
+                ui,
+                "YouTube Stream Key",
+                "Copy from YouTube Studio -> Go Live -> Stream Settings (set privacy to Unlisted or Private)",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut coord.settings.youtube_stream.stream_key)
+                                .password(!show_key)
+                                .desired_width(220.0)
+                                .hint_text("xxxx-xxxx-xxxx-xxxx-xxxx"),
+                        );
+                        if resp.changed() {
+                            *changed = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(if show_key { "Hide" } else { "Show" })
+                                        .size(12.0)
+                                        .color(TEXT_SECONDARY),
+                                )
+                                .fill(BG_RAISED),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            show_key = !show_key;
+                            ui.ctx().data_mut(|d| d.insert_temp(show_key_id, show_key));
+                        }
+                    });
+                },
+            );
+            divider(ui);
+            setting_row(
+                ui,
+                "RTMP Ingest URL",
+                "Default YouTube Primary Ingest server",
+                |ui| {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut coord.settings.youtube_stream.rtmp_url)
+                                .desired_width(280.0)
+                                .hint_text("rtmp://a.rtmp.youtube.com/live2"),
+                        )
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                },
+            );
+            divider(ui);
+            setting_row(
+                ui,
+                "Stream Bitrate (CBR H.264)",
+                "Recommended: 6000 kbps for 1080p60 · lower if upload speed is limited",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        for (kbps, label) in [
+                            (4500u32, "4.5 Mbps"),
+                            (6000, "6 Mbps"),
+                            (9000, "9 Mbps"),
+                            (12000, "12 Mbps"),
+                        ] {
+                            if ui
+                                .selectable_value(
+                                    &mut coord.settings.youtube_stream.bitrate_kbps,
+                                    kbps,
+                                    label,
+                                )
+                                .changed()
+                            {
+                                *changed = true;
+                            }
+                        }
+                    });
+                },
+            );
+        }
+    });
+
     section_card(ui, "Recording Behavior", |ui| {
         *changed |= setting_toggle_row(
             ui,

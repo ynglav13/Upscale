@@ -504,9 +504,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "No More Recording YouTube/Browser Tabs: blocked browsers, Discord, media players, and launchers from matching game title keywords (e.g. watching Minecraft or Valorant on YouTube will never trigger Auto-Record)",
-                "Ready or Not Officer Down Fix: detects local player death/incapacitation reliably via CharacterHealth.HealthStatus, PlayerState, and SpectatorPawn transition (UPSCALE_RON_BRIDGE_V5)",
-                "Accurate Riot Games Detection & Multi-Select Cancel: verifies actual Riot executables from product_settings.yaml (fixes LoL false positive) and adds a Cancel button + Esc shortcut to Library multi-select",
+                "YouTube Live (Zero-Disk Mode): toggle YouTube Live ON/OFF from Settings -> Auto Capture or the Top Bar to stream matches and screen captures straight to YouTube RTMP (Unlisted/Private) using 0 MB of disk space",
+                "Configurable Stream Key & Bitrate: paste your YouTube Studio Stream Key (masked), choose 4.5 / 6 / 9 / 12 Mbps CBR H.264, and bundle OBS rtmp-services automatically",
+                "Clean LIVE Status & Zero-Disk Finish: Top Bar shows LIVE · MM:SS while streaming and cleanly closes without leaving empty local files behind",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
