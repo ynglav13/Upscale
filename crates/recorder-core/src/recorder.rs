@@ -86,18 +86,26 @@ impl RecorderEngine {
     }
 
     pub fn is_recording(&self) -> bool {
-        self.active_pipeline
-            .as_ref()
-            .and_then(|p| {
-                let active = p.is_active().unwrap_or(false);
-                let reconn = p
-                    .output()
-                    .status_snapshot()
-                    .map(|s| s.reconnecting)
-                    .unwrap_or(false);
-                Some(active || reconn)
-            })
-            .unwrap_or(false)
+        let starting_rtmp = self
+            .active_pipeline
+            .is_some()
+            && self.active_session.as_ref().is_some_and(|s| {
+                s.is_livestream && (Utc::now().timestamp_millis() - s.started_at_epoch_ms) < 10_000
+            });
+        starting_rtmp
+            || self
+                .active_pipeline
+                .as_ref()
+                .map(|p| {
+                    let active = p.is_active().unwrap_or(false);
+                    let reconn = p
+                        .output()
+                        .status_snapshot()
+                        .map(|s| s.reconnecting)
+                        .unwrap_or(false);
+                    active || reconn
+                })
+                .unwrap_or(false)
             || self.is_replay_active()
     }
 

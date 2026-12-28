@@ -500,12 +500,15 @@ fn get_or_create_live_stream(client: &Client, access_token: &str) -> Result<(Str
 }
 
 /// Marks the broadcast complete and writes YouTube Chapters (timestamps) into the video description.
+/// Waits 15s before sealing the broadcast so YouTube's ingest pipeline finishes processing the final
+/// RTMP frames and never chops off the end of the match.
 pub fn finish_broadcast_with_chapters(
     yt: &YouTubeStreamSettings,
     broadcast_id: &str,
     title: &str,
     highlights: &[(i64, String)],
 ) -> Result<String> {
+    std::thread::sleep(Duration::from_secs(15));
     let (access_token, _) = ensure_fresh_access_token(yt)?;
     let client = Client::builder().timeout(Duration::from_secs(20)).build()?;
 
