@@ -170,8 +170,11 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             &mut coord.settings.manual_capture_screen,
         );
         divider(ui);
-        if coord.capabilities.monitors.is_empty() {
+        let mon_probed_id = egui::Id::unique("settings_monitors_probed_once");
+        let probed = ui.ctx().data(|d| d.get_temp::<bool>(mon_probed_id)).unwrap_or(false);
+        if !probed && coord.capabilities.monitors.is_empty() {
             coord.capabilities.monitors = recorder_core::list_monitors();
+            ui.ctx().data_mut(|d| d.insert_temp(mon_probed_id, true));
         }
         setting_row(
             ui,

@@ -414,28 +414,36 @@ fn draw_nav_tab(
         *current = target;
     }
 
-    let bg = if active {
-        BG_RAISED
-    } else if resp.hovered() {
-        BG_HOVER
-    } else {
-        egui::Color32::TRANSPARENT
-    };
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("tab_act"), active, 0.16);
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("tab_hov"), resp.hovered(), 0.12);
+    let hover_bg = crate::ui::widgets::lerp_color(egui::Color32::TRANSPARENT, BG_HOVER, hover_t);
+    let bg = crate::ui::widgets::lerp_color(hover_bg, BG_RAISED, active_t);
     let p = ui.painter();
-    if bg != egui::Color32::TRANSPARENT {
+    if bg.a() > 0 {
         p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
     }
-    if active {
+    if active_t > 0.01 {
+        let border = crate::ui::widgets::lerp_color(
+            egui::Color32::TRANSPARENT,
+            HAIRLINE_STRONG,
+            active_t,
+        );
         p.rect_stroke(
             rect,
             CornerRadius::same(RADIUS_CONTROL),
-            Stroke::new(1.0, HAIRLINE_STRONG),
+            Stroke::new(1.0, border),
             egui::StrokeKind::Inside,
         );
+        let half_w = ((rect.width() - 20.0) * 0.5).max(0.0) * active_t;
+        let cx = rect.center().x;
         p.line_segment(
             [
-                Pos2::new(rect.left() + 10.0, rect.bottom() - 1.5),
-                Pos2::new(rect.right() - 10.0, rect.bottom() - 1.5),
+                Pos2::new(cx - half_w, rect.bottom() - 1.5),
+                Pos2::new(cx + half_w, rect.bottom() - 1.5),
             ],
             Stroke::new(2.0, ACCENT_CRIMSON),
         );

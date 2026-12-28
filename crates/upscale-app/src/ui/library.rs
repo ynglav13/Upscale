@@ -174,8 +174,8 @@ pub fn draw_library_panel(
 
     let q = search.trim().to_ascii_lowercase();
 
-    // Pre-collect visible IDs for "Select All"
-    let visible_match_ids: Vec<i64> = if *filter != LibraryFilter::Clips {
+    // Pre-collect visible IDs only when multi-select is active (avoids per-frame Vec + lowercase allocs)
+    let visible_match_ids: Vec<i64> = if ms.active && *filter != LibraryFilter::Clips {
         coord
             .matches
             .iter()
@@ -204,7 +204,7 @@ pub fn draw_library_panel(
     } else {
         Vec::new()
     };
-    let visible_clip_ids: Vec<i64> = if *filter == LibraryFilter::Clips {
+    let visible_clip_ids: Vec<i64> = if ms.active && *filter == LibraryFilter::Clips {
         coord
             .clips
             .iter()
@@ -351,16 +351,15 @@ pub fn draw_library_panel(
                         .count();
 
                     let mut star_clicked = false;
-                    let fill = if is_checked || is_selected {
-                        BG_RAISED
-                    } else {
-                        BG_CARD
-                    };
-                    let stroke = if is_checked || is_selected {
-                        Stroke::new(1.0, ACCENT_CRIMSON_BORDER)
-                    } else {
-                        Stroke::new(1.0, HAIRLINE)
-                    };
+                    let sel_t = ui.ctx().animate_bool_with_time(
+                        egui::Id::unique(("lib_card_sel", m.id)),
+                        is_checked || is_selected,
+                        0.14,
+                    );
+                    let fill = crate::ui::widgets::lerp_color(BG_CARD, BG_RAISED, sel_t);
+                    let stroke_col =
+                        crate::ui::widgets::lerp_color(HAIRLINE, ACCENT_CRIMSON_BORDER, sel_t);
+                    let stroke = Stroke::new(1.0, stroke_col);
 
                     let frame_resp = egui::Frame::NONE
                         .fill(fill)

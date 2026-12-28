@@ -68,6 +68,21 @@ pub fn status_pill(
     );
 }
 
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        ((x as f32) + ((y as f32) - (x as f32)) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
 pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -76,25 +91,21 @@ pub fn toggle_switch(ui: &mut Ui, on: &mut bool) -> Response {
         resp.mark_changed();
     }
     let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.14);
-    let bg = if *on {
-        if resp.hovered() {
-            ACCENT_CRIMSON_HOVER
-        } else {
-            ACCENT_CRIMSON
-        }
-    } else if resp.hovered() {
-        BG_HOVER
-    } else {
-        BG_RAISED
-    };
-    let border = if *on { ACCENT_CRIMSON } else { HAIRLINE_STRONG };
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+    let off_bg = lerp_color(BG_RAISED, BG_HOVER, hover_t);
+    let on_bg = lerp_color(ACCENT_CRIMSON, ACCENT_CRIMSON_HOVER, hover_t);
+    let bg = lerp_color(off_bg, on_bg, t);
+    let border = lerp_color(HAIRLINE_STRONG, ACCENT_CRIMSON, t);
     let p = ui.painter();
     p.rect_filled(rect, 11.0, bg);
     p.rect_stroke(rect, 11.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
 
     let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
-    let knob_color = if *on { Color32::WHITE } else { TEXT_SECONDARY };
-    p.circle_filled(Pos2::new(knob_x, rect.center().y), 7.0, knob_color);
+    let knob_color = lerp_color(TEXT_SECONDARY, Color32::WHITE, t);
+    let radius = if resp.is_pointer_button_down_on() { 6.5 } else { 7.0 };
+    p.circle_filled(Pos2::new(knob_x, rect.center().y), radius, knob_color);
     resp
 }
 
@@ -156,35 +167,41 @@ fn action_button(
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
-    let bg = if resp.hovered() { bg_hover } else { bg_idle };
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("btn_hov"), resp.hovered(), 0.12);
+    let press_y = if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+    let draw_rect = rect.translate(vec2(0.0, press_y));
+    let bg = lerp_color(bg_idle, bg_hover, hover_t);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
+    p.rect_filled(draw_rect, CornerRadius::same(RADIUS_CONTROL), bg);
     if top_highlight {
         p.line_segment(
             [
-                Pos2::new(rect.left() + 8.0, rect.top() + 1.0),
-                Pos2::new(rect.right() - 8.0, rect.top() + 1.0),
+                Pos2::new(draw_rect.left() + 8.0, draw_rect.top() + 1.0),
+                Pos2::new(draw_rect.right() - 8.0, draw_rect.top() + 1.0),
             ],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
         );
     }
     if stroke.width > 0.0 {
         p.rect_stroke(
-            rect,
+            draw_rect,
             CornerRadius::same(RADIUS_CONTROL),
             stroke,
             egui::StrokeKind::Inside,
         );
     }
 
-    let mut x = rect.left() + 14.0;
+    let mut x = draw_rect.left() + 14.0;
     if let Some(ic) = icon {
-        let icon_rect = Rect::from_center_size(Pos2::new(x + 8.0, rect.center().y), vec2(15.0, 15.0));
+        let icon_rect =
+            Rect::from_center_size(Pos2::new(x + 8.0, draw_rect.center().y), vec2(15.0, 15.0));
         paint_icon(p, icon_rect, ic, fg);
         x += 22.0;
     }
     p.galley(
-        Pos2::new(x, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(x, draw_rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );
@@ -194,21 +211,22 @@ fn action_button(
 pub fn icon_square_button(ui: &mut Ui, icon: Icon, tint: Color32, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let bg = if resp.hovered() { BG_HOVER } else { BG_RAISED };
-    let stroke = if resp.hovered() {
-        HAIRLINE_STRONG
-    } else {
-        HAIRLINE
-    };
+    let hover_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("ic_hov"), resp.hovered(), 0.12);
+    let press_y = if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+    let draw_rect = rect.translate(vec2(0.0, press_y));
+    let bg = lerp_color(BG_RAISED, BG_HOVER, hover_t);
+    let stroke = lerp_color(HAIRLINE, HAIRLINE_STRONG, hover_t);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
+    p.rect_filled(draw_rect, CornerRadius::same(RADIUS_CONTROL), bg);
     p.rect_stroke(
-        rect,
+        draw_rect,
         CornerRadius::same(RADIUS_CONTROL),
         Stroke::new(1.0, stroke),
         egui::StrokeKind::Inside,
     );
-    let icon_rect = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
+    let icon_rect = Rect::from_center_size(draw_rect.center(), vec2(16.0, 16.0));
     paint_icon(p, icon_rect, icon, tint);
     resp.on_hover_text(tooltip)
 }

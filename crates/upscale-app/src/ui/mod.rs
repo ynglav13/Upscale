@@ -222,7 +222,18 @@ impl eframe::App for UpscaleApp {
 
         self.update_tray_status();
 
-        let idle_ms = if self.window_hidden { 1500 } else { 250 };
+        let idle_ms = if self.window_hidden {
+            1500
+        } else if self.coord.is_recording()
+            || matches!(
+                self.coord.update_state,
+                UpdateState::Checking | UpdateState::Downloading
+            )
+        {
+            250
+        } else {
+            750
+        };
         ctx.request_repaint_after(Duration::from_millis(idle_ms));
     }
 
@@ -504,9 +515,9 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
         )
         .show(ui.ctx(), |ui| {
             for item in [
-                "YouTube Sign in with Google, Auto-Broadcast & Chapters: sign in once to automatically create a titled Broadcast per match/map (Valorant, Ready or Not, CS2, etc.) and write all Kill/Evidence/Objective timestamps as YouTube Chapters",
-                "Flexible Stream Encoder: choose 'Match Recording Settings' to mirror your Video & NVENC config, or turn it off to configure Stream Resolution, FPS, Codec (H.264/HEVC/AV1/x264), NVENC Preset, and CBR Bitrate independently",
-                "OBS-Grade Stream Health Monitor & Toasts: live upload bitrate pill on Top Bar & HUD, plus automatic Toast alerts for Dropped Frames (>5%) and Stream Disconnected / Reconnected",
+                "Multi-Monitor Screen Capture & Instant Replay: pick any connected display directly from the Top Bar or Settings -> Auto Capture, and use Instant Replay on Full Screen mode",
+                "YouTube Live VOD Link, Auto-Chapters & RoN Retry: copy or open your YouTube VOD link in one click when live ends, with strict >=10s chapter spacing and automatic Retry chapters in Ready or Not",
+                "Smoother UI & Lower Idle Overhead: animated button, toggle, tab, and Library card transitions, new Highlights filter chip, and 3x fewer idle UI wakeups",
             ] {
                 ui.label(
                     egui::RichText::new(format!("•  {}", item))
