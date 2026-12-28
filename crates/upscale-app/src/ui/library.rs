@@ -884,41 +884,66 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
                 (LibraryFilter::Clips, "Clips"),
                 (LibraryFilter::Starred, "Favorites"),
             ];
+            let target_idx = match *filter {
+                LibraryFilter::Matches => 0.0f32,
+                LibraryFilter::Clips => 1.0,
+                LibraryFilter::Starred => 2.0,
+            };
+            let slide_idx = ui.ctx().animate_value_with_time(
+                egui::Id::unique("lib_seg_slide_idx"),
+                target_idx,
+                0.16,
+            );
             let total_w = ui.available_width();
-            let item_w = ((total_w - 8.0) / 3.0).max(64.0);
+            let gap = 4.0;
+            let item_w = ((total_w - gap * 2.0) / 3.0).max(64.0);
+            let row_origin = ui.cursor().min;
+
+            // Paint the smoothly sliding active indicator underneath the labels
+            let pill_x = row_origin.x + slide_idx * (item_w + gap);
+            let pill_rect = Rect::from_min_size(Pos2::new(pill_x, row_origin.y), vec2(item_w, 30.0));
+            ui.painter()
+                .rect_filled(pill_rect, CornerRadius::same(6), BG_RAISED);
+            ui.painter().rect_stroke(
+                pill_rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
+                egui::StrokeKind::Inside,
+            );
+
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (val, label) in items {
-                    let active = *filter == val;
+                ui.spacing_mut().item_spacing.x = gap;
+                for (idx, (val, label)) in items.iter().enumerate() {
+                    let active = *filter == *val;
                     let (rect, resp) = ui.allocate_exact_size(vec2(item_w, 30.0), Sense::click());
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if resp.clicked() {
-                        *filter = val;
+                        *filter = *val;
                     }
-                    let bg = if active {
-                        BG_RAISED
-                    } else if resp.hovered() {
-                        BG_HOVER
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    if bg != Color32::TRANSPARENT {
-                        ui.painter().rect_filled(rect, CornerRadius::same(6), bg);
-                    }
-                    if active {
-                        ui.painter().rect_stroke(
-                            rect,
-                            CornerRadius::same(6),
-                            Stroke::new(1.0, ACCENT_CRIMSON_BORDER),
-                            egui::StrokeKind::Inside,
+                    let hov_t = ui.ctx().animate_bool_with_time(
+                        egui::Id::unique(("lib_seg_hov", idx)),
+                        resp.hovered() && !active,
+                        0.12,
+                    );
+                    if hov_t > 0.01 {
+                        let hov_bg = crate::ui::widgets::lerp_color(
+                            Color32::TRANSPARENT,
+                            BG_HOVER,
+                            hov_t,
                         );
+                        ui.painter().rect_filled(rect, CornerRadius::same(6), hov_bg);
                     }
-                    let fg = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+                    let act_t = (1.0 - (slide_idx - idx as f32).abs()).clamp(0.0, 1.0);
+                    let fg = crate::ui::widgets::lerp_color(
+                        TEXT_SECONDARY,
+                        TEXT_PRIMARY,
+                        act_t.max(hov_t * 0.5),
+                    );
                     let galley = ui
                         .painter()
-                        .layout_no_wrap(label.to_string(), font_semibold(13.0), fg);
+                        .layout_no_wrap((*label).to_string(), font_semibold(13.0), fg);
                     ui.painter().galley(
                         Pos2::new(
                             rect.center().x - galley.size().x * 0.5,

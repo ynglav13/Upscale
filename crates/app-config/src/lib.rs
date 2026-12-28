@@ -6,7 +6,7 @@ pub use settings::{
     AppSettings, AudioCaptureMode, AudioSettings, CaptureMode, EnabledGameModes, GameProfile,
     HotkeySettings, MicFilterMode, QualityPreset, RateControlMode, ResolutionOption,
     StorageSettings, VideoCodec, VideoSettings, YouTubePrivacy, YouTubeStreamSettings,
-    default_game_profiles, is_non_game_process,
+    YouTubeVodEntry, default_game_profiles, is_non_game_process,
 };
 
 use std::path::PathBuf;

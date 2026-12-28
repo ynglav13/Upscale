@@ -259,105 +259,121 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 });
             });
 
+            let banner_vis = ui.ctx().animate_bool_with_time(
+                egui::Id::unique("topbar_banner_fade"),
+                coord.banner_message.is_some(),
+                0.16,
+            );
             if let Some(msg) = coord.banner_message.clone() {
                 ui.add_space(10.0);
-                egui::Frame::NONE
-                    .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
-                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-                    .inner_margin(egui::Margin::symmetric(14, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&msg).size(13.0).color(TEXT_PRIMARY));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Dismiss")
-                                                .font(font_semibold(12.5))
-                                                .color(TEXT_SECONDARY),
+                ui.scope(|ui| {
+                    ui.set_opacity(banner_vis.max(0.05));
+                    egui::Frame::NONE
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, HAIRLINE_STRONG))
+                        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                        .inner_margin(egui::Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&msg).size(13.0).color(TEXT_PRIMARY));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Dismiss")
+                                                    .font(font_semibold(12.5))
+                                                    .color(TEXT_SECONDARY),
+                                            )
+                                            .frame(false),
                                         )
-                                        .frame(false),
-                                    )
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    coord.banner_message = None;
-                                }
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        coord.banner_message = None;
+                                    }
+                                });
                             });
                         });
-                    });
+                });
             }
 
+            let vod_vis = ui.ctx().animate_bool_with_time(
+                egui::Id::unique("topbar_yt_vod_fade"),
+                coord.last_youtube_vod.is_some(),
+                0.16,
+            );
             if let Some((yt_title, yt_url)) = coord.last_youtube_vod.clone() {
                 ui.add_space(8.0);
-                egui::Frame::NONE
-                    .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0, ACCENT_CRIMSON_BORDER))
-                    .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-                    .inner_margin(egui::Margin::symmetric(14, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("YouTube VOD:")
-                                    .font(font_semibold(12.5))
-                                    .color(ACCENT_CRIMSON),
-                            );
-                            ui.label(
-                                RichText::new(format!("{} · {}", yt_title, yt_url))
-                                    .size(12.5)
-                                    .color(TEXT_PRIMARY),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Dismiss")
-                                                .font(font_semibold(12.0))
-                                                .color(TEXT_MUTED),
+                ui.scope(|ui| {
+                    ui.set_opacity(vod_vis.max(0.05));
+                    egui::Frame::NONE
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0, ACCENT_CRIMSON_BORDER))
+                        .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+                        .inner_margin(egui::Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("YouTube VOD:")
+                                        .font(font_semibold(12.5))
+                                        .color(ACCENT_CRIMSON),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{} · {}", yt_title, yt_url))
+                                        .size(12.5)
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Dismiss")
+                                                    .font(font_semibold(12.0))
+                                                    .color(TEXT_MUTED),
+                                            )
+                                            .frame(false),
                                         )
-                                        .frame(false),
-                                    )
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    coord.last_youtube_vod = None;
-                                }
-                                ui.add_space(10.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Open on YouTube")
-                                                .font(font_semibold(12.0))
-                                                .color(TEXT_PRIMARY),
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        coord.last_youtube_vod = None;
+                                    }
+                                    ui.add_space(10.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Open on YouTube")
+                                                    .font(font_semibold(12.0))
+                                                    .color(TEXT_PRIMARY),
+                                            )
+                                            .frame(false),
                                         )
-                                        .frame(false),
-                                    )
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(&yt_url));
-                                }
-                                ui.add_space(10.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Copy Link")
-                                                .font(font_semibold(12.0))
-                                                .color(ACCENT_CRIMSON),
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab(&yt_url));
+                                    }
+                                    ui.add_space(10.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Copy Link")
+                                                    .font(font_semibold(12.0))
+                                                    .color(ACCENT_CRIMSON),
+                                            )
+                                            .frame(false),
                                         )
-                                        .frame(false),
-                                    )
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(yt_url.clone());
-                                    coord.banner_message =
-                                        Some(format!("Copied YouTube link: {}", yt_url));
-                                }
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        ui.ctx().copy_text(yt_url.clone());
+                                        coord.banner_message =
+                                            Some(format!("Copied YouTube link: {}", yt_url));
+                                    }
+                                });
                             });
                         });
-                    });
+                });
             }
         });
 

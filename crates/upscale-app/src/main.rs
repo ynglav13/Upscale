@@ -176,6 +176,10 @@ fn install_crash_and_log_handlers() {
     if let Some(parent) = log_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    if log_path.exists() {
+        let prev_log = app_config::app_data_dir().join("upscale.prev.log");
+        let _ = std::fs::rename(&log_path, &prev_log);
+    }
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     if let Ok(file) = std::fs::File::create(&log_path) {
@@ -251,6 +255,7 @@ fn main() -> Result<()> {
     }
 
     let wait_for_relaunch = args.iter().any(|a| a == "--relaunch");
+    let start_minimized = args.iter().any(|a| a == "--minimized" || a == "--tray");
     let single_instance = match single_instance::acquire(wait_for_relaunch) {
         single_instance::AcquireOutcome::Primary(guard) => guard,
         single_instance::AcquireOutcome::AlreadyRunning => {
@@ -264,7 +269,8 @@ fn main() -> Result<()> {
             .with_title(format!("Upscale v{}", env!("CARGO_PKG_VERSION")))
             .with_icon(build_window_icon())
             .with_inner_size([1240.0, 760.0])
-            .with_min_inner_size([960.0, 600.0]),
+            .with_min_inner_size([960.0, 600.0])
+            .with_visible(!start_minimized),
         multisampling: 4,
         ..Default::default()
     };
@@ -272,9 +278,86 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Upscale",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::UpscaleApp::new(cc, single_instance)))),
+        Box::new(move |cc| {
+            Ok(Box::new(ui::UpscaleApp::new(
+                cc,
+                single_instance,
+                start_minimized,
+            )))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("eframe error: {}", e))
+}
+
+pub fn is_windows_startup_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "Upscale",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn set_windows_startup(enabled: bool) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if enabled {
+            let exe = std::env::current_exe()?;
+            let val = format!("\"{}\" --minimized", exe.display());
+            let out = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Upscale",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &val,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()?;
+            if !out.status.success() {
+                return Err(anyhow::anyhow!(
+                    "Failed to enable Windows startup: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Upscale",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
 }
 
 fn build_window_icon() -> egui::IconData {

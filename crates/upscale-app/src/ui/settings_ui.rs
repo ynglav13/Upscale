@@ -255,6 +255,76 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             &mut coord.settings.minimize_to_tray_on_close,
         );
     });
+
+    section_card(ui, "System & Diagnostics", |ui| {
+        let startup_cache_id = egui::Id::unique("settings_win_startup_cached");
+        let mut startup_on = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(startup_cache_id))
+            .unwrap_or_else(|| {
+                let v = crate::is_windows_startup_enabled();
+                ui.ctx().data_mut(|d| d.insert_temp(startup_cache_id, v));
+                v
+            });
+        if setting_toggle_row(
+            ui,
+            "Start with Windows (Minimized to Tray)",
+            "Launch Upscale quietly in the system tray when Windows starts",
+            &mut startup_on,
+        ) {
+            match crate::set_windows_startup(startup_on) {
+                Ok(()) => {
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(startup_cache_id, startup_on));
+                }
+                Err(err) => {
+                    coord.banner_message = Some(format!("Startup setting failed: {}", err));
+                }
+            }
+        }
+        divider(ui);
+        let update_status = match &coord.update_state {
+            crate::updater::UpdateState::Checking => "Checking for updates…".to_string(),
+            crate::updater::UpdateState::Available(m) => {
+                format!("v{} available", m.version)
+            }
+            crate::updater::UpdateState::Downloading => "Downloading update…".to_string(),
+            crate::updater::UpdateState::Error(e) => format!("Update check failed: {}", e),
+            _ => format!("Up to date · v{}", crate::updater::APP_VERSION),
+        };
+        setting_row(ui, "App Updates", &update_status, |ui| {
+            let busy = matches!(
+                coord.update_state,
+                crate::updater::UpdateState::Checking | crate::updater::UpdateState::Downloading
+            );
+            ui.add_enabled_ui(!busy, |ui| {
+                if secondary_button(ui, None, "Check for Updates").clicked() {
+                    coord.check_for_updates_async();
+                }
+            });
+        });
+        divider(ui);
+        setting_row(
+            ui,
+            "Logs & Quick Setup",
+            "Open the runtime logs folder (upscale.log / upscale.prev.log) or re-run initial Quick Setup",
+            |ui| {
+                if secondary_button(ui, None, "Re-open Quick Setup").clicked() {
+                    coord.settings.onboarding_completed = false;
+                    let _ = coord.settings.save();
+                }
+                ui.add_space(6.0);
+                if secondary_button(ui, None, "Open Logs Folder").clicked() {
+                    let dir = app_config::app_data_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    #[cfg(windows)]
+                    {
+                        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                    }
+                }
+            },
+        );
+    });
 }
 
 fn draw_youtube_live_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut bool) {
@@ -597,6 +667,42 @@ fn draw_youtube_live_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             );
         });
     });
+
+    if !coord.settings.youtube_stream.recent_vods.is_empty() {
+        let vods = coord.settings.youtube_stream.recent_vods.clone();
+        let mut clear_history = false;
+        section_card(ui, "Recent YouTube VODs", |ui| {
+            for (idx, vod) in vods.iter().enumerate() {
+                if idx > 0 {
+                    divider(ui);
+                }
+                let dur = crate::coordinator::format_ms(vod.duration_ms);
+                let sub = format!("{} · {}", dur, vod.url);
+                setting_row(ui, &vod.title, &sub, |ui| {
+                    if secondary_button(ui, None, "Open").clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(&vod.url));
+                    }
+                    ui.add_space(6.0);
+                    if secondary_button(ui, None, "Copy Link").clicked() {
+                        ui.ctx().copy_text(vod.url.clone());
+                        coord.banner_message = Some(format!("Copied YouTube link: {}", vod.url));
+                    }
+                });
+            }
+            divider(ui);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, None, "Clear History").clicked() {
+                        clear_history = true;
+                    }
+                });
+            });
+        });
+        if clear_history {
+            coord.settings.youtube_stream.recent_vods.clear();
+            *changed = true;
+        }
+    }
 }
 
 fn draw_games_tab(
@@ -2121,39 +2227,43 @@ fn settings_nav_item(
         *current = target;
     }
 
-    let bg = if active {
-        BG_RAISED
-    } else if resp.hovered() {
-        BG_HOVER
-    } else {
-        Color32::TRANSPARENT
-    };
+    let act_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("snav_act"), active, 0.14);
+    let hov_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("snav_hov"), resp.hovered(), 0.12);
+    let hover_bg = crate::ui::widgets::lerp_color(Color32::TRANSPARENT, BG_HOVER, hov_t);
+    let bg = crate::ui::widgets::lerp_color(hover_bg, BG_RAISED, act_t);
     let p = ui.painter();
-    if bg != Color32::TRANSPARENT {
+    if bg.a() > 0 {
         p.rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), bg);
     }
-    if active {
+    if act_t > 0.01 {
+        let border = crate::ui::widgets::lerp_color(Color32::TRANSPARENT, HAIRLINE, act_t);
         p.rect_stroke(
             rect,
             CornerRadius::same(RADIUS_CONTROL),
-            Stroke::new(1.0, HAIRLINE),
+            Stroke::new(1.0, border),
             egui::StrokeKind::Inside,
         );
+        let half_h = ((rect.height() - 16.0) * 0.5).max(0.0) * act_t;
+        let cy = rect.center().y;
         p.line_segment(
             [
-                Pos2::new(rect.left() + 1.5, rect.top() + 8.0),
-                Pos2::new(rect.left() + 1.5, rect.bottom() - 8.0),
+                Pos2::new(rect.left() + 1.5, cy - half_h),
+                Pos2::new(rect.left() + 1.5, cy + half_h),
             ],
             Stroke::new(2.0, ACCENT_CRIMSON),
         );
     }
 
-    let icon_col = if active { ACCENT_CRIMSON } else { TEXT_MUTED };
-    let text_col = if active {
-        TEXT_PRIMARY
-    } else {
-        TEXT_SECONDARY
-    };
+    let icon_col = crate::ui::widgets::lerp_color(TEXT_MUTED, ACCENT_CRIMSON, act_t);
+    let text_col = crate::ui::widgets::lerp_color(
+        TEXT_SECONDARY,
+        TEXT_PRIMARY,
+        act_t.max(hov_t * 0.55),
+    );
     let icon_rect =
         Rect::from_center_size(Pos2::new(rect.left() + 16.0, rect.center().y), vec2(15.0, 15.0));
     paint_icon(p, icon_rect, icon, icon_col);
