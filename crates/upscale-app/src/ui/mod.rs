@@ -14,8 +14,9 @@ use crate::coordinator::{Coordinator, UiCommand, format_ms};
 use crate::player_view::VideoPlayerView;
 use crate::single_instance::SingleInstanceGuard;
 use crate::theme::{
-    ACCENT_CRIMSON, BG_CARD, BG_PAGE, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, RADIUS_CARD,
-    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
+    ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, ACCENT_CRIMSON_SOFT, BG_CARD, BG_HOVER, BG_PAGE,
+    BG_RAISED, BG_SIDEBAR, HAIRLINE, HAIRLINE_STRONG, RADIUS_CARD, RADIUS_CONTROL, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY, font_semibold, install_theme,
 };
 use crate::thumbnails::ThumbnailCache;
 use crate::ui::library::draw_library_panel;
@@ -23,7 +24,7 @@ use crate::ui::settings_ui::{SettingsUiState, draw_settings_panel};
 use crate::ui::timeline::{TimelineState, draw_player_and_timeline};
 use crate::ui::top_bar::draw_top_bar;
 use crate::ui::tracker_ui::draw_tracker_panel;
-use crate::ui::widgets::primary_button;
+use crate::ui::widgets::{lerp_color, primary_button, secondary_button};
 use crate::updater::{APP_VERSION, UpdateState};
 use eframe::egui::{self, Stroke, ViewportCommand};
 use std::time::Duration;
@@ -364,14 +365,107 @@ fn render_main_layout(
     }
 }
 
+fn draw_modal_backdrop(ctx: &egui::Context, id_salt: &str) {
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique(id_salt))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(155));
+        });
+}
+
+fn modal_choice_row<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id_prefix: &str,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    let count = options.len().max(1) as f32;
+    let gap = 8.0;
+    let total_w = ui.available_width();
+    let item_w = ((total_w - gap * (count - 1.0)) / count).max(60.0);
+
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (idx, (val, label)) in options.iter().enumerate() {
+            let selected = *current == *val;
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::vec2(item_w, 32.0), egui::Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.clicked() && !selected {
+                *current = *val;
+                changed = true;
+            }
+            let sel_t = ui.ctx().animate_bool_with_time(
+                egui::Id::unique((id_prefix, idx, "sel")),
+                selected,
+                0.14,
+            );
+            let hov_t = ui.ctx().animate_bool_with_time(
+                egui::Id::unique((id_prefix, idx, "hov")),
+                resp.hovered(),
+                0.12,
+            );
+            let idle_bg = lerp_color(BG_SIDEBAR, BG_HOVER, hov_t);
+            let bg = lerp_color(idle_bg, ACCENT_CRIMSON_SOFT, sel_t);
+            let border = lerp_color(
+                lerp_color(HAIRLINE, HAIRLINE_STRONG, hov_t),
+                ACCENT_CRIMSON_BORDER,
+                sel_t,
+            );
+            let fg = lerp_color(TEXT_SECONDARY, TEXT_PRIMARY, sel_t.max(hov_t * 0.6));
+            let press_y = if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+            let draw_rect = rect.translate(egui::vec2(0.0, press_y));
+            let p = ui.painter();
+            p.rect_filled(draw_rect, egui::CornerRadius::same(RADIUS_CONTROL), bg);
+            p.rect_stroke(
+                draw_rect,
+                egui::CornerRadius::same(RADIUS_CONTROL),
+                Stroke::new(1.0, border),
+                egui::StrokeKind::Inside,
+            );
+            let galley = p.layout_no_wrap((*label).to_string(), font_semibold(12.5), fg);
+            p.galley(
+                egui::Pos2::new(
+                    draw_rect.center().x - galley.size().x * 0.5,
+                    draw_rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                fg,
+            );
+        }
+    });
+    changed
+}
+
+fn draw_modal_divider(ui: &mut egui::Ui) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::Pos2::new(rect.left(), rect.center().y),
+            egui::Pos2::new(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.0, HAIRLINE),
+    );
+}
+
 fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
+    draw_modal_backdrop(ui.ctx(), "quick_setup_backdrop");
     let mut finish = false;
     egui::Window::new("Quick Setup")
         .id(egui::Id::unique("quick_setup_modal"))
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(480.0, 0.0))
+        .fixed_size(egui::vec2(520.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -380,17 +474,29 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                 .inner_margin(24.0),
         )
         .show(ui.ctx(), |ui| {
-            ui.label(
-                egui::RichText::new("Welcome to Upscale")
-                    .font(font_semibold(18.0))
-                    .color(TEXT_PRIMARY),
-            );
+            ui.set_width(472.0);
+            ui.horizontal(|ui| {
+                let (dot_r, _) =
+                    ui.allocate_exact_size(egui::vec2(10.0, 22.0), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(dot_r.center(), 4.0, ACCENT_CRIMSON);
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Quick Setup")
+                        .font(font_semibold(18.0))
+                        .color(TEXT_PRIMARY),
+                );
+            });
             ui.add_space(4.0);
             ui.label(
-                egui::RichText::new("Pick your preferred recording setup — you can change anything anytime in Settings.")
-                    .size(12.5)
-                    .color(TEXT_SECONDARY),
+                egui::RichText::new(
+                    "Choose your default recording profile. Everything can be customized per game later in Settings.",
+                )
+                .size(12.5)
+                .color(TEXT_SECONDARY),
             );
+            ui.add_space(16.0);
+            draw_modal_divider(ui);
             ui.add_space(16.0);
 
             ui.label(
@@ -398,90 +504,106 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                for (mode, label) in [
+            ui.add_space(8.0);
+            modal_choice_row(
+                ui,
+                "qs_cap_mode",
+                &mut coord.settings.capture_mode,
+                &[
                     (app_config::CaptureMode::FullMatch, "Full Match"),
-                    (app_config::CaptureMode::HighlightsOnly, "Highlights Only"),
+                    (app_config::CaptureMode::HighlightsOnly, "Highlights"),
                     (app_config::CaptureMode::InstantReplay, "Instant Replay"),
-                    (app_config::CaptureMode::Manual, "Manual Only"),
-                ] {
-                    ui.selectable_value(&mut coord.settings.capture_mode, mode, label);
-                }
-            });
+                    (app_config::CaptureMode::Manual, "Manual"),
+                ],
+            );
 
-            ui.add_space(12.0);
+            ui.add_space(16.0);
             ui.label(
-                egui::RichText::new("Video Quality & Frame Rate")
+                egui::RichText::new("Resolution")
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                for (res, label) in [
+            ui.add_space(8.0);
+            modal_choice_row(
+                ui,
+                "qs_res",
+                &mut coord.settings.video.resolution,
+                &[
                     (app_config::ResolutionOption::Native, "Native"),
                     (app_config::ResolutionOption::P1440, "1440p"),
                     (app_config::ResolutionOption::P1080, "1080p"),
                     (app_config::ResolutionOption::P720, "720p"),
-                ] {
-                    ui.selectable_value(&mut coord.settings.video.resolution, res, label);
-                }
-                ui.add_space(12.0);
-                for fps in [120u32, 60, 30] {
-                    ui.selectable_value(&mut coord.settings.video.fps, fps, format!("{} FPS", fps));
-                }
-            });
+                ],
+            );
 
-            ui.add_space(12.0);
+            ui.add_space(16.0);
+            ui.label(
+                egui::RichText::new("Frame Rate")
+                    .font(font_semibold(13.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(8.0);
+            modal_choice_row(
+                ui,
+                "qs_fps",
+                &mut coord.settings.video.fps,
+                &[(120u32, "120 FPS"), (60, "60 FPS"), (30, "30 FPS")],
+            );
+
+            ui.add_space(16.0);
             ui.label(
                 egui::RichText::new("Audio Capture")
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                for (mode, label) in [
+            ui.add_space(8.0);
+            if modal_choice_row(
+                ui,
+                "qs_audio",
+                &mut coord.settings.audio.capture_mode,
+                &[
                     (app_config::AudioCaptureMode::GameOnly, "Game Only"),
                     (app_config::AudioCaptureMode::GameAndDiscord, "Game + Discord"),
                     (app_config::AudioCaptureMode::AllDesktop, "All Desktop"),
-                ] {
-                    if ui
-                        .selectable_value(&mut coord.settings.audio.capture_mode, mode, label)
-                        .changed()
-                    {
-                        coord.settings.audio.capture_game_audio_only =
-                            mode != app_config::AudioCaptureMode::AllDesktop;
-                    }
-                }
-            });
+                ],
+            ) {
+                coord.settings.audio.capture_game_audio_only =
+                    coord.settings.audio.capture_mode != app_config::AudioCaptureMode::AllDesktop;
+            }
 
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Record Microphone")
-                        .font(font_semibold(13.0))
-                        .color(TEXT_PRIMARY),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    widgets::toggle_switch(ui, &mut coord.settings.audio.record_microphone);
+            ui.add_space(16.0);
+            egui::Frame::NONE
+                .fill(BG_SIDEBAR)
+                .stroke(Stroke::new(1.0, HAIRLINE))
+                .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+                .inner_margin(egui::Margin::symmetric(14, 12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    widgets::setting_toggle_row(
+                        ui,
+                        "Record Microphone",
+                        "Capture your voice on a separate audio track",
+                        &mut coord.settings.audio.record_microphone,
+                    );
+                    ui.add_space(10.0);
+                    draw_modal_divider(ui);
+                    ui.add_space(10.0);
+                    widgets::setting_toggle_row(
+                        ui,
+                        "Auto-Record Installed Games",
+                        "Automatically start recording when a supported match begins",
+                        &mut coord.settings.auto_record_enabled,
+                    );
                 });
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Auto-Record Installed Games")
-                        .font(font_semibold(13.0))
-                        .color(TEXT_PRIMARY),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    widgets::toggle_switch(ui, &mut coord.settings.auto_record_enabled);
-                });
-            });
 
-            ui.add_space(18.0);
+            ui.add_space(20.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if primary_button(ui, None, "Finish & Start").clicked() {
+                        finish = true;
+                    }
+                    ui.add_space(8.0);
+                    if secondary_button(ui, None, "Skip").clicked() {
                         finish = true;
                     }
                 });
@@ -497,15 +619,16 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
 }
 
 fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_new: &mut bool) {
-    let mut open = true;
+    draw_modal_backdrop(ui.ctx(), "whats_new_backdrop");
     let mut close_clicked = false;
     egui::Window::new(format!("What's New in v{}", APP_VERSION))
         .id(egui::Id::unique("whats_new_modal"))
-        .open(&mut open)
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
+        .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .fixed_size(egui::vec2(440.0, 0.0))
+        .fixed_size(egui::vec2(480.0, 0.0))
         .frame(
             egui::Frame::NONE
                 .fill(BG_CARD)
@@ -514,20 +637,60 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
                 .inner_margin(24.0),
         )
         .show(ui.ctx(), |ui| {
-            for item in [
-                "Multi-Monitor Screen Capture & Instant Replay: pick any connected display directly from the Top Bar or Settings -> Auto Capture, and use Instant Replay on Full Screen mode",
-                "YouTube Live VOD Link, Auto-Chapters & RoN Retry: copy or open your YouTube VOD link in one click when live ends, with strict >=10s chapter spacing and automatic Retry chapters in Ready or Not",
-                "Smoother UI & Lower Idle Overhead: animated button, toggle, tab, and Library card transitions, new Highlights filter chip, and 3x fewer idle UI wakeups",
-            ] {
+            ui.set_width(432.0);
+            ui.horizontal(|ui| {
+                let (dot_r, _) =
+                    ui.allocate_exact_size(egui::vec2(10.0, 22.0), egui::Sense::hover());
+                ui.painter()
+                    .circle_filled(dot_r.center(), 4.0, ACCENT_CRIMSON);
+                ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new(format!("•  {}", item))
-                        .size(13.0)
+                    egui::RichText::new(format!("What's New in v{}", APP_VERSION))
+                        .font(font_semibold(17.0))
                         .color(TEXT_PRIMARY),
                 );
-                ui.add_space(6.0);
+            });
+            ui.add_space(12.0);
+            draw_modal_divider(ui);
+            ui.add_space(14.0);
+
+            for (title, detail) in [
+                (
+                    "Multi-Monitor Screen Capture & Instant Replay",
+                    "Pick any connected display from the Top Bar or Settings -> Auto Capture, and use Instant Replay on Full Screen mode.",
+                ),
+                (
+                    "YouTube VOD Quick Link & Ready or Not Retry Chapters",
+                    "Copy or open your YouTube VOD link in one click when live ends, with >=10s chapter spacing and automatic Retry markers.",
+                ),
+                (
+                    "UI/UX Animations & Lower Idle Overhead",
+                    "Redesigned Quick Setup modal, smooth hover/tab/card animations, Highlights Library filter, and 3x fewer idle UI wakeups.",
+                ),
+            ] {
+                egui::Frame::NONE
+                    .fill(BG_RAISED)
+                    .stroke(Stroke::new(1.0, HAIRLINE))
+                    .corner_radius(egui::CornerRadius::same(RADIUS_CONTROL))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new(title)
+                                .font(font_semibold(13.0))
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(detail)
+                                .size(12.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                    });
+                ui.add_space(8.0);
             }
 
-            ui.add_space(16.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if primary_button(ui, None, "Got it").clicked() {
@@ -537,7 +700,7 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             });
         });
 
-    if close_clicked || !open {
+    if close_clicked || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         *show_whats_new = false;
         coord.settings.last_seen_version = APP_VERSION.to_string();
         let _ = coord.settings.save();
