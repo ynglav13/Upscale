@@ -5,7 +5,7 @@ use crate::theme::{
     font_semibold,
 };
 use crate::ui::icons::{Icon, paint_icon};
-use crate::ui::widgets::{keycap, secondary_button, status_pill, toggle_switch};
+use crate::ui::widgets::{keycap, secondary_button, setting_toggle_row, status_pill};
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use riot_detector::{
     LiveMatchPhase, LiveRoundOutcome, LiveTrackerPlayer, LiveTrackerSnapshot, RoundEndReason,
@@ -25,36 +25,15 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                             .font(font_semibold(22.0))
                             .color(TEXT_PRIMARY),
                     );
-                    ui.add_space(16.0);
-
-                    let mut changed = false;
-                    changed |= inline_toggle(
-                        ui,
-                        &mut coord.settings.tracker_overlay_enabled,
-                        "Overlay",
-                    );
-                    ui.add_space(14.0);
-                    changed |= inline_toggle(
-                        ui,
-                        &mut coord.settings.tracker_hold_tab,
-                        "Hold TAB",
-                    );
-                    ui.add_space(14.0);
-                    changed |= inline_toggle(
-                        ui,
-                        &mut coord.settings.tracker_auto_show,
-                        "Auto-show",
-                    );
-                    if changed {
-                        if !coord.settings.tracker_overlay_enabled {
-                            coord.tracker_overlay_visible = false;
-                        }
-                        let _ = coord.settings.save();
-                        coord.sync_tracker_overlay_now();
+                    ui.add_space(12.0);
+                    if !coord.settings.valorant_tracker_enabled {
+                        status_pill(ui, None, BG_CARD, TEXT_MUTED, "Disabled");
+                    } else if coord.live_tracker.is_some() {
+                        status_pill(ui, Some(SIGNAL_REC), BG_CARD, TEXT_PRIMARY, "Live Match");
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if coord.live_tracker.is_some() {
+                        if coord.settings.valorant_tracker_enabled && coord.live_tracker.is_some() {
                             let label = if coord.tracker_overlay_visible {
                                 "Hide Overlay"
                             } else {
@@ -73,29 +52,101 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
 
                 ui.add_space(20.0);
 
-                if let Some(snap) = coord.active_tracker_snapshot() {
-                    draw_snapshot_view(ui, &snap);
-                } else {
-                    draw_idle_tracker_card(ui, coord);
+                if coord.settings.valorant_tracker_enabled {
+                    if let Some(snap) = coord.active_tracker_snapshot() {
+                        draw_snapshot_view(ui, &snap);
+                    } else {
+                        draw_idle_tracker_card(ui, coord);
+                    }
+                    ui.add_space(20.0);
                 }
+
+                draw_tracker_settings_card(ui, coord);
             });
         });
 }
 
-fn inline_toggle(ui: &mut Ui, val: &mut bool, label: &str) -> bool {
+fn tracker_divider(ui: &mut Ui) {
+    ui.add_space(10.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left(), rect.center().y),
+            Pos2::new(rect.right(), rect.center().y),
+        ],
+        Stroke::new(1.0, HAIRLINE),
+    );
+    ui.add_space(10.0);
+}
+
+fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
+    ui.label(
+        RichText::new("Tracker Settings")
+            .font(font_semibold(14.5))
+            .color(TEXT_PRIMARY),
+    );
+    ui.add_space(8.0);
+
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 7.0;
-        if toggle_switch(ui, val).changed() {
-            changed = true;
-        }
-        ui.label(
-            RichText::new(label)
-                .font(font_semibold(13.0))
-                .color(if *val { TEXT_PRIMARY } else { TEXT_SECONDARY }),
-        );
-    });
-    changed
+    egui::Frame::NONE
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, HAIRLINE))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(20.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if setting_toggle_row(
+                ui,
+                "Valorant Live Tracker",
+                "Master switch: turn off to pause all Valorant live lobby and overlay tracking",
+                &mut coord.settings.valorant_tracker_enabled,
+            ) {
+                changed = true;
+                if !coord.settings.valorant_tracker_enabled {
+                    coord.live_tracker = None;
+                    coord.tracker_overlay_visible = false;
+                }
+            }
+            if coord.settings.valorant_tracker_enabled {
+                tracker_divider(ui);
+                if setting_toggle_row(
+                    ui,
+                    "In-Game Tracker Overlay",
+                    "In-game ranks, RR, and round timeline overlay",
+                    &mut coord.settings.tracker_overlay_enabled,
+                ) {
+                    changed = true;
+                    if !coord.settings.tracker_overlay_enabled {
+                        coord.tracker_overlay_visible = false;
+                    }
+                }
+                if coord.settings.tracker_overlay_enabled {
+                    tracker_divider(ui);
+                    if setting_toggle_row(
+                        ui,
+                        "Hold TAB Timeline",
+                        "Show round timeline bar under scoreboard while holding TAB",
+                        &mut coord.settings.tracker_hold_tab,
+                    ) {
+                        changed = true;
+                    }
+                    tracker_divider(ui);
+                    if setting_toggle_row(
+                        ui,
+                        "Auto-Show in Agent Select",
+                        "Reveal lobby ranks during Agent Select",
+                        &mut coord.settings.tracker_auto_show,
+                    ) {
+                        changed = true;
+                    }
+                }
+            }
+        });
+
+    if changed {
+        let _ = coord.settings.save();
+        coord.sync_tracker_overlay_now();
+    }
 }
 
 fn draw_idle_tracker_card(ui: &mut Ui, coord: &Coordinator) {

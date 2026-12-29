@@ -70,61 +70,65 @@ pub fn draw_library_panel(
     draw_segmented_filter(ui, filter);
     ui.add_space(8.0);
 
-    // Search box + compact multi-select toggle on the same 4px-aligned row
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let search_w = (ui.available_width() - 40.0).max(120.0);
-        ui.allocate_ui_with_layout(
-            vec2(search_w, 32.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                draw_search_box(ui, search);
-            },
-        );
-        let (sel_rect, sel_resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-        if sel_resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let sel_bg = if ms.active {
-            ACCENT_CRIMSON_SOFT
-        } else if sel_resp.hovered() {
-            BG_HOVER
-        } else {
-            BG_CARD
-        };
-        let sel_stroke = if ms.active {
-            ACCENT_CRIMSON_BORDER
-        } else {
-            HAIRLINE
-        };
-        let p = ui.painter();
-        p.rect_filled(sel_rect, CornerRadius::same(RADIUS_CONTROL), sel_bg);
-        p.rect_stroke(
-            sel_rect,
-            CornerRadius::same(RADIUS_CONTROL),
-            Stroke::new(1.0, sel_stroke),
-            egui::StrokeKind::Inside,
-        );
-        paint_icon(
-            p,
-            Rect::from_center_size(sel_rect.center(), vec2(15.0, 15.0)),
-            Icon::Trash,
-            if ms.active { ACCENT_CRIMSON } else { TEXT_SECONDARY },
-        );
-        if sel_resp
-            .on_hover_text(if ms.active {
-                "Exit multi-select"
-            } else {
-                "Select multiple to delete (or Ctrl+Click)"
-            })
-            .clicked()
-        {
-            ms.active = !ms.active;
-            if !ms.active {
-                ms.clear();
+    // Search box + compact multi-select toggle aligned on an exact 34px row
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 34.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let search_w = (ui.available_width() - 42.0).max(120.0);
+            ui.allocate_ui_with_layout(
+                vec2(search_w, 34.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    draw_search_box(ui, search);
+                },
+            );
+            let (sel_rect, sel_resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+            if sel_resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        }
-    });
+            let sel_bg = if ms.active {
+                ACCENT_CRIMSON_SOFT
+            } else if sel_resp.hovered() {
+                BG_HOVER
+            } else {
+                BG_CARD
+            };
+            let sel_stroke = if ms.active {
+                ACCENT_CRIMSON_BORDER
+            } else {
+                HAIRLINE
+            };
+            let p = ui.painter();
+            p.rect_filled(sel_rect, CornerRadius::same(RADIUS_CONTROL), sel_bg);
+            p.rect_stroke(
+                sel_rect,
+                CornerRadius::same(RADIUS_CONTROL),
+                Stroke::new(1.0, sel_stroke),
+                egui::StrokeKind::Inside,
+            );
+            paint_icon(
+                p,
+                Rect::from_center_size(sel_rect.center(), vec2(15.0, 15.0)),
+                Icon::Trash,
+                if ms.active { ACCENT_CRIMSON } else { TEXT_SECONDARY },
+            );
+            if sel_resp
+                .on_hover_text(if ms.active {
+                    "Exit multi-select"
+                } else {
+                    "Select multiple to delete (or Ctrl+Click)"
+                })
+                .clicked()
+            {
+                ms.active = !ms.active;
+                if !ms.active {
+                    ms.clear();
+                }
+            }
+        },
+    );
 
     // Dynamic Game Filter bar (shown automatically whenever recordings from >1 game exist)
     let mut distinct_games: Vec<(String, String)> = Vec::new();
@@ -958,23 +962,29 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
 }
 
 fn draw_search_box(ui: &mut Ui, search: &mut String) {
+    let w = ui.available_width();
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
         .corner_radius(CornerRadius::same(RADIUS_CONTROL))
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin::symmetric(10, 0))
         .show(ui, |ui| {
-            ui.set_min_height(26.0);
-            ui.horizontal(|ui| {
-                let (icon_rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                paint_icon(ui.painter(), icon_rect, Icon::Search, TEXT_MUTED);
-                ui.add(
-                    egui::TextEdit::singleline(search)
-                        .frame(egui::Frame::NONE)
-                        .hint_text("Search game, map, mode…")
-                        .desired_width(f32::INFINITY),
-                );
-            });
+            ui.allocate_ui_with_layout(
+                vec2((w - 20.0).max(80.0), 32.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    paint_icon(ui.painter(), icon_rect, Icon::Search, TEXT_MUTED);
+                    ui.add(
+                        egui::TextEdit::singleline(search)
+                            .frame(egui::Frame::NONE)
+                            .align(egui::Align2::LEFT_CENTER)
+                            .hint_text("Search game, map, mode…")
+                            .desired_width(f32::INFINITY),
+                    );
+                },
+            );
         });
 }
 
