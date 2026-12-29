@@ -900,73 +900,79 @@ fn draw_games_tab(
                 mode_short, res_short, eff_video.fps, codec_short, audio_short
             );
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let (emblem_r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-                paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile.id, &profile.name);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 44.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    let (emblem_r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                    paint_game_emblem(ui.ctx(), ui.painter(), emblem_r, &profile.id, &profile.name);
 
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(
+                                RichText::new(&profile.name)
+                                    .font(font_semibold(13.5))
+                                    .color(TEXT_PRIMARY),
+                            );
+                            if is_installed {
+                                ui.label(
+                                    RichText::new("Installed")
+                                        .size(11.0)
+                                        .color(SEMANTIC_POS),
+                                );
+                            }
+                            if profile.has_custom_profile() {
+                                ui.label(
+                                    RichText::new("Custom")
+                                        .size(11.0)
+                                        .color(PIN_GOLD),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("Global")
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                );
+                            }
+                        });
                         ui.label(
-                            RichText::new(&profile.name)
-                                .font(font_semibold(13.5))
-                                .color(TEXT_PRIMARY),
+                            RichText::new(summary_line)
+                                .monospace()
+                                .size(11.0)
+                                .color(TEXT_SECONDARY),
                         );
-                        if is_installed {
-                            ui.label(
-                                RichText::new("Installed")
-                                    .size(10.5)
-                                    .color(SEMANTIC_POS),
-                            );
+                    });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if toggle_switch(ui, &mut profile.auto_record).changed() {
+                            *changed = true;
                         }
-                        if profile.has_custom_profile() {
-                            ui.label(
-                                RichText::new("Custom Profile")
-                                    .size(11.0)
-                                    .color(PIN_GOLD),
-                            );
-                        } else {
-                            ui.label(
-                                RichText::new("Global")
-                                    .size(11.0)
-                                    .color(TEXT_MUTED),
-                            );
+                        ui.add_space(10.0);
+                        if secondary_button(ui, Some(Icon::Sliders), "Configure").clicked() {
+                            state.expanded_game_id = Some(profile.id.clone());
+                            state.profile_sub_tab = ProfileSubTab::Video;
+                        }
+                        if profile.is_custom {
+                            ui.add_space(8.0);
+                            if icon_square_button(ui, Icon::Trash, SIGNAL_REC, "Remove custom game")
+                                .clicked()
+                            {
+                                remove_idx = Some(idx);
+                            }
                         }
                     });
-                    ui.label(
-                        RichText::new(summary_line)
-                            .monospace()
-                            .size(11.0)
-                            .color(TEXT_SECONDARY),
-                    );
-                });
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if toggle_switch(ui, &mut profile.auto_record).changed() {
-                        *changed = true;
-                    }
-                    ui.add_space(6.0);
-                    if secondary_button(ui, Some(Icon::Sliders), "Configure").clicked() {
-                        state.expanded_game_id = Some(profile.id.clone());
-                        state.profile_sub_tab = ProfileSubTab::Video;
-                    }
-                    if profile.is_custom {
-                        ui.add_space(6.0);
-                        if icon_square_button(ui, Icon::Trash, SIGNAL_REC, "Remove custom game")
-                            .clicked()
-                        {
-                            remove_idx = Some(idx);
-                        }
-                    }
-                });
-            });
+                },
+            );
         }
         if let Some(idx) = remove_idx {
             coord.settings.game_profiles.remove(idx);
             *changed = true;
         }
         if hidden_count > 0 || state.show_all_games {
-            ui.add_space(10.0);
+            divider(ui);
             let toggle_txt = if state.show_all_games {
                 "Show installed games only".to_string()
             } else {
@@ -2159,54 +2165,6 @@ fn draw_storage_and_keys_tab(
                 keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
             },
         );
-        divider(ui);
-        if setting_toggle_row(
-            ui,
-            "Valorant Live Tracker",
-            "Master switch: disable to hide the Tracker tab and turn off all Valorant tracker overlays",
-            &mut coord.settings.valorant_tracker_enabled,
-        ) {
-            *changed = true;
-            if !coord.settings.valorant_tracker_enabled {
-                coord.live_tracker = None;
-                coord.tracker_overlay_visible = false;
-            }
-            coord.sync_tracker_overlay_now();
-        }
-        if coord.settings.valorant_tracker_enabled {
-            divider(ui);
-            if setting_toggle_row(
-                ui,
-                "In-Game Tracker Overlay",
-                "In-game ranks, RR, and round timeline overlay",
-                &mut coord.settings.tracker_overlay_enabled,
-            ) {
-                *changed = true;
-                if !coord.settings.tracker_overlay_enabled {
-                    coord.tracker_overlay_visible = false;
-                }
-                coord.sync_tracker_overlay_now();
-            }
-            if coord.settings.tracker_overlay_enabled {
-                divider(ui);
-                if setting_toggle_row(
-                    ui,
-                    "Hold TAB Timeline",
-                    "Show round timeline bar under scoreboard while holding TAB",
-                    &mut coord.settings.tracker_hold_tab,
-                ) {
-                    *changed = true;
-                    coord.sync_tracker_overlay_now();
-                }
-                divider(ui);
-                *changed |= setting_toggle_row(
-                    ui,
-                    "Auto-Show in Agent Select",
-                    "Reveal lobby ranks during Agent Select",
-                    &mut coord.settings.tracker_auto_show,
-                );
-            }
-        }
     });
 }
 

@@ -37,17 +37,15 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 ui.add_space(16.0);
 
                 draw_nav_tab(ui, active_tab, AppTab::Library, Icon::Library, "Library", false);
-                if coord.settings.valorant_tracker_enabled {
-                    ui.add_space(4.0);
-                    draw_nav_tab(
-                        ui,
-                        active_tab,
-                        AppTab::Tracker,
-                        Icon::Radar,
-                        "Tracker",
-                        coord.live_tracker.is_some(),
-                    );
-                }
+                ui.add_space(4.0);
+                draw_nav_tab(
+                    ui,
+                    active_tab,
+                    AppTab::Tracker,
+                    Icon::Radar,
+                    "Tracker",
+                    coord.settings.valorant_tracker_enabled && coord.live_tracker.is_some(),
+                );
                 ui.add_space(4.0);
                 draw_nav_tab(
                     ui,
