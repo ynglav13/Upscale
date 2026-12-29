@@ -16,53 +16,77 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(BG_PAGE).inner_margin(28.0))
         .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.set_max_width(1080.0);
-
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Live Tracker")
-                            .font(font_semibold(22.0))
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.add_space(12.0);
-                    if !coord.settings.valorant_tracker_enabled {
-                        status_pill(ui, None, BG_CARD, TEXT_MUTED, "Disabled");
-                    } else if coord.live_tracker.is_some() {
-                        status_pill(ui, Some(SIGNAL_REC), BG_CARD, TEXT_PRIMARY, "Live Match");
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if coord.settings.valorant_tracker_enabled && coord.live_tracker.is_some() {
-                            let label = if coord.tracker_overlay_visible {
-                                "Hide Overlay"
-                            } else {
-                                "Show Overlay"
-                            };
-                            if secondary_button(ui, None, label).clicked() {
-                                coord.toggle_tracker_overlay();
-                            }
-                            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let avail_w = ui.available_width();
+                    let content_w = avail_w.min(1080.0);
+                    let pad_x = ((avail_w - content_w) * 0.5).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if pad_x > 0.0 {
+                            ui.add_space(pad_x);
                         }
-                        keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
-                        ui.add_space(4.0);
-                        keycap(ui, "TAB");
+                        ui.vertical(|ui| {
+                            ui.set_width(content_w);
+
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Live Tracker")
+                                        .font(font_semibold(22.0))
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.add_space(12.0);
+                                if !coord.settings.valorant_tracker_enabled {
+                                    status_pill(ui, None, BG_CARD, TEXT_MUTED, "Disabled");
+                                } else if coord.live_tracker.is_some() {
+                                    status_pill(
+                                        ui,
+                                        Some(SIGNAL_REC),
+                                        BG_CARD,
+                                        TEXT_PRIMARY,
+                                        "Live Match",
+                                    );
+                                }
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if coord.settings.valorant_tracker_enabled
+                                            && coord.live_tracker.is_some()
+                                        {
+                                            let label = if coord.tracker_overlay_visible {
+                                                "Hide Overlay"
+                                            } else {
+                                                "Show Overlay"
+                                            };
+                                            if secondary_button(ui, None, label).clicked() {
+                                                coord.toggle_tracker_overlay();
+                                            }
+                                            ui.add_space(8.0);
+                                        }
+                                        keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
+                                        ui.add_space(4.0);
+                                        keycap(ui, "TAB");
+                                    },
+                                );
+                            });
+
+                            ui.add_space(20.0);
+
+                            if coord.settings.valorant_tracker_enabled {
+                                if let Some(snap) = coord.active_tracker_snapshot() {
+                                    draw_snapshot_view(ui, &snap);
+                                } else {
+                                    draw_idle_tracker_card(ui, coord);
+                                }
+                                ui.add_space(20.0);
+                            }
+
+                            draw_tracker_settings_card(ui, coord);
+                        });
                     });
                 });
-
-                ui.add_space(20.0);
-
-                if coord.settings.valorant_tracker_enabled {
-                    if let Some(snap) = coord.active_tracker_snapshot() {
-                        draw_snapshot_view(ui, &snap);
-                    } else {
-                        draw_idle_tracker_card(ui, coord);
-                    }
-                    ui.add_space(20.0);
-                }
-
-                draw_tracker_settings_card(ui, coord);
-            });
         });
 }
 

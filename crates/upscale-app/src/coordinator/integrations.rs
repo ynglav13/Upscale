@@ -9,7 +9,7 @@ use crate::updater::{
 use chrono::Utc;
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-use riot_detector::{LiveTrackerSnapshot, SessionLoopState};
+use riot_detector::LiveTrackerSnapshot;
 use std::time::Instant;
 
 impl Coordinator {
@@ -217,118 +217,83 @@ impl Coordinator {
         if self.discord_rpc.is_none() {
             return;
         }
-        let enabled = self.settings.discord_rpc_enabled;
         let client_id = self.settings.discord_rpc_client_id.clone();
+
+        if !self.settings.discord_rpc_enabled || !self.is_recording() {
+            if let Some(rpc) = self.discord_rpc.as_mut() {
+                rpc.update(
+                    false,
+                    &client_id,
+                    RpcActivity {
+                        details: String::new(),
+                        state: String::new(),
+                        start_epoch_secs: None,
+                        large_image: "upscale_logo".to_string(),
+                        large_text: format!("Upscale v{}", env!("CARGO_PKG_VERSION")),
+                        buttons: Vec::new(),
+                    },
+                );
+            }
+            return;
+        }
+
         let (_, res_h) = self.settings.video.resolution.dimensions(1920, 1080);
         let spec_state = format!("{}p · {}fps", res_h, self.settings.video.fps);
 
-        let (details, state, start_epoch_secs) = if self.is_recording() {
-            let session = self.active_session();
-            let start = session
-                .map(|s| s.started_at_epoch_ms / 1000)
-                .unwrap_or(self.started_epoch_secs);
-            let prefix = if self.is_replay_active() {
-                "Replay Buffer"
-            } else {
-                "Recording"
-            };
-            if let Some(m) = self.active_match.as_ref() {
-                let d = if m.map_name.is_empty() {
-                    format!("{} · Valorant", prefix)
-                } else {
-                    format!("{} Valorant · {}", prefix, m.map_name)
-                };
-                let s = if m.agent_name.is_empty() || m.agent_name == "Unknown" {
-                    format!("{} · {}", m.queue_mode.display_name(), spec_state)
-                } else {
-                    format!("{} · {}", m.queue_mode.display_name(), m.agent_name)
-                };
-                (d, s, Some(start))
-            } else if self
-                .active_game
-                .as_ref()
-                .is_some_and(|(gid, _, _)| gid == "ready_or_not")
-                || self.ron_recording_mission
-            {
-                let d = format!("{} · Ready or Not", prefix);
-                let s = if let Some(ref ron) = self.ron_live_state {
-                    if ron.phase == "mission" && !ron.map_name.is_empty() {
-                        format!("Mission · {}", ron.map_name)
-                    } else if ron.phase == "lobby" {
-                        "Police Station (HQ)".to_string()
-                    } else {
-                        spec_state
-                    }
-                } else {
-                    spec_state
-                };
-                (d, s, Some(start))
-            } else if let Some(game_name) = self.recording_game_name.as_ref() {
-                (format!("{} · {}", prefix, game_name), spec_state, Some(start))
-            } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
-                (format!("{} · {}", prefix, game_name), spec_state, Some(start))
-            } else {
-                (format!("{} · Screen", prefix), spec_state, Some(start))
-            }
-        } else if let Some((gid, game_name, _)) = self.active_game.as_ref() {
-            if gid == "ready_or_not" {
-                let s = if let Some(ref ron) = self.ron_live_state {
-                    if ron.phase == "mission" && !ron.map_name.is_empty() {
-                        format!("Mission · {}", ron.map_name)
-                    } else if ron.phase == "lobby" {
-                        "Police Station (HQ)".to_string()
-                    } else {
-                        spec_state
-                    }
-                } else {
-                    spec_state
-                };
-                (
-                    "Playing Ready or Not".to_string(),
-                    s,
-                    Some(self.started_epoch_secs),
-                )
-            } else {
-                (
-                    format!("Playing {}", game_name),
-                    spec_state,
-                    Some(self.started_epoch_secs),
-                )
-            }
+        let session = self.active_session();
+        let start = session
+            .map(|s| s.started_at_epoch_ms / 1000)
+            .unwrap_or(self.started_epoch_secs);
+        let prefix = if session.is_some_and(|s| s.is_livestream) {
+            "Streaming"
+        } else if self.is_replay_active() {
+            "Replay Buffer"
         } else {
-            match self.riot_state {
-                SessionLoopState::InGame => {
-                    if let Some(m) = self.active_match.as_ref() {
-                        (
-                            format!("In Match · {}", m.map_name),
-                            m.queue_mode.display_name().to_string(),
-                            Some(self.started_epoch_secs),
-                        )
-                    } else {
-                        ("In Match".to_string(), spec_state, Some(self.started_epoch_secs))
-                    }
+            "Recording"
+        };
+
+        let (details, state, start_epoch_secs) = if let Some(m) = self.active_match.as_ref() {
+            let d = if m.map_name.is_empty() {
+                format!("{} · Valorant", prefix)
+            } else {
+                format!("{} Valorant · {}", prefix, m.map_name)
+            };
+            let s = if m.agent_name.is_empty() || m.agent_name == "Unknown" {
+                format!("{} · {}", m.queue_mode.display_name(), spec_state)
+            } else {
+                format!("{} · {}", m.queue_mode.display_name(), m.agent_name)
+            };
+            (d, s, Some(start))
+        } else if self
+            .active_game
+            .as_ref()
+            .is_some_and(|(gid, _, _)| gid == "ready_or_not")
+            || self.ron_recording_mission
+        {
+            let d = format!("{} · Ready or Not", prefix);
+            let s = if let Some(ref ron) = self.ron_live_state {
+                if ron.phase == "mission" && !ron.map_name.is_empty() {
+                    format!("Mission · {}", ron.map_name)
+                } else if ron.phase == "lobby" {
+                    "Police Station (HQ)".to_string()
+                } else {
+                    spec_state
                 }
-                SessionLoopState::Pregame => (
-                    "Agent Select".to_string(),
-                    "Valorant".to_string(),
-                    Some(self.started_epoch_secs),
-                ),
-                SessionLoopState::Menus | SessionLoopState::ClientIdle => (
-                    "In Menus".to_string(),
-                    spec_state,
-                    Some(self.started_epoch_secs),
-                ),
-                SessionLoopState::Offline => (
-                    "Ready to Record".to_string(),
-                    spec_state,
-                    Some(self.started_epoch_secs),
-                ),
-            }
+            } else {
+                spec_state
+            };
+            (d, s, Some(start))
+        } else if let Some(game_name) = self.recording_game_name.as_ref() {
+            (format!("{} · {}", prefix, game_name), spec_state, Some(start))
+        } else if let Some((_, game_name, _)) = self.active_game.as_ref() {
+            (format!("{} · {}", prefix, game_name), spec_state, Some(start))
+        } else {
+            (format!("{} · Screen", prefix), spec_state, Some(start))
         };
 
         if let Some(rpc) = self.discord_rpc.as_mut() {
             rpc.update(
-                enabled,
+                true,
                 &client_id,
                 RpcActivity {
                     details,
