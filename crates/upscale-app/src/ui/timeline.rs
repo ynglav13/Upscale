@@ -20,13 +20,14 @@ use egui::{
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DragTarget {
     None,
     Playhead,
     TrimIn,
     TrimOut,
     TrimBand { grab_offset_ms: i64 },
+    PendingMarker { press_pos: Pos2, offset_ms: i64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1222,21 +1223,56 @@ fn draw_custom_scrubber(
     let track_right = rect.right() - pad_x;
     let track_w = (track_right - track_left).max(1.0);
 
-    // Gentle proportional scroll-wheel zoom (1x..8x) around cursor position
+    // Scroll-wheel / pinch zoom (1x..8x) anchored to cursor position, plus Shift+scroll / horizontal pan
     if resp.hovered() {
-        let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll_y.abs() > 0.5 {
-            let factor = (scroll_y * 0.0022).exp().clamp(0.90, 1.12);
-            let old_zoom = tl.zoom_level;
-            let new_zoom = (old_zoom * factor).clamp(1.0, 8.0);
-            if (new_zoom - old_zoom).abs() > 0.005 {
-                if let Some(hp) = resp.hover_pos() {
-                    let (vs, ve) = tl.visible_range_ms(duration_ms);
-                    let ratio = ((hp.x - track_left) / track_w).clamp(0.0, 1.0);
-                    let focus_ms = vs as f32 + ratio * (ve - vs) as f32;
-                    tl.zoom_center_ratio = (focus_ms / duration_ms.max(1_000) as f32).clamp(0.0, 1.0);
+        let (scroll_delta, pinch_zoom, shift_held) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta,
+                i.zoom_delta(),
+                i.modifiers.shift,
+            )
+        });
+
+        let dur = duration_ms.max(1_000) as f32;
+        if tl.zoom_level > 1.01 && (shift_held || scroll_delta.x.abs() > 0.5) {
+            let pan_px = if scroll_delta.x.abs() > 0.5 {
+                scroll_delta.x
+            } else {
+                scroll_delta.y
+            };
+            let span_ratio = 1.0 / tl.zoom_level.clamp(1.0, 8.0);
+            let delta_ratio = -(pan_px / track_w) * span_ratio * 0.9;
+            let half = span_ratio * 0.5;
+            tl.zoom_center_ratio = (tl.zoom_center_ratio + delta_ratio).clamp(half, (1.0 - half).max(half));
+        } else {
+            let factor = if (pinch_zoom - 1.0).abs() > 0.002 {
+                pinch_zoom.clamp(0.80, 1.25)
+            } else if scroll_delta.y.abs() > 0.25 {
+                (scroll_delta.y * 0.0045).exp().clamp(0.78, 1.28)
+            } else {
+                1.0
+            };
+            if (factor - 1.0).abs() > 0.001 {
+                let old_zoom = tl.zoom_level.clamp(1.0, 8.0);
+                let raw_new_zoom = (old_zoom * factor).clamp(1.0, 8.0);
+                let new_zoom = if factor < 1.0 && raw_new_zoom < 1.03 {
+                    1.0
+                } else {
+                    raw_new_zoom
+                };
+                if (new_zoom - old_zoom).abs() > 0.0005 {
+                    if let Some(hp) = resp.hover_pos() {
+                        let (vs, ve) = tl.visible_range_ms(duration_ms);
+                        let ratio = ((hp.x - track_left) / track_w).clamp(0.0, 1.0);
+                        let focus_ms = vs as f32 + ratio * (ve - vs) as f32;
+                        let new_span = dur / new_zoom;
+                        let half = new_span * 0.5;
+                        let new_center = (focus_ms + (0.5 - ratio) * new_span)
+                            .clamp(half, (dur - half).max(half));
+                        tl.zoom_center_ratio = (new_center / dur).clamp(0.0, 1.0);
+                    }
+                    tl.zoom_level = new_zoom;
                 }
-                tl.zoom_level = if new_zoom < 1.03 { 1.0 } else { new_zoom };
             }
         }
     }
@@ -1385,14 +1421,33 @@ fn draw_custom_scrubber(
         p.rect_filled(played_rect, 2.5, ACCENT_CRIMSON);
     }
 
-    let hover_pos = resp.hover_pos();
-    let mut hovered_marker: Option<&HighlightEventRecord> = None;
-    if let Some(hp) = hover_pos
-        && hp.y < track_rect.top()
-        && (hp.x - in_x).abs() > 14.0
-        && (hp.x - out_x).abs() > 14.0
-    {
-        hovered_marker = highlights
+    let pin_geom = |kind: HighlightKind| -> (f32, f32) {
+        match kind {
+            HighlightKind::Ace => (rect.top() + 29.0, 10.5),
+            HighlightKind::MultiKill2
+            | HighlightKind::MultiKill3
+            | HighlightKind::MultiKill4
+            | HighlightKind::Clutch => (rect.top() + 30.0, 9.5),
+            HighlightKind::Death => (track_rect.top() - 10.5, 7.5),
+            HighlightKind::Kill | HighlightKind::Bookmark | HighlightKind::RoundStart => {
+                (rect.top() + 34.0, 8.5)
+            }
+        }
+    };
+
+    // Compact zoom controls in top-right: [ - ] [ 1.0x ] [ + ]
+    let zoom_bar_y = rect.top() + 4.0;
+    let zoom_btn_h = 18.0;
+    let zoom_in_rect = Rect::from_min_size(Pos2::new(rect.right() - 24.0, zoom_bar_y), vec2(18.0, zoom_btn_h));
+    let zoom_reset_rect = Rect::from_min_size(Pos2::new(zoom_in_rect.left() - 38.0, zoom_bar_y), vec2(36.0, zoom_btn_h));
+    let zoom_out_rect = Rect::from_min_size(Pos2::new(zoom_reset_rect.left() - 20.0, zoom_bar_y), vec2(18.0, zoom_btn_h));
+    let zoom_controls_rect = Rect::from_min_max(zoom_out_rect.min, zoom_in_rect.max);
+
+    let find_marker_at = |pos: Pos2| -> Option<&HighlightEventRecord> {
+        if zoom_controls_rect.expand(2.0).contains(pos) {
+            return None;
+        }
+        highlights
             .iter()
             .filter(|e| {
                 e.kind != HighlightKind::RoundStart
@@ -1400,9 +1455,28 @@ fn draw_custom_scrubber(
                     && e.video_offset_ms >= view_start_ms
                     && e.video_offset_ms <= view_end_ms
             })
-            .filter(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() <= 13.0)
-            .min_by_key(|e| (ms_to_x(e.video_offset_ms) - hp.x).abs() as i32);
-    }
+            .filter_map(|e| {
+                let px = ms_to_x(e.video_offset_ms);
+                let (pin_y, base_r) = pin_geom(e.kind);
+                let dist_2d = (pos.x - px).hypot(pos.y - pin_y);
+                let on_pin = dist_2d <= base_r + 8.5;
+                let on_stem = (pos.x - px).abs() <= 11.0
+                    && pos.y >= pin_y - base_r
+                    && pos.y <= track_rect.top() + 2.0;
+                if on_pin || on_stem {
+                    // Prioritize direct pin hits over stem hits, then closest 2D distance
+                    let score = if on_pin { dist_2d } else { dist_2d + 20.0 };
+                    Some((e, score))
+                } else {
+                    None
+                }
+            })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(e, _)| e)
+    };
+
+    let hover_pos = resp.hover_pos();
+    let hovered_marker = hover_pos.and_then(find_marker_at);
 
     let mut last_round_label_x = track_left + 108.0;
     for ev in highlights {
@@ -1420,7 +1494,7 @@ fn draw_custom_scrubber(
             ],
             Stroke::new(1.0, HAIRLINE),
         );
-        if rx - last_round_label_x > 30.0 {
+        if rx - last_round_label_x > 30.0 && rx < zoom_controls_rect.left() - 24.0 {
             p.text(
                 Pos2::new(rx + 3.0, rect.top() + 5.0),
                 egui::Align2::LEFT_TOP,
@@ -1447,6 +1521,7 @@ fn draw_custom_scrubber(
                     | HighlightKind::MultiKill4
                     | HighlightKind::MultiKill3
                     | HighlightKind::MultiKill2
+                    | HighlightKind::Bookmark
             );
             if (pass == 0 && is_priority) || (pass == 1 && !is_priority) {
                 continue;
@@ -1457,17 +1532,7 @@ fn draw_custom_scrubber(
             let is_hovered = hovered_marker
                 .is_some_and(|h| h.video_offset_ms == ev.video_offset_ms && h.kind == ev.kind);
 
-            let (pin_y, base_r) = match ev.kind {
-                HighlightKind::Ace => (rect.top() + 29.0, 10.5),
-                HighlightKind::MultiKill2
-                | HighlightKind::MultiKill3
-                | HighlightKind::MultiKill4
-                | HighlightKind::Clutch => (rect.top() + 30.0, 9.5),
-                HighlightKind::Death => (track_rect.top() - 10.5, 7.5),
-                HighlightKind::Kill | HighlightKind::Bookmark | HighlightKind::RoundStart => {
-                    (rect.top() + 34.0, 8.5)
-                }
-            };
+            let (pin_y, base_r) = pin_geom(ev.kind);
             let r = if is_hovered { base_r + 2.0 } else { base_r };
             let center = Pos2::new(px, pin_y);
 
@@ -1513,52 +1578,108 @@ fn draw_custom_scrubber(
         p.circle_filled(Pos2::new(cur_x, track_rect.center().y), 5.5, TEXT_PRIMARY);
     }
 
-    // Zoom badge in top-right when zoomed in
-    let zoom_badge_rect = if tl.zoom_level > 1.05 {
-        let badge = Rect::from_min_size(Pos2::new(rect.right() - 56.0, rect.top() + 5.0), vec2(48.0, 18.0));
-        p.rect_filled(badge, CornerRadius::same(4), BG_RAISED);
-        p.rect_stroke(badge, CornerRadius::same(4), Stroke::new(1.0, HAIRLINE_STRONG), egui::StrokeKind::Inside);
-        p.text(
-            badge.center(),
-            egui::Align2::CENTER_CENTER,
-            format!("{:.1}x", tl.zoom_level),
-            egui::FontId::monospace(10.5),
-            PIN_GOLD,
+    // Paint compact zoom controls in top-right
+    let is_zoomed = tl.zoom_level > 1.02;
+    let draw_zoom_btn = |r: Rect, label: &str, active: bool, enabled: bool| {
+        let hovered = enabled && hover_pos.is_some_and(|hp| r.contains(hp));
+        let bg = if hovered { BG_HOVER } else { BG_RAISED };
+        let fg = if !enabled {
+            TEXT_MUTED.linear_multiply(0.5)
+        } else if active {
+            PIN_GOLD
+        } else if hovered {
+            TEXT_PRIMARY
+        } else {
+            TEXT_SECONDARY
+        };
+        p.rect_filled(r, CornerRadius::same(4), bg);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(4),
+            Stroke::new(1.0, if hovered { HAIRLINE_STRONG } else { HAIRLINE }),
+            egui::StrokeKind::Inside,
         );
-        Some(badge)
-    } else {
-        None
+        p.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::monospace(10.0),
+            fg,
+        );
+    };
+    draw_zoom_btn(zoom_out_rect, "-", false, is_zoomed);
+    draw_zoom_btn(
+        zoom_reset_rect,
+        &format!("{:.1}x", tl.zoom_level),
+        is_zoomed,
+        is_zoomed,
+    );
+    draw_zoom_btn(zoom_in_rect, "+", false, tl.zoom_level < 7.95);
+
+    let apply_button_zoom = |tl: &mut TimelineState, new_zoom: f32| {
+        let clamped = if new_zoom < 1.05 { 1.0 } else { new_zoom.clamp(1.0, 8.0) };
+        if clamped <= 1.01 {
+            tl.zoom_level = 1.0;
+            tl.zoom_center_ratio = 0.5;
+        } else {
+            let dur = duration_ms.max(1_000) as f32;
+            let focus_ratio = (pos_ms as f32 / dur).clamp(0.0, 1.0);
+            if tl.zoom_level <= 1.01 {
+                tl.zoom_center_ratio = focus_ratio;
+            }
+            let half = 0.5 / clamped;
+            tl.zoom_center_ratio = tl.zoom_center_ratio.clamp(half, (1.0 - half).max(half));
+            tl.zoom_level = clamped;
+        }
+    };
+
+    let jump_to_marker = |tl: &mut TimelineState, player: &VideoPlayerView, offset_ms: i64| {
+        tl.drag_target = DragTarget::None;
+        tl.previewing_trim = false;
+        let seek_to = (offset_ms - 2_000).max(0);
+        player.seek_ms(seek_to);
+        tl.trim_in_ms = (offset_ms - 2_500).max(0);
+        tl.trim_out_ms = (offset_ms + 1_500)
+            .min(duration_ms)
+            .max(tl.trim_in_ms + 500);
     };
 
     if resp.drag_started() || (resp.clicked() && tl.drag_target == DragTarget::None) {
         if let Some(pointer) = resp.interact_pointer_pos() {
-            if resp.clicked()
-                && let Some(zb) = zoom_badge_rect
-                && zb.contains(pointer)
-            {
-                tl.zoom_level = 1.0;
-                tl.zoom_center_ratio = 0.5;
+            if zoom_controls_rect.contains(pointer) {
+                if resp.clicked() {
+                    if zoom_out_rect.contains(pointer) {
+                        apply_button_zoom(tl, tl.zoom_level / 1.5);
+                    } else if zoom_in_rect.contains(pointer) {
+                        apply_button_zoom(tl, tl.zoom_level * 1.5);
+                    } else if zoom_reset_rect.contains(pointer) {
+                        apply_button_zoom(tl, 1.0);
+                    }
+                }
                 return;
             }
+
+            let hit_marker = find_marker_at(pointer);
             let dist_in = (pointer.x - in_x).abs();
             let dist_out = (pointer.x - out_x).abs();
-            if dist_in <= 14.0 && dist_in <= dist_out {
+
+            if let Some(ev) = hit_marker {
+                if resp.clicked() {
+                    jump_to_marker(tl, player, ev.video_offset_ms);
+                } else {
+                    // Wait to see if this is a jittery click (< 8px) or a deliberate drag
+                    tl.drag_target = DragTarget::PendingMarker {
+                        press_pos: pointer,
+                        offset_ms: ev.video_offset_ms,
+                    };
+                    tl.previewing_trim = false;
+                }
+            } else if dist_in <= 12.0 && dist_in <= dist_out {
                 tl.drag_target = DragTarget::TrimIn;
                 tl.previewing_trim = false;
-            } else if dist_out <= 14.0 {
+            } else if dist_out <= 12.0 {
                 tl.drag_target = DragTarget::TrimOut;
                 tl.previewing_trim = false;
-            } else if resp.clicked()
-                && let Some(ev) = hovered_marker
-            {
-                tl.drag_target = DragTarget::None;
-                tl.previewing_trim = false;
-                let seek_to = (ev.video_offset_ms - 2_000).max(0);
-                player.seek_ms(seek_to);
-                tl.trim_in_ms = (ev.video_offset_ms - 2_500).max(0);
-                tl.trim_out_ms = (ev.video_offset_ms + 1_500)
-                    .min(duration_ms)
-                    .max(tl.trim_in_ms + 500);
             } else if resp.drag_started()
                 && pointer.x > in_x + 12.0
                 && pointer.x < out_x - 12.0
@@ -1580,6 +1701,12 @@ fn draw_custom_scrubber(
     {
         let ms = x_to_ms(pointer.x);
         match tl.drag_target {
+            DragTarget::PendingMarker { press_pos, .. } => {
+                if pointer.distance(press_pos) >= 8.0 {
+                    tl.drag_target = DragTarget::Playhead;
+                    player.seek_ms(ms);
+                }
+            }
             DragTarget::TrimIn => {
                 tl.trim_in_ms = ms.min(tl.trim_out_ms - 500).max(0);
                 if player.is_playing() {
@@ -1631,6 +1758,9 @@ fn draw_custom_scrubber(
 
     if resp.drag_stopped() {
         match tl.drag_target {
+            DragTarget::PendingMarker { offset_ms, .. } => {
+                jump_to_marker(tl, player, offset_ms);
+            }
             DragTarget::TrimIn | DragTarget::TrimBand { .. } => player.seek_ms(tl.trim_in_ms),
             DragTarget::TrimOut => player.seek_ms(tl.trim_out_ms),
             DragTarget::Playhead | DragTarget::None => {}
@@ -1641,17 +1771,15 @@ fn draw_custom_scrubber(
     if matches!(tl.drag_target, DragTarget::TrimBand { .. }) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     } else if let Some(hover) = resp.hover_pos() {
-        if let Some(zb) = zoom_badge_rect
-            && zb.contains(hover)
-        {
+        if zoom_out_rect.contains(hover) && is_zoomed {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            resp.on_hover_text("Reset zoom (1x)");
-        } else if (hover.x - in_x).abs() <= 14.0 {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            resp.on_hover_text(format!("In · {}", format_ms_tenths(tl.trim_in_ms)));
-        } else if (hover.x - out_x).abs() <= 14.0 {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            resp.on_hover_text(format!("Out · {}", format_ms_tenths(tl.trim_out_ms)));
+            resp.on_hover_text("Zoom out (Scroll down)");
+        } else if zoom_in_rect.contains(hover) && tl.zoom_level < 7.95 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            resp.on_hover_text("Zoom in (Scroll up · Shift+Scroll to pan)");
+        } else if zoom_reset_rect.contains(hover) && is_zoomed {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            resp.on_hover_text("Reset zoom (1.0x)");
         } else if let Some(ev) = hovered_marker {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             let tip = if ev.detail.is_empty() {
@@ -1660,6 +1788,12 @@ fn draw_custom_scrubber(
                 format!("{} · {}\n{}", ev.title, format_ms(ev.video_offset_ms), ev.detail)
             };
             resp.on_hover_text(tip);
+        } else if (hover.x - in_x).abs() <= 12.0 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            resp.on_hover_text(format!("In · {}", format_ms_tenths(tl.trim_in_ms)));
+        } else if (hover.x - out_x).abs() <= 12.0 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            resp.on_hover_text(format!("Out · {}", format_ms_tenths(tl.trim_out_ms)));
         } else if hover.x > in_x + 12.0 && hover.x < out_x - 12.0 {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             resp.on_hover_text(format!(
