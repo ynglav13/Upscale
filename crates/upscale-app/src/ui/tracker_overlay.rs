@@ -37,6 +37,7 @@ const WM_NCHITTEST: u32 = 0x0084;
 const HTTRANSPARENT: isize = -1;
 const MA_NOACTIVATE: isize = 3;
 
+const BASE_PREGAME_W: f32 = 660.0;
 const BASE_FULL_W: f32 = 900.0;
 const BASE_TAB_W: f32 = 960.0;
 const BASE_TAB_H: f32 = 128.0;
@@ -350,10 +351,30 @@ fn compute_tab_layout(vp: GameViewport) -> (i32, i32, f32, i32, i32) {
     (bar_w, bar_h, scale, pos_x, pos_y)
 }
 
-/// Computes `(width, height, scale, pos_x, pos_y)` for the full Alt+T Lobby Rank Overlay,
-/// fitting cleanly inside any viewport including 4:3 1024x768 and 800x600.
+fn is_pregame_compact(snap: &LiveTrackerSnapshot) -> bool {
+    snap.phase != LiveMatchPhase::InGame && snap.enemies.is_empty()
+}
+
+/// Computes `(width, height, scale, pos_x, pos_y)` for the full Alt+T Lobby Rank Overlay
+/// (compact TRN-style centered card during Agent Select; full 2-team table in-game).
 fn compute_full_layout(snap: &LiveTrackerSnapshot, vp: GameViewport) -> (i32, i32, f32, i32, i32) {
     let ally_rows = snap.allies.len().clamp(1, 5) as f32;
+    if is_pregame_compact(snap) {
+        let base_h = 38.0 + 24.0 + ally_rows * 40.0 + 4.0;
+        let max_w = (vp.w as f32 * 0.44).max(340.0);
+        let max_h = (vp.h as f32 * 0.44).max(180.0);
+        let scale = (vp.w as f32 / 1920.0)
+            .min(max_w / BASE_PREGAME_W)
+            .min(max_h / base_h)
+            .clamp(0.55, 1.35);
+        let w = (BASE_PREGAME_W * scale).round() as i32;
+        let h = (base_h * scale).round() as i32;
+        // Centered horizontally, resting cleanly right above the "60 / LOCK IN" timer
+        let pos_x = vp.x + ((vp.w - w) / 2).max(8);
+        let pos_y = vp.y + ((vp.h as f32 * 0.275).round() as i32).max(24);
+        return (w, h, scale, pos_x, pos_y);
+    }
+
     let enemy_rows = snap.enemies.len().min(MAX_ENEMY_ROWS) as f32;
     let mut base_h = 54.0 + 10.0 + 28.0 + 22.0 + ally_rows * 32.0 + 10.0;
     if enemy_rows > 0.0 {
@@ -361,11 +382,12 @@ fn compute_full_layout(snap: &LiveTrackerSnapshot, vp: GameViewport) -> (i32, i3
     }
     base_h += 30.0;
 
-    let max_w = ((vp.w - 24).max(320) as f32).min(1280.0);
-    let max_h = ((vp.h - 48).max(240) as f32).min(860.0);
-    let scale_w = max_w / BASE_FULL_W;
-    let scale_h = max_h / base_h;
-    let scale = scale_w.min(scale_h).clamp(0.50, 1.30);
+    let max_w = ((vp.w - 32).max(320) as f32).min(1160.0);
+    let max_h = ((vp.h - 48).max(240) as f32).min(820.0);
+    let scale = (vp.w as f32 / 1920.0)
+        .min(max_w / BASE_FULL_W)
+        .min(max_h / base_h)
+        .clamp(0.50, 1.15);
 
     let w = (BASE_FULL_W * scale).round() as i32;
     let h = (base_h * scale).round() as i32;
@@ -1731,6 +1753,447 @@ fn paint_tab_docked_overlay(
     }
 }
 
+/// Compact TRN-style Agent Select overlay centered cleanly above the 60s LOCK IN timer.
+#[allow(clippy::too_many_arguments)]
+fn paint_pregame_trn_overlay(
+    out_bits: *mut u8,
+    text_bits: *mut u8,
+    text_dc: HDC,
+    fonts: &OverlayFonts,
+    w_i32: i32,
+    h_i32: i32,
+    scale: f32,
+    snap: &LiveTrackerSnapshot,
+    hotkey_label: &str,
+) {
+    let w = w_i32 as usize;
+    let h = h_i32 as usize;
+    let len = w * h * 4;
+    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
+    let text_slice = unsafe { std::slice::from_raw_parts_mut(text_bits, len) };
+
+    paint_card_backdrop(out_slice, w, h, (6.0 * scale).clamp(4.0, 10.0), 232.0);
+
+    let mut canvas = Canvas {
+        out: out_slice,
+        text: text_slice,
+        text_dc,
+        w,
+        h,
+    };
+
+    let header_h = sc(38.0, scale);
+    let col_hdr_h = sc(24.0, scale);
+    let row_h = sc(40.0, scale);
+
+    // Slim dark obsidian header bar
+    canvas.fill_rect(1, 1, w_i32 - 1, header_h, (14, 17, 24), 248);
+    canvas.fill_rect(1, header_h, w_i32 - 1, header_h + 1, (255, 255, 255), 20);
+
+    // Left: Crimson [U] brand icon + UPSCALE TRACKER
+    let badge_s = sc(18.0, scale).max(14);
+    let badge_x = sc(12.0, scale);
+    let badge_y = (header_h - badge_s) / 2;
+    canvas.fill_rect(badge_x, badge_y, badge_x + badge_s, badge_y + badge_s, (229, 72, 77), 248);
+    canvas.draw_text(
+        badge_x,
+        badge_y,
+        badge_x + badge_s,
+        badge_y + badge_s,
+        fonts.tiny,
+        "U",
+        (255, 255, 255),
+        DT_CENTER,
+    );
+    canvas.draw_text(
+        badge_x + badge_s + sc(8.0, scale),
+        0,
+        sc(216.0, scale),
+        header_h,
+        fonts.compact_bold,
+        "UPSCALE TRACKER",
+        (238, 242, 250),
+        DT_LEFT,
+    );
+
+    // Center-right: compact emerald mode/map/avg pill (no giant banner)
+    let avg_part = snap
+        .team_avg_tier(true)
+        .map(|t| format!("  ·  AVG {}", rank_tier_short(t)))
+        .unwrap_or_default();
+    let pill_text = if snap.mmr_loaded {
+        format!("{} · {}{}", snap.queue_mode, snap.map_name.to_uppercase(), avg_part)
+    } else {
+        "Syncing lobby ranks…".to_string()
+    };
+    let (pill_rgb, pill_fg) = if snap.mmr_loaded {
+        ((43, 217, 138), (218, 250, 234))
+    } else {
+        ((245, 183, 66), (255, 234, 178))
+    };
+    let pill_x0 = sc(218.0, scale);
+    let pill_x1 = sc(564.0, scale);
+    let pill_y0 = sc(8.0, scale);
+    let pill_y1 = header_h - sc(8.0, scale);
+    canvas.fill_rect(pill_x0, pill_y0, pill_x1, pill_y1, pill_rgb, 34);
+    canvas.fill_rect(pill_x0, pill_y0, pill_x0 + sc(3.0, scale).max(2), pill_y1, pill_rgb, 230);
+    canvas.draw_text(
+        pill_x0 + sc(8.0, scale),
+        pill_y0,
+        pill_x1 - sc(6.0, scale),
+        pill_y1,
+        fonts.tiny,
+        &pill_text,
+        pill_fg,
+        DT_LEFT,
+    );
+
+    // Far right: compact hotkey hint
+    canvas.draw_text(
+        sc(570.0, scale),
+        0,
+        w_i32 - sc(12.0, scale),
+        header_h,
+        fonts.tiny,
+        &hotkey_label.to_uppercase(),
+        (138, 148, 168),
+        DT_RIGHT,
+    );
+
+    // Column header bar
+    let hdr_y0 = header_h + 1;
+    let hdr_y1 = hdr_y0 + col_hdr_h;
+    canvas.fill_rect(1, hdr_y0, w_i32 - 1, hdr_y1, (22, 27, 36), 240);
+    canvas.fill_rect(1, hdr_y1, w_i32 - 1, hdr_y1 + 1, (255, 255, 255), 16);
+
+    let x_agent0 = sc(14.0, scale);
+    let x_agent1 = sc(248.0, scale);
+    let x_rank0 = sc(252.0, scale);
+    let x_rank1 = sc(390.0, scale);
+    let x_rr0 = sc(394.0, scale);
+    let x_rr_mid = sc(446.0, scale);
+    let x_rr1 = sc(486.0, scale);
+    let x_wr0 = sc(490.0, scale);
+    let x_wr1 = sc(576.0, scale);
+    let x_peak0 = sc(580.0, scale);
+    let x_peak1 = w_i32 - sc(14.0, scale);
+
+    let hdr_col = (134, 144, 164);
+    canvas.draw_text(x_agent0, hdr_y0, x_agent1, hdr_y1, fonts.col_hdr, "Agent", hdr_col, DT_LEFT);
+    canvas.draw_text(x_rank0, hdr_y0, x_rank1, hdr_y1, fonts.col_hdr, "Rank", hdr_col, DT_LEFT);
+    canvas.draw_text(x_rr0, hdr_y0, x_rr1, hdr_y1, fonts.col_hdr, "RR / Last", hdr_col, DT_LEFT);
+    canvas.draw_text(x_wr0, hdr_y0, x_wr1, hdr_y1, fonts.col_hdr, "Win %", hdr_col, DT_RIGHT);
+    canvas.draw_text(x_peak0, hdr_y0, x_peak1, hdr_y1, fonts.col_hdr, "Peak", hdr_col, DT_RIGHT);
+
+    let mut y = hdr_y1 + 1;
+    let players = &snap.allies[..snap.allies.len().min(5)];
+    for (idx, p) in players.iter().enumerate() {
+        let row_y1 = y + row_h;
+        let row_bg = if p.is_self {
+            (36, 44, 62)
+        } else if idx % 2 == 0 {
+            (18, 22, 30)
+        } else {
+            (15, 19, 26)
+        };
+        canvas.fill_rect(1, y, w_i32 - 1, row_y1, row_bg, if p.is_self { 215 } else { 192 });
+        if p.is_self {
+            canvas.fill_rect(1, y + 2, sc(3.0, scale).max(2), row_y1 - 2, (245, 195, 72), 240);
+        }
+        if idx > 0 {
+            canvas.fill_rect(sc(10.0, scale), y, w_i32 - sc(10.0, scale), y + 1, (255, 255, 255), 14);
+        }
+
+        // Agent square icon box ([?] when selecting, 2-letter monogram when picked)
+        let box_s = sc(24.0, scale).max(16);
+        let box_x = x_agent0;
+        let box_y = y + (row_h - box_s) / 2;
+        let is_selecting = p.agent_name.is_empty() || p.agent_name.starts_with("Selecting");
+        if is_selecting {
+            // Subtle slate square with crisp border + "?" (TRN style)
+            canvas.fill_rect(box_x, box_y, box_x + box_s, box_y + box_s, (92, 104, 126), 190);
+            canvas.fill_rect(
+                box_x + 1,
+                box_y + 1,
+                box_x + box_s - 1,
+                box_y + box_s - 1,
+                (26, 32, 44),
+                245,
+            );
+            canvas.draw_text(
+                box_x,
+                box_y,
+                box_x + box_s,
+                box_y + box_s,
+                fonts.compact_bold,
+                "?",
+                (176, 186, 204),
+                DT_CENTER,
+            );
+        } else {
+            let border_col = if p.agent_locked {
+                (62, 224, 146)
+            } else {
+                (245, 195, 72)
+            };
+            canvas.fill_rect(box_x, box_y, box_x + box_s, box_y + box_s, border_col, 220);
+            canvas.fill_rect(
+                box_x + 1,
+                box_y + 1,
+                box_x + box_s - 1,
+                box_y + box_s - 1,
+                (28, 38, 52),
+                245,
+            );
+            let mono: String = p
+                .agent_name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(2)
+                .collect::<String>()
+                .to_ascii_uppercase();
+            canvas.draw_text(
+                box_x,
+                box_y,
+                box_x + box_s,
+                box_y + box_s,
+                fonts.tiny,
+                &mono,
+                (240, 245, 255),
+                DT_CENTER,
+            );
+        }
+
+        // Player name (+ small agent sub-label if picked)
+        let name_x0 = box_x + box_s + sc(9.0, scale);
+        let mut display_name = p.riot_id();
+        if p.incognito && !p.is_self {
+            display_name.push_str(" [S]");
+        }
+        let name_rgb = if p.is_self {
+            (255, 224, 128)
+        } else if p.incognito {
+            (180, 188, 204)
+        } else {
+            (238, 242, 250)
+        };
+        if is_selecting {
+            canvas.draw_text(
+                name_x0,
+                y,
+                x_agent1,
+                row_y1,
+                fonts.compact_bold,
+                &display_name,
+                name_rgb,
+                DT_LEFT,
+            );
+        } else {
+            canvas.draw_text(
+                name_x0,
+                y + sc(4.0, scale),
+                x_agent1,
+                y + sc(22.0, scale),
+                fonts.compact_bold,
+                &display_name,
+                name_rgb,
+                DT_LEFT,
+            );
+            let sub_col = if p.agent_locked {
+                (118, 212, 174)
+            } else {
+                (160, 170, 188)
+            };
+            canvas.draw_text(
+                name_x0,
+                y + sc(21.0, scale),
+                x_agent1,
+                row_y1 - sc(3.0, scale),
+                fonts.tiny,
+                &p.agent_name,
+                sub_col,
+                DT_LEFT,
+            );
+        }
+
+        // Rank circular badge + rank name
+        let tier_rgb = rank_tier_rgb(p.current_tier);
+        let r_cx = (x_rank0 + sc(10.0, scale)) as f32;
+        let r_cy = (y + row_h / 2) as f32;
+        let r_rad = (9.5 * scale).max(6.0);
+        canvas.fill_circle(r_cx, r_cy, r_rad, (26, 31, 43));
+        canvas.stroke_circle(
+            r_cx,
+            r_cy,
+            r_rad,
+            (1.6 * scale).max(1.0),
+            if p.current_tier >= 3 { tier_rgb } else { (96, 106, 126) },
+        );
+        let badge_code = if p.current_tier >= 3 {
+            short_rank_badge(p.current_tier)
+        } else {
+            "?"
+        };
+        canvas.draw_text(
+            (r_cx - r_rad).round() as i32,
+            (r_cy - r_rad).round() as i32,
+            (r_cx + r_rad).round() as i32,
+            (r_cy + r_rad).round() as i32,
+            fonts.tiny,
+            badge_code,
+            if p.current_tier >= 3 { tier_rgb } else { (160, 170, 190) },
+            DT_CENTER,
+        );
+
+        let rank_str = if !snap.mmr_loaded && p.current_tier == 0 {
+            "…".to_string()
+        } else if p.leaderboard_rank > 0 {
+            format!("{} #{}", rank_tier_name(p.current_tier), p.leaderboard_rank)
+        } else {
+            rank_tier_name(p.current_tier).to_string()
+        };
+        canvas.draw_text(
+            x_rank0 + sc(26.0, scale),
+            y,
+            x_rank1,
+            row_y1,
+            fonts.compact_bold,
+            &rank_str,
+            tier_rgb,
+            DT_LEFT,
+        );
+
+        // RR / Last delta
+        if p.current_tier >= 3 {
+            let rr_str = format!("{} RR", p.current_rr);
+            canvas.draw_text(
+                x_rr0,
+                y,
+                x_rr_mid,
+                row_y1,
+                fonts.compact_mono,
+                &rr_str,
+                (224, 228, 238),
+                DT_LEFT,
+            );
+            if let Some(delta) = p.last_rr_delta {
+                let (d_str, d_rgb) = if delta >= 0 {
+                    (format!("+{}", delta), (62, 224, 146))
+                } else {
+                    (format!("{}", delta), (255, 92, 108))
+                };
+                canvas.draw_text(
+                    x_rr_mid,
+                    y,
+                    x_rr1,
+                    row_y1,
+                    fonts.compact_mono,
+                    &d_str,
+                    d_rgb,
+                    DT_LEFT,
+                );
+            }
+        } else {
+            canvas.draw_text(
+                x_rr0,
+                y,
+                x_rr1,
+                row_y1,
+                fonts.compact_mono,
+                "—",
+                (118, 126, 144),
+                DT_LEFT,
+            );
+        }
+
+        // Win %
+        if let Some(wr) = p.win_rate_pct() {
+            let wr_str = format!("{:.0}% ({}W)", wr, p.season_wins);
+            let wr_rgb = if wr >= 53.0 {
+                (62, 224, 146)
+            } else if wr < 46.0 {
+                (255, 92, 108)
+            } else {
+                (212, 218, 230)
+            };
+            canvas.draw_text(
+                x_wr0,
+                y,
+                x_wr1,
+                row_y1,
+                fonts.compact_mono,
+                &wr_str,
+                wr_rgb,
+                DT_RIGHT,
+            );
+        } else {
+            canvas.draw_text(
+                x_wr0,
+                y,
+                x_wr1,
+                row_y1,
+                fonts.compact_mono,
+                "—",
+                (118, 126, 144),
+                DT_RIGHT,
+            );
+        }
+
+        // Peak rank
+        let peak_rgb = rank_tier_rgb(p.peak_tier);
+        let peak_str = if p.peak_tier >= 3 {
+            rank_tier_short(p.peak_tier).to_string()
+        } else if !snap.mmr_loaded {
+            "…".to_string()
+        } else {
+            "—".to_string()
+        };
+        canvas.draw_text(
+            x_peak0,
+            y,
+            x_peak1,
+            row_y1,
+            fonts.compact_bold,
+            &peak_str,
+            peak_rgb,
+            DT_RIGHT,
+        );
+
+        y = row_y1;
+    }
+}
+
+fn short_rank_badge(tier: u32) -> &'static str {
+    match tier {
+        3 => "I1",
+        4 => "I2",
+        5 => "I3",
+        6 => "B1",
+        7 => "B2",
+        8 => "B3",
+        9 => "S1",
+        10 => "S2",
+        11 => "S3",
+        12 => "G1",
+        13 => "G2",
+        14 => "G3",
+        15 => "P1",
+        16 => "P2",
+        17 => "P3",
+        18 => "D1",
+        19 => "D2",
+        20 => "D3",
+        21 => "A1",
+        22 => "A2",
+        23 => "A3",
+        24 => "IM1",
+        25 => "IM2",
+        26 => "IM3",
+        27 => "RAD",
+        _ => "?",
+    }
+}
+
 /// Full detailed Tracker.gg overlay toggled via Alt+T (or auto-shown during Agent Select).
 /// Scales uniformly from a 900px reference coordinate space to fit every resolution & aspect (4:3..4K).
 #[allow(clippy::too_many_arguments)]
@@ -1745,6 +2208,21 @@ fn paint_full_overlay(
     snap: &LiveTrackerSnapshot,
     hotkey_label: &str,
 ) {
+    if is_pregame_compact(snap) {
+        paint_pregame_trn_overlay(
+            out_bits,
+            text_bits,
+            text_dc,
+            fonts,
+            w_i32,
+            h_i32,
+            scale,
+            snap,
+            hotkey_label,
+        );
+        return;
+    }
+
     let w = w_i32 as usize;
     let h = h_i32 as usize;
     let len = w * h * 4;
