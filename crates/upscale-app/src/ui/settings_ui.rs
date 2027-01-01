@@ -310,17 +310,6 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
             divider(ui);
             *changed |= setting_toggle_row(
                 ui,
-                tr(lang, "In-Game Recording HUD (MM:SS)", "Bộ đếm giờ quay trong game (MM:SS)"),
-                tr(
-                    lang,
-                    "Shows a compact click-through REC timer pill in the top-left corner while recording",
-                    "Hiển thị thanh thời gian REC gọn gàng ở góc trên trái khi đang quay (không cản chuột)",
-                ),
-                &mut coord.settings.show_recording_hud,
-            );
-            divider(ui);
-            *changed |= setting_toggle_row(
-                ui,
                 tr(lang, "Toast Notification Sounds", "Âm báo thông báo"),
                 tr(
                     lang,
@@ -2856,29 +2845,6 @@ fn draw_storage_and_keys_tab(
                         *hotkeys_changed = true;
                     }
                     keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
-                },
-            );
-            divider(ui);
-            setting_row(
-                ui,
-                tr(lang, "Toggle Recording HUD", "Ẩn/Hiện bộ đếm giờ quay HUD"),
-                tr(
-                    lang,
-                    "Show or hide the in-game REC timer pill anytime",
-                    "Bật hoặc tắt thanh thời gian REC trong game bất cứ lúc nào",
-                ),
-                |ui| {
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut coord.settings.hotkeys.toggle_hud_key)
-                                .desired_width(72.0),
-                        )
-                        .changed()
-                    {
-                        *changed = true;
-                        *hotkeys_changed = true;
-                    }
-                    keycap(ui, &coord.settings.hotkeys.toggle_hud_key);
                 },
             );
             divider(ui);
