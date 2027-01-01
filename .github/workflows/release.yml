@@ -17,6 +17,8 @@ permissions:
 jobs:
   release-windows:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
     env:
       OBS_VERSION: '32.1.0'
       OBS_DIR: 'C:\Program Files\obs-studio'
@@ -130,3 +132,29 @@ jobs:
           } else {
             gh release create $tag @assets --repo "${{ github.repository }}" --title "Upscale $tag" --generate-notes
           }
+
+  publish-winget:
+    needs: release-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check WINGET_TOKEN secret
+        id: check
+        env:
+          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::WINGET_TOKEN secret is not configured; skipping automatic WinGet submission."
+          fi
+
+      - name: Submit update to microsoft/winget-pkgs
+        if: steps.check.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: ynglav13.Upscale
+          installers-regex: 'Upscale-Setup-.*\.exe$'
+          release-tag: ${{ needs.release-windows.outputs.tag }}
+          token: ${{ secrets.WINGET_TOKEN }}
+
