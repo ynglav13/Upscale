@@ -30,6 +30,7 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                         ui.vertical(|ui| {
                             ui.set_width(content_w);
 
+                            let lang = coord.settings.language;
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new("Live Tracker")
@@ -38,14 +39,20 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                                 );
                                 ui.add_space(12.0);
                                 if !coord.settings.valorant_tracker_enabled {
-                                    status_pill(ui, None, BG_CARD, TEXT_MUTED, "Disabled");
+                                    status_pill(
+                                        ui,
+                                        None,
+                                        BG_CARD,
+                                        TEXT_MUTED,
+                                        crate::i18n::tr(lang, "Disabled", "Đang tắt"),
+                                    );
                                 } else if coord.live_tracker.is_some() {
                                     status_pill(
                                         ui,
                                         Some(SIGNAL_REC),
                                         BG_CARD,
                                         TEXT_PRIMARY,
-                                        "Live Match",
+                                        crate::i18n::tr(lang, "Live Match", "Đang trong trận"),
                                     );
                                 }
 
@@ -56,9 +63,9 @@ pub fn draw_tracker_panel(ui: &mut Ui, coord: &mut Coordinator) {
                                             && coord.live_tracker.is_some()
                                         {
                                             let label = if coord.tracker_overlay_visible {
-                                                "Hide Overlay"
+                                                crate::i18n::tr(lang, "Hide Overlay", "Ẩn Overlay")
                                             } else {
-                                                "Show Overlay"
+                                                crate::i18n::tr(lang, "Show Overlay", "Hiện Overlay")
                                             };
                                             if secondary_button(ui, None, label).clicked() {
                                                 coord.toggle_tracker_overlay();
@@ -104,10 +111,15 @@ fn tracker_divider(ui: &mut Ui) {
 }
 
 fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
+    let lang = coord.settings.language;
     ui.label(
-        RichText::new("Tracker Settings")
-            .font(font_semibold(14.5))
-            .color(TEXT_PRIMARY),
+        RichText::new(crate::i18n::tr(
+            lang,
+            "Tracker Settings",
+            "Cài đặt Tracker",
+        ))
+        .font(font_semibold(14.5))
+        .color(TEXT_PRIMARY),
     );
     ui.add_space(8.0);
 
@@ -122,7 +134,11 @@ fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
             if setting_toggle_row(
                 ui,
                 "Valorant Live Tracker",
-                "Master switch: turn off to pause all Valorant live lobby and overlay tracking",
+                crate::i18n::tr(
+                    lang,
+                    "Master switch: turn off to pause all Valorant live lobby and overlay tracking",
+                    "Công tắc chính: tắt để dừng toàn bộ tính năng theo dõi trận đấu và overlay Valorant",
+                ),
                 &mut coord.settings.valorant_tracker_enabled,
             ) {
                 changed = true;
@@ -135,8 +151,12 @@ fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
                 tracker_divider(ui);
                 if setting_toggle_row(
                     ui,
-                    "In-Game Tracker Overlay",
-                    "In-game ranks, RR, and round timeline overlay",
+                    crate::i18n::tr(lang, "In-Game Tracker Overlay", "Overlay Tracker trong game"),
+                    crate::i18n::tr(
+                        lang,
+                        "In-game ranks, RR, and round timeline overlay",
+                        "Hiển thị rank, điểm RR và timeline vòng đấu ngay trong game",
+                    ),
                     &mut coord.settings.tracker_overlay_enabled,
                 ) {
                     changed = true;
@@ -148,8 +168,12 @@ fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
                     tracker_divider(ui);
                     if setting_toggle_row(
                         ui,
-                        "Hold TAB Timeline",
-                        "Show round timeline bar under scoreboard while holding TAB",
+                        crate::i18n::tr(lang, "Hold TAB Timeline", "Giữ TAB xem Timeline"),
+                        crate::i18n::tr(
+                            lang,
+                            "Show round timeline bar under scoreboard while holding TAB",
+                            "Hiển thị thanh timeline vòng đấu bên dưới bảng điểm khi giữ phím TAB",
+                        ),
                         &mut coord.settings.tracker_hold_tab,
                     ) {
                         changed = true;
@@ -157,8 +181,16 @@ fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
                     tracker_divider(ui);
                     if setting_toggle_row(
                         ui,
-                        "Auto-Show in Agent Select",
-                        "Reveal lobby ranks during Agent Select",
+                        crate::i18n::tr(
+                            lang,
+                            "Auto-Show in Agent Select",
+                            "Tự hiện khi Chọn Đặc Vụ",
+                        ),
+                        crate::i18n::tr(
+                            lang,
+                            "Reveal lobby ranks during Agent Select",
+                            "Tự động hiện rank của phòng đấu trong lúc Chọn Đặc Vụ",
+                        ),
                         &mut coord.settings.tracker_auto_show,
                     ) {
                         changed = true;
@@ -174,6 +206,7 @@ fn draw_tracker_settings_card(ui: &mut Ui, coord: &mut Coordinator) {
 }
 
 fn draw_idle_tracker_card(ui: &mut Ui, coord: &Coordinator) {
+    let lang = coord.settings.language;
     let hotkey = coord.settings.hotkeys.toggle_tracker_key.clone();
     egui::Frame::NONE
         .fill(BG_CARD)
@@ -192,16 +225,27 @@ fn draw_idle_tracker_card(ui: &mut Ui, coord: &Coordinator) {
                 );
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new("No active match")
-                        .font(font_semibold(16.0))
-                        .color(TEXT_PRIMARY),
+                    RichText::new(crate::i18n::tr(
+                        lang,
+                        "No active match",
+                        "Chưa có trận đấu nào đang diễn ra",
+                    ))
+                    .font(font_semibold(16.0))
+                    .color(TEXT_PRIMARY),
                 );
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new(format!(
-                        "Hold TAB for round timeline  ·  {} for lobby ranks",
-                        hotkey
-                    ))
+                    RichText::new(if lang == app_config::AppLanguage::Vi {
+                        format!(
+                            "Giữ TAB để xem timeline vòng đấu  ·  {} để xem rank phòng đấu",
+                            hotkey
+                        )
+                    } else {
+                        format!(
+                            "Hold TAB for round timeline  ·  {} for lobby ranks",
+                            hotkey
+                        )
+                    })
                     .size(13.0)
                     .color(TEXT_MUTED),
                 );

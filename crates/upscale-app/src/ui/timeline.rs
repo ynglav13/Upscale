@@ -709,12 +709,15 @@ fn draw_media_header(
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let lang = coord.settings.language;
             let confirming = !is_busy_media && tl.pending_delete.as_ref() == Some(sel);
             if confirming {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Cancel").size(12.0).color(TEXT_SECONDARY),
+                            RichText::new(tr(lang, "Cancel", "Hủy"))
+                                .size(12.0)
+                                .color(TEXT_SECONDARY),
                         )
                         .fill(BG_RAISED),
                     )
@@ -726,7 +729,9 @@ fn draw_media_header(
                 let recycle_clicked = ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Recycle Bin").size(12.0).color(TEXT_PRIMARY),
+                            RichText::new(tr(lang, "Recycle Bin", "Thùng rác"))
+                                .size(12.0)
+                                .color(TEXT_PRIMARY),
                         )
                         .fill(BG_RAISED)
                         .stroke(Stroke::new(1.0, HAIRLINE_STRONG)),
@@ -736,7 +741,9 @@ fn draw_media_header(
                 let perm_clicked = ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Delete Permanently").size(12.0).color(Color32::WHITE),
+                            RichText::new(tr(lang, "Delete Permanently", "Xóa vĩnh viễn"))
+                                .size(12.0)
+                                .color(Color32::WHITE),
                         )
                         .fill(ACCENT_CRIMSON),
                     )
@@ -2692,6 +2699,7 @@ fn draw_readiness_slate(
                         ui.set_max_width(720.0);
 
                         let bg_idx = ui.painter().add(egui::Shape::Noop);
+                        let lang = coord.settings.language;
                         let hero_resp = egui::Frame::NONE
                             .inner_margin(egui::Margin::symmetric(8, 16))
                             .show(ui, |ui| {
@@ -2707,16 +2715,20 @@ fn draw_readiness_slate(
                                     );
                                     ui.add_space(12.0);
                                     ui.label(
-                                        RichText::new("Ready to capture")
-                                            .font(font_semibold(24.0))
-                                            .color(TEXT_PRIMARY),
+                                        RichText::new(tr(
+                                            lang,
+                                            "Ready to capture",
+                                            "Sẵn sàng ghi hình",
+                                        ))
+                                        .font(font_semibold(24.0))
+                                        .color(TEXT_PRIMARY),
                                     );
                                     ui.add_space(16.0);
                                     ui.horizontal(|ui| {
                                         let rec_label = if coord.is_recording() {
-                                            "Stop"
+                                            tr(lang, "Stop", "Dừng")
                                         } else {
-                                            "Record"
+                                            tr(lang, "Record", "Quay")
                                         };
                                         if primary_button(ui, Some(Icon::RecordDot), rec_label)
                                             .clicked()
@@ -2726,8 +2738,12 @@ fn draw_readiness_slate(
                                                 Some(format!("Record error: {}", err));
                                         }
                                         ui.add_space(6.0);
-                                        if secondary_button(ui, Some(Icon::Sliders), "Settings")
-                                            .clicked()
+                                        if secondary_button(
+                                            ui,
+                                            Some(Icon::Sliders),
+                                            tr(lang, "Settings", "Cài đặt"),
+                                        )
+                                        .clicked()
                                         {
                                             *active_tab = AppTab::Settings;
                                         }
@@ -2751,13 +2767,13 @@ fn draw_readiness_slate(
                             readiness_stat(
                                 &mut cols[1],
                                 Icon::Crosshair,
-                                "Auto-Capture",
+                                tr(lang, "Auto-Capture", "Tự động quay"),
                                 &queues_summary,
                             );
                             readiness_stat(
                                 &mut cols[2],
                                 Icon::HardDrive,
-                                "Storage Limit",
+                                tr(lang, "Storage Limit", "Giới hạn lưu trữ"),
                                 &format!("{:.0} GB", coord.settings.storage.max_storage_gb),
                             );
                         });
@@ -2765,10 +2781,18 @@ fn draw_readiness_slate(
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             keycap(ui, &coord.settings.hotkeys.manual_toggle_key);
-                            ui.label(RichText::new("Record").size(12.0).color(TEXT_MUTED));
+                            ui.label(
+                                RichText::new(tr(lang, "Record", "Quay"))
+                                    .size(12.0)
+                                    .color(TEXT_MUTED),
+                            );
                             ui.add_space(14.0);
                             keycap(ui, &coord.settings.hotkeys.bookmark_key);
-                            ui.label(RichText::new("Bookmark").size(12.0).color(TEXT_MUTED));
+                            ui.label(
+                                RichText::new(tr(lang, "Bookmark", "Ghim mốc"))
+                                    .size(12.0)
+                                    .color(TEXT_MUTED),
+                            );
                             ui.add_space(14.0);
                             keycap(ui, &coord.settings.hotkeys.toggle_tracker_key);
                             ui.label(RichText::new("Tracker").size(12.0).color(TEXT_MUTED));
@@ -2827,11 +2851,12 @@ fn draw_rename_highlight_modal(ui: &mut Ui, coord: &mut Coordinator, tl: &mut Ti
     let Some((match_db_id, highlight_id, mut draft)) = tl.editing_highlight.clone() else {
         return;
     };
+    let lang = coord.settings.language;
     let mut open = true;
     let mut save = false;
     let mut cancel = false;
 
-    egui::Window::new("Rename Bookmark")
+    egui::Window::new(tr(lang, "Rename Bookmark", "Đổi tên dấu trang"))
         .id(egui::Id::unique("rename_highlight_modal"))
         .open(&mut open)
         .collapsible(false)
@@ -2847,15 +2872,19 @@ fn draw_rename_highlight_modal(ui: &mut Ui, coord: &mut Coordinator, tl: &mut Ti
         )
         .show(ui.ctx(), |ui| {
             ui.label(
-                RichText::new("Label shown on timeline and highlight chips")
-                    .size(12.0)
-                    .color(TEXT_SECONDARY),
+                RichText::new(tr(
+                    lang,
+                    "Label shown on timeline and highlight chips",
+                    "Nhãn hiển thị trên timeline và thẻ highlight",
+                ))
+                .size(12.0)
+                .color(TEXT_SECONDARY),
             );
             ui.add_space(8.0);
             let te = ui.add(
                 egui::TextEdit::singleline(&mut draft)
                     .desired_width(f32::INFINITY)
-                    .hint_text("e.g. Insane 1v3 clutch"),
+                    .hint_text(tr(lang, "e.g. Insane 1v3 clutch", "VD: Pha 1v3 cực cháy")),
             );
             if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 save = true;
@@ -2863,11 +2892,11 @@ fn draw_rename_highlight_modal(ui: &mut Ui, coord: &mut Coordinator, tl: &mut Ti
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, None, "Save").clicked() {
+                    if primary_button(ui, None, tr(lang, "Save", "Lưu")).clicked() {
                         save = true;
                     }
                     ui.add_space(6.0);
-                    if secondary_button(ui, None, "Cancel").clicked() {
+                    if secondary_button(ui, None, tr(lang, "Cancel", "Hủy")).clicked() {
                         cancel = true;
                     }
                 });
@@ -2892,11 +2921,12 @@ fn draw_highlight_confirm_modal(
     let Some(match_id) = tl.highlight_modal_match_id else {
         return;
     };
+    let lang = coord.settings.language;
     let mut open = true;
     let mut confirm = false;
     let mut cancel = false;
 
-    egui::Window::new("Create Highlight Reel")
+    egui::Window::new(tr(lang, "Create Highlight Reel", "Tạo Highlight Reel"))
         .id(egui::Id::unique("create_highlight_modal"))
         .open(&mut open)
         .collapsible(false)
@@ -2911,12 +2941,32 @@ fn draw_highlight_confirm_modal(
                 .inner_margin(20.0),
         )
         .show(ui.ctx(), |ui| {
-            modal_toggle_row(ui, "Game Audio", &mut tl.export_game_audio);
-            modal_toggle_row(ui, "Discord Audio", &mut tl.export_discord_audio);
-            modal_toggle_row(ui, "Desktop Audio", &mut tl.export_desktop_audio);
-            modal_toggle_row(ui, "Microphone", &mut tl.export_mic_audio);
+            modal_toggle_row(
+                ui,
+                tr(lang, "Game Audio", "Âm thanh Game"),
+                &mut tl.export_game_audio,
+            );
+            modal_toggle_row(
+                ui,
+                tr(lang, "Discord Audio", "Âm thanh Discord"),
+                &mut tl.export_discord_audio,
+            );
+            modal_toggle_row(
+                ui,
+                tr(lang, "Desktop Audio", "Âm thanh Desktop"),
+                &mut tl.export_desktop_audio,
+            );
+            modal_toggle_row(
+                ui,
+                tr(lang, "Microphone", "Micro"),
+                &mut tl.export_mic_audio,
+            );
             ui.add_space(6.0);
-            modal_toggle_row(ui, "Vertical 9:16", &mut tl.export_vertical_9_16);
+            modal_toggle_row(
+                ui,
+                tr(lang, "Vertical 9:16", "Video dọc 9:16"),
+                &mut tl.export_vertical_9_16,
+            );
             if tl.export_vertical_9_16 {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -2924,29 +2974,38 @@ fn draw_highlight_confirm_modal(
                     ui.radio_value(
                         &mut tl.export_vertical_mode,
                         media_manager::VerticalMode::BlurBackground,
-                        "Blur",
+                        tr(lang, "Blur", "Nền mờ"),
                     );
                     ui.add_space(12.0);
                     ui.radio_value(
                         &mut tl.export_vertical_mode,
                         media_manager::VerticalMode::ZoomCrop,
-                        "Zoom Crop",
+                        tr(lang, "Zoom Crop", "Cắt phóng to"),
                     );
                 });
             }
             ui.add_space(4.0);
-            if modal_toggle_row(ui, "Fade Transitions", &mut coord.settings.storage.reel_crossfade)
-            {
+            if modal_toggle_row(
+                ui,
+                tr(lang, "Fade Transitions", "Chuyển cảnh mờ"),
+                &mut coord.settings.storage.reel_crossfade,
+            ) {
                 let _ = coord.settings.save();
             }
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, Some(Icon::Scissors), "Create Reel").clicked() {
+                    if primary_button(
+                        ui,
+                        Some(Icon::Scissors),
+                        tr(lang, "Create Reel", "Tạo Reel"),
+                    )
+                    .clicked()
+                    {
                         confirm = true;
                     }
                     ui.add_space(6.0);
-                    if secondary_button(ui, None, "Cancel").clicked() {
+                    if secondary_button(ui, None, tr(lang, "Cancel", "Hủy")).clicked() {
                         cancel = true;
                     }
                 });

@@ -1,4 +1,5 @@
 use crate::coordinator::{Coordinator, format_ms};
+use crate::i18n::tr;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, ACCENT_CRIMSON_SOFT, BG_CARD, BG_HOVER, BG_RAISED,
     BG_SIDEBAR, HAIRLINE, PIN_GOLD, PIN_GOLD_SOFT, RADIUS_CARD, RADIUS_CONTROL, SEMANTIC_POS,
@@ -237,13 +238,18 @@ pub fn draw_library_panel(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    let lang = coord.settings.language;
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let count = ms.total_selected();
                     ui.label(
-                        RichText::new(format!("{} selected", count))
-                            .monospace()
-                            .size(12.0)
-                            .color(if count > 0 { TEXT_PRIMARY } else { TEXT_MUTED }),
+                        RichText::new(format!(
+                            "{} {}",
+                            count,
+                            tr(lang, "selected", "đã chọn")
+                        ))
+                        .monospace()
+                        .size(12.0)
+                        .color(if count > 0 { TEXT_PRIMARY } else { TEXT_MUTED }),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let del_enabled = count > 0;
@@ -251,7 +257,9 @@ pub fn draw_library_panel(
                             .add_enabled(
                                 del_enabled,
                                 egui::Button::new(
-                                    RichText::new("Delete").size(12.0).color(Color32::WHITE),
+                                    RichText::new(tr(lang, "Delete", "Xóa"))
+                                        .size(12.0)
+                                        .color(Color32::WHITE),
                                 )
                                 .fill(if del_enabled { ACCENT_CRIMSON } else { BG_CARD }),
                             )
@@ -263,7 +271,9 @@ pub fn draw_library_panel(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("All").size(12.0).color(TEXT_SECONDARY),
+                                    RichText::new(tr(lang, "All", "Tất cả"))
+                                        .size(12.0)
+                                        .color(TEXT_SECONDARY),
                                 )
                                 .fill(BG_CARD),
                             )
@@ -279,7 +289,9 @@ pub fn draw_library_panel(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Cancel").size(12.0).color(TEXT_SECONDARY),
+                                    RichText::new(tr(lang, "Cancel", "Hủy"))
+                                        .size(12.0)
+                                        .color(TEXT_SECONDARY),
                                 )
                                 .fill(Color32::TRANSPARENT),
                             )
@@ -767,12 +779,18 @@ pub fn draw_library_panel(
                     .inner_margin(20.0),
             )
             .show(ui.ctx(), |ui| {
-                ui.label(
-                    RichText::new(
-                        "Choose whether to move selected files to the Windows Recycle Bin or permanently remove them from disk.",
+                let lang = coord.settings.language;
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr(
+                            lang,
+                            "Choose whether to move selected files to the Windows Recycle Bin or permanently remove them from disk.",
+                            "Chọn chuyển các tệp đã chọn vào Thùng rác Windows hoặc xóa vĩnh viễn khỏi ổ đĩa.",
+                        ))
+                        .size(13.0)
+                        .color(TEXT_SECONDARY),
                     )
-                    .size(13.0)
-                    .color(TEXT_SECONDARY),
+                    .wrap(),
                 );
                 ui.add_space(20.0);
                 ui.horizontal(|ui| {
@@ -780,7 +798,9 @@ pub fn draw_library_panel(
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Cancel").size(12.5).color(TEXT_SECONDARY),
+                                RichText::new(tr(lang, "Cancel", "Hủy"))
+                                    .size(12.5)
+                                    .color(TEXT_SECONDARY),
                             )
                             .fill(BG_RAISED),
                         )
@@ -793,7 +813,7 @@ pub fn draw_library_panel(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Delete Permanently")
+                                    RichText::new(tr(lang, "Delete Permanently", "Xóa vĩnh viễn"))
                                         .size(12.5)
                                         .color(Color32::WHITE),
                                 )
@@ -807,7 +827,7 @@ pub fn draw_library_panel(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Recycle Bin")
+                                    RichText::new(tr(lang, "Recycle Bin", "Thùng rác"))
                                         .size(12.5)
                                         .color(TEXT_PRIMARY),
                                 )
