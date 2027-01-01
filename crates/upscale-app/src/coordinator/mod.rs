@@ -999,11 +999,18 @@ impl Coordinator {
             }
         }
 
-        // Lightweight 2.5s scan for non-Valorant games (Ready or Not, CS2, LoL, custom games, etc.)
-        if self.active_match.is_none()
+        // Lightweight scan for non-Valorant games (2.5s when idle, 5.0s while tracking an active game)
+        let should_scan_other_games = self.active_match.is_none()
+            && (!self.is_recording() || self.active_game.is_some());
+        let game_scan_interval = if self.is_recording() {
+            Duration::from_millis(5000)
+        } else {
+            Duration::from_millis(2500)
+        };
+        if should_scan_other_games
             && self
                 .last_game_scan
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(2500))
+                .is_none_or(|t| t.elapsed() >= game_scan_interval)
         {
             self.last_game_scan = Some(Instant::now());
             self.poll_other_games(&mut cmd);
@@ -1102,7 +1109,7 @@ impl Coordinator {
         if self.is_recording() {
             if self
                 .last_hud_update
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(450))
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1000))
             {
                 self.last_hud_update = Some(Instant::now());
                 self.sync_recording_hud_now();

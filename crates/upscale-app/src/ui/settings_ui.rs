@@ -1043,18 +1043,40 @@ fn draw_games_tab(
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if secondary_button(ui, Some(Icon::Refresh), "Scan Open Windows").clicked() {
+            if secondary_button(ui, Some(Icon::Refresh), "+ Add Running Game").clicked() {
+                const IGNORED_EXES: &[&str] = &[
+                    "upscale.exe",
+                    "explorer.exe",
+                    "chrome.exe",
+                    "msedge.exe",
+                    "firefox.exe",
+                    "brave.exe",
+                    "opera.exe",
+                    "discord.exe",
+                    "code.exe",
+                    "windowsterminal.exe",
+                    "powershell.exe",
+                    "cmd.exe",
+                    "taskmgr.exe",
+                    "applicationframehost.exe",
+                ];
+                let existing: Vec<String> = coord
+                    .settings
+                    .game_profiles
+                    .iter()
+                    .flat_map(|p| p.exe_names.iter().map(|s| s.to_ascii_lowercase()))
+                    .collect();
                 state.scanned_windows = list_capturable_windows()
                     .into_iter()
                     .filter(|w| {
-                        !w.exe_name.eq_ignore_ascii_case("upscale.exe")
-                            && !w.exe_name.eq_ignore_ascii_case("explorer.exe")
+                        let lo = w.exe_name.to_ascii_lowercase();
+                        !IGNORED_EXES.contains(&lo.as_str()) && !existing.contains(&lo)
                     })
                     .map(|w| (w.title, w.exe_name))
                     .collect();
             }
             ui.label(
-                RichText::new("Pick any currently running game window to fill in automatically")
+                RichText::new("Scan running games and click any window below to create a profile in 1 click")
                     .size(11.5)
                     .color(TEXT_MUTED),
             );
@@ -1065,7 +1087,7 @@ fn draw_games_tab(
             let mut picked: Option<(String, String)> = None;
             for (title, exe) in &state.scanned_windows {
                 ui.horizontal(|ui| {
-                    let label = format!("{} ({})", title, exe);
+                    let label = format!("+  {} ({})", title, exe);
                     if secondary_button(ui, None, &label).clicked() {
                         picked = Some((title.clone(), exe.clone()));
                     }
@@ -1073,8 +1095,34 @@ fn draw_games_tab(
                 ui.add_space(4.0);
             }
             if let Some((title, exe)) = picked {
-                state.custom_game_name = title;
-                state.custom_game_exe = exe;
+                let id_slug: String = title
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+                    .collect();
+                let id = format!("custom_{}", id_slug.trim_matches('_'));
+                if !coord.settings.game_profiles.iter().any(|p| p.id == id) {
+                    coord.settings.game_profiles.insert(
+                        0,
+                        GameProfile {
+                            id,
+                            name: title.clone(),
+                            exe_names: vec![exe.clone()],
+                            title_keywords: Vec::new(),
+                            auto_record: true,
+                            is_custom: true,
+                            use_global_settings: true,
+                            capture_mode_override: None,
+                            video_override: None,
+                            audio_override: None,
+                            resolution_override: None,
+                            fps_override: None,
+                            auto_stretch_16_9_override: None,
+                        },
+                    );
+                    state.scanned_windows.retain(|(_, e)| !e.eq_ignore_ascii_case(&exe));
+                    coord.banner_message = Some(format!("Added game profile: {}", title));
+                    *changed = true;
+                }
             }
         }
     });
@@ -1648,6 +1696,16 @@ fn draw_video_settings_sections(
                             });
                     },
                 );
+                if video.codec == VideoCodec::X264 {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "Warning: Software x264 uses your CPU and can cause FPS drops in CPU-heavy games like Valorant. Use NVENC H.264/HEVC when available.",
+                        )
+                        .size(11.5)
+                        .color(PIN_GOLD),
+                    );
+                }
                 divider(ui);
                 setting_row(
                     ui,

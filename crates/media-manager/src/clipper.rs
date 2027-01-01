@@ -150,6 +150,9 @@ pub struct ClipExportOptions {
     pub include_discord_audio: bool,
     pub include_desktop_audio: bool,
     pub include_mic_audio: bool,
+    pub game_gain: f32,
+    pub discord_gain: f32,
+    pub desktop_gain: f32,
     pub mic_gain: f32,
     pub vertical_9_16: bool,
     pub vertical_mode: VerticalMode,
@@ -165,6 +168,9 @@ impl Default for ClipExportOptions {
             include_discord_audio: true,
             include_desktop_audio: true,
             include_mic_audio: true,
+            game_gain: 1.0,
+            discord_gain: 1.0,
+            desktop_gain: 1.0,
             mic_gain: 1.0,
             vertical_9_16: false,
             vertical_mode: VerticalMode::BlurBackground,
@@ -319,11 +325,15 @@ fn probe_audio_track_activity(
     };
 
     // Fast path: if all tracks are enabled at 1.0x gain, we use combined track 0:a:0 directly.
+    let gains_unity = (opts.game_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02
+        && (opts.discord_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02
+        && (opts.desktop_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02
+        && (opts.mic_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02;
     let all_selected = opts.include_game_audio
         && opts.include_mic_audio
         && (count < 4 || opts.include_discord_audio)
         && (count < 5 || opts.include_desktop_audio)
-        && (opts.mic_gain.clamp(0.0, 2.0) - 1.0).abs() <= 0.02;
+        && gains_unity;
     if all_selected {
         act.audible[0] = true;
         return act;
@@ -346,16 +356,23 @@ fn resolve_audio_plan(activity: &AudioTrackActivity, opts: ClipExportOptions) ->
     if activity.count == 0 || !any_audio {
         return Vec::new();
     }
-    let gain = opts.mic_gain.clamp(0.0, 2.0);
+    let game_gain = opts.game_gain.clamp(0.0, 2.0);
+    let discord_gain = opts.discord_gain.clamp(0.0, 2.0);
+    let desktop_gain = opts.desktop_gain.clamp(0.0, 2.0);
+    let mic_gain = opts.mic_gain.clamp(0.0, 2.0);
     if activity.count == 1 {
-        return vec![(0, 1.0)];
+        return vec![(0, game_gain)];
     }
 
+    let gains_unity = (game_gain - 1.0).abs() <= 0.02
+        && (discord_gain - 1.0).abs() <= 0.02
+        && (desktop_gain - 1.0).abs() <= 0.02
+        && (mic_gain - 1.0).abs() <= 0.02;
     let all_selected = opts.include_game_audio
         && opts.include_mic_audio
         && (activity.count < 4 || opts.include_discord_audio)
         && (activity.count < 5 || opts.include_desktop_audio)
-        && (gain - 1.0).abs() <= 0.02;
+        && gains_unity;
     if all_selected {
         return vec![(0, 1.0)];
     }
@@ -369,36 +386,36 @@ fn resolve_audio_plan(activity: &AudioTrackActivity, opts: ClipExportOptions) ->
 
     if opts.include_game_audio {
         if activity.audible[1] {
-            push_unique(&mut tracks, activity.count, 1, 1.0);
+            push_unique(&mut tracks, activity.count, 1, game_gain);
         } else if activity.count >= 5 && activity.audible[4] {
             // Recorded in AllDesktop / Display Capture mode: desktop track (4) holds game audio without mic.
             log::info!("Game track 0:a:1 is silent; falling back to Desktop track 0:a:4 for Game Audio");
-            push_unique(&mut tracks, activity.count, 4, 1.0);
+            push_unique(&mut tracks, activity.count, 4, game_gain);
         } else if activity.audible[0] {
             // Legacy recording where individual game track wasn't populated, but combined track has audio.
             log::info!("Game track 0:a:1 is silent; falling back to Combined track 0:a:0 for Game Audio");
-            push_unique(&mut tracks, activity.count, 0, 1.0);
+            push_unique(&mut tracks, activity.count, 0, game_gain);
         } else {
-            push_unique(&mut tracks, activity.count, 1, 1.0);
+            push_unique(&mut tracks, activity.count, 1, game_gain);
         }
     }
     if opts.include_mic_audio && activity.count >= 3 && !tracks.iter().any(|(i, _)| *i == 0) {
         if activity.audible[2] || tracks.is_empty() {
-            push_unique(&mut tracks, activity.count, 2, gain);
+            push_unique(&mut tracks, activity.count, 2, mic_gain);
         }
     }
     if opts.include_discord_audio && activity.count >= 4 && !tracks.iter().any(|(i, _)| *i == 0) {
         if activity.audible[3] || tracks.is_empty() {
-            push_unique(&mut tracks, activity.count, 3, 1.0);
+            push_unique(&mut tracks, activity.count, 3, discord_gain);
         }
     }
     if opts.include_desktop_audio && activity.count >= 5 && !tracks.iter().any(|(i, _)| *i == 0) {
         if activity.audible[4] {
-            push_unique(&mut tracks, activity.count, 4, 1.0);
+            push_unique(&mut tracks, activity.count, 4, desktop_gain);
         } else if !opts.include_game_audio && activity.audible[1] {
-            push_unique(&mut tracks, activity.count, 1, 1.0);
+            push_unique(&mut tracks, activity.count, 1, desktop_gain);
         } else if tracks.is_empty() && activity.audible[0] {
-            push_unique(&mut tracks, activity.count, 0, 1.0);
+            push_unique(&mut tracks, activity.count, 0, desktop_gain);
         }
     }
 

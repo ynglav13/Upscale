@@ -1533,65 +1533,14 @@ fn paint_tab_docked_overlay(
     let body_top = hdr_h + sc(4.0, scale).max(2);
     let rd_row_h = sc(20.0, scale).max(14);
     let rd_row_top = h_i32 - rd_row_h - sc(2.0, scale).max(1);
-    let lanes_bottom = rd_row_top - sc(2.0, scale).max(1);
-    let center_y = body_top + (lanes_bottom - body_top) / 2;
-    let upper_cy = (body_top + center_y) as f32 * 0.5;
-    let lower_cy = (center_y + lanes_bottom) as f32 * 0.5;
-
-    // Left lane labels: WIN / LOSS / RD
-    let label_x = sc(10.0, scale).max(6);
-    let label_bar_w = sc(3.0, scale).max(2);
-    let label_col_w = sc(46.0, scale).max(32);
-    canvas.fill_rect(
-        label_x,
-        body_top + 2,
-        label_x + label_bar_w,
-        center_y - 2,
-        TEAL,
-        230,
-    );
-    canvas.draw_text(
-        label_x + label_bar_w + 4,
-        body_top,
-        label_col_w,
-        center_y,
-        fonts.tiny,
-        "WIN",
-        TEAL,
-        DT_LEFT,
-    );
-    canvas.fill_rect(
-        label_x,
-        center_y + 2,
-        label_x + label_bar_w,
-        lanes_bottom - 2,
-        CRIMSON,
-        230,
-    );
-    canvas.draw_text(
-        label_x + label_bar_w + 4,
-        center_y,
-        label_col_w,
-        lanes_bottom,
-        fonts.tiny,
-        "LOSS",
-        CRIMSON,
-        DT_LEFT,
-    );
-    canvas.draw_text(
-        label_x + 2,
-        rd_row_top,
-        label_col_w,
-        h_i32 - 2,
-        fonts.tiny,
-        "RD",
-        (114, 124, 146),
-        DT_LEFT,
-    );
+    let bar_h = sc(3.0, scale).max(2);
+    let bar_y = rd_row_top - bar_h - sc(4.0, scale).max(2);
+    let icon_area_h = (bar_y - body_top).max(18);
+    let icon_cy = body_top as f32 + icon_area_h as f32 * 0.52;
 
     // Build dynamic timeline slots:
-    //   Regulation: R1..12 | HALF (↻) | R13..24 | OT placeholder
-    //   Overtime:   R1..12 | HALF (↻) | R13..24 | OT (↻ / +N) | R25..max_round (last 8 visible)
+    //   Regulation: R1..12 | HALF (⇄) | R13..24 | OT placeholder
+    //   Overtime:   R1..12 | HALF (⇄) | R13..24 | OT (⇄ / +N) | R25..max_round (last 8 visible)
     #[derive(Clone, Copy)]
     enum SlotKind {
         Round(u32),
@@ -1624,22 +1573,12 @@ fn paint_tab_docked_overlay(
         slots.push(SlotKind::OtPlaceholder);
     }
 
-    let timeline_x0 = label_col_w + sc(4.0, scale).max(2);
-    let timeline_x1 = w_i32 - sc(12.0, scale).max(6);
+    let timeline_x0 = sc(14.0, scale).max(8);
+    let timeline_x1 = w_i32 - sc(14.0, scale).max(8);
     let avail_timeline_w = (timeline_x1 - timeline_x0).max(100) as f32;
     let slot_count = slots.len() as f32;
     let slot_w = avail_timeline_w / slot_count;
-    let icon_scale = (slot_w / 34.0).clamp(0.46, 1.35);
-
-    // Horizontal center divider line splitting WIN (top) & LOSS (bottom)
-    canvas.fill_rect(
-        timeline_x0,
-        center_y,
-        timeline_x1,
-        center_y + 1,
-        (255, 255, 255),
-        36,
-    );
+    let icon_scale = (slot_w / 30.0).clamp(0.50, 1.35);
 
     let num_font = if slot_w < 24.0 {
         fonts.tiny
@@ -1651,32 +1590,14 @@ fn paint_tab_docked_overlay(
         let sx0 = (timeline_x0 as f32 + idx as f32 * slot_w).round() as i32;
         let sx1 = (timeline_x0 as f32 + (idx + 1) as f32 * slot_w).round() as i32;
         let cx = (sx0 + sx1) as f32 * 0.5;
-        let pad_slot = if slot_w >= 26.0 { 3 } else { 1 };
+        let pad_slot = if slot_w >= 26.0 { 3 } else { 2 };
 
         match kind {
             SlotKind::HalfDivider => {
-                let mid = (sx0 + sx1) / 2;
-                let gap = (8.0 * icon_scale).round() as i32;
-                canvas.fill_rect(mid, body_top, mid + 1, center_y - gap, (255, 255, 255), 26);
-                canvas.fill_rect(mid, center_y + gap, mid + 1, lanes_bottom, (255, 255, 255), 26);
-                canvas.draw_swap_icon(cx, center_y as f32, icon_scale, (164, 176, 200));
-                canvas.draw_text(
-                    sx0,
-                    rd_row_top,
-                    sx1,
-                    h_i32 - 2,
-                    fonts.tiny,
-                    if slot_w < 24.0 { "H" } else { "HALF" },
-                    (118, 128, 150),
-                    DT_CENTER,
-                );
+                canvas.draw_swap_icon(cx, bar_y as f32, icon_scale * 0.95, (182, 194, 218));
             }
             SlotKind::OtDivider { skipped } => {
-                let mid = (sx0 + sx1) / 2;
-                let gap = (8.0 * icon_scale).round() as i32;
-                canvas.fill_rect(mid, body_top, mid + 1, center_y - gap, GOLD, 44);
-                canvas.fill_rect(mid, center_y + gap, mid + 1, lanes_bottom, GOLD, 44);
-                canvas.draw_swap_icon(cx, center_y as f32, icon_scale, GOLD);
+                canvas.draw_swap_icon(cx, bar_y as f32, icon_scale * 0.95, GOLD);
                 let ot_lbl = if skipped > 0 {
                     format!("+{}", skipped)
                 } else {
@@ -1694,7 +1615,14 @@ fn paint_tab_docked_overlay(
                 );
             }
             SlotKind::OtPlaceholder => {
-                canvas.fill_circle(cx, center_y as f32 + 0.5, (1.4 * icon_scale).max(1.0), (78, 86, 104));
+                canvas.fill_rect(
+                    sx0 + pad_slot,
+                    bar_y,
+                    sx1 - pad_slot,
+                    bar_y + bar_h,
+                    (78, 86, 104),
+                    110,
+                );
                 canvas.draw_text(
                     sx0,
                     rd_row_top,
@@ -1702,86 +1630,73 @@ fn paint_tab_docked_overlay(
                     h_i32 - 2,
                     fonts.tiny,
                     "OT",
-                    (92, 102, 124),
+                    (96, 106, 128),
                     DT_CENTER,
                 );
             }
             SlotKind::Round(round_num) => {
-                // In Overtime, draw a subtle tick every odd OT round boundary so side-swaps pop visually.
-                if round_num >= 27 && (round_num - 25) % 2 == 0 {
-                    canvas.fill_rect(sx0, body_top + 4, sx0 + 1, lanes_bottom - 4, (245, 192, 74), 22);
-                }
-
                 let outcome = snap.round_history.iter().find(|r| r.round_num == round_num);
                 let is_current = round_num == current_round;
 
                 if let Some(o) = outcome {
-                    if o.ally_won {
-                        canvas.fill_rect(
-                            sx0 + pad_slot,
-                            body_top + 1,
-                            sx1 - pad_slot,
-                            center_y - 1,
-                            TEAL,
-                            28,
-                        );
-                        canvas.fill_rect(
-                            sx0 + pad_slot,
-                            center_y - 2,
-                            sx1 - pad_slot,
-                            center_y,
-                            TEAL,
-                            220,
-                        );
-                        canvas.draw_round_icon(cx, upper_cy, icon_scale, o, TEAL);
-                    } else {
-                        canvas.fill_rect(
-                            sx0 + pad_slot,
-                            center_y + 2,
-                            sx1 - pad_slot,
-                            lanes_bottom - 1,
-                            CRIMSON,
-                            28,
-                        );
-                        canvas.fill_rect(
-                            sx0 + pad_slot,
-                            center_y + 1,
-                            sx1 - pad_slot,
-                            center_y + 3,
-                            CRIMSON,
-                            220,
-                        );
-                        canvas.draw_round_icon(cx, lower_cy, icon_scale, o, CRIMSON);
+                    let col = if o.ally_won { TEAL } else { CRIMSON };
+                    // Layered vertical glow beam rising from baseline (Valorant Tracker HUD style)
+                    let bands = 5;
+                    let beam_h = (bar_y - body_top).max(10);
+                    for b in 0..bands {
+                        let y0 = body_top + (beam_h * b) / bands;
+                        let y1 = body_top + (beam_h * (b + 1)) / bands;
+                        let alpha = if o.ally_won {
+                            (6 + b * 9) as u8
+                        } else {
+                            (4 + b * 7) as u8
+                        };
+                        canvas.fill_rect(sx0 + pad_slot, y0, sx1 - pad_slot, y1, col, alpha);
                     }
+                    // Crisp horizontal win/loss baseline bar above round number
+                    canvas.fill_rect(
+                        sx0 + pad_slot,
+                        bar_y,
+                        sx1 - pad_slot,
+                        bar_y + bar_h,
+                        col,
+                        235,
+                    );
+                    // Crisp round outcome icon centered in the column
+                    let icon_col = if o.ally_won { (236, 246, 242) } else { CRIMSON };
+                    canvas.draw_round_icon(cx, icon_cy, icon_scale, o, icon_col);
                 } else if is_current {
                     canvas.fill_rect(
                         sx0 + pad_slot,
-                        body_top + 1,
+                        body_top + 2,
                         sx1 - pad_slot,
-                        lanes_bottom - 1,
+                        bar_y,
                         GOLD,
-                        20,
+                        18,
                     );
-                    canvas.fill_circle(cx, center_y as f32 + 0.5, (2.8 * icon_scale).max(1.8), GOLD);
+                    canvas.fill_rect(
+                        sx0 + pad_slot,
+                        bar_y,
+                        sx1 - pad_slot,
+                        bar_y + bar_h,
+                        GOLD,
+                        220,
+                    );
+                    canvas.fill_circle(cx, icon_cy, (3.2 * icon_scale).max(2.0), GOLD);
                 } else {
-                    canvas.fill_circle(
-                        cx,
-                        center_y as f32 + 0.5,
-                        (1.4 * icon_scale).max(1.0),
-                        (78, 86, 104),
+                    // Unplayed round dashed baseline segment
+                    canvas.fill_rect(
+                        sx0 + pad_slot,
+                        bar_y,
+                        sx1 - pad_slot,
+                        bar_y + bar_h,
+                        (74, 82, 98),
+                        115,
                     );
                 }
 
                 let lbl = round_num.to_string();
                 if is_current {
-                    canvas.fill_rect(
-                        sx0 + pad_slot,
-                        rd_row_top + 1,
-                        sx1 - pad_slot,
-                        h_i32 - 3,
-                        GOLD,
-                        46,
-                    );
                     canvas.draw_text(
                         sx0,
                         rd_row_top,
@@ -1796,9 +1711,9 @@ fn paint_tab_docked_overlay(
                     let num_col = if round_num >= 25 && outcome.is_some() {
                         (245, 210, 120)
                     } else if outcome.is_some() {
-                        (206, 214, 230)
+                        (214, 222, 236)
                     } else {
-                        (92, 102, 124)
+                        (104, 114, 134)
                     };
                     canvas.draw_text(
                         sx0,
@@ -1849,76 +1764,77 @@ fn paint_full_overlay(
     let header_h = sc(54.0, scale);
     let footer_h = sc(30.0, scale);
 
-    // Header bar background
-    canvas.fill_rect(2, 2, w_i32 - 2, header_h, (19, 22, 32), 230);
-    canvas.fill_rect(2, header_h, w_i32 - 2, header_h + 1, (255, 255, 255), 24);
+    // Sleek dark obsidian header bar (Valorant Tracker HUD style)
+    canvas.fill_rect(2, 2, w_i32 - 2, header_h, (15, 18, 26), 242);
+    canvas.fill_rect(2, header_h, w_i32 - 2, header_h + 1, (255, 255, 255), 22);
 
-    // Phase pill
-    let (pill_rgb, pill_text_rgb) = match snap.phase {
-        LiveMatchPhase::Pregame => ((245, 183, 66), (14, 16, 22)),
-        LiveMatchPhase::InGame => ((255, 70, 85), (255, 255, 255)),
-    };
-    canvas.fill_rect(
-        sc(18.0, scale),
-        sc(15.0, scale),
-        sc(134.0, scale),
-        sc(39.0, scale),
-        pill_rgb,
-        240,
-    );
+    // Left: Crimson brand square badge + UPSCALE TRACKER
+    let badge_s = sc(24.0, scale).max(16);
+    let badge_x = sc(16.0, scale);
+    let badge_y = (header_h - badge_s) / 2;
+    canvas.fill_rect(badge_x, badge_y, badge_x + badge_s, badge_y + badge_s, (229, 72, 77), 245);
     canvas.draw_text(
-        sc(18.0, scale),
-        sc(15.0, scale),
-        sc(134.0, scale),
-        sc(39.0, scale),
+        badge_x,
+        badge_y,
+        badge_x + badge_s,
+        badge_y + badge_s,
         fonts.col_hdr,
-        snap.phase.label(),
-        pill_text_rgb,
+        "U",
+        (255, 255, 255),
         DT_CENTER,
     );
+    canvas.draw_text(
+        badge_x + badge_s + sc(10.0, scale),
+        sc(12.0, scale),
+        sc(270.0, scale),
+        sc(42.0, scale),
+        fonts.section,
+        "UPSCALE TRACKER",
+        (240, 243, 250),
+        DT_LEFT,
+    );
 
-    // Map + Queue title (+ Score when InGame)
-    let title = if snap.phase == LiveMatchPhase::InGame {
+    // Center: Mode & Map status pill
+    let mode_title = if snap.phase == LiveMatchPhase::InGame {
         format!(
             "{}  ·  {}  ({} : {})",
-            snap.map_name.to_uppercase(),
             snap.queue_mode,
+            snap.map_name.to_uppercase(),
             snap.ally_score,
             snap.enemy_score
         )
     } else {
-        format!("{}  ·  {}", snap.map_name.to_uppercase(), snap.queue_mode)
+        format!("{}  ·  {}", snap.queue_mode, snap.map_name.to_uppercase())
     };
+    let (pill_rgb, pill_fg) = if snap.mmr_loaded {
+        ((43, 217, 138), (225, 250, 238))
+    } else {
+        ((245, 183, 66), (255, 234, 178))
+    };
+    let pill_x0 = sc(290.0, scale);
+    let pill_x1 = sc(680.0, scale);
+    canvas.fill_rect(pill_x0, sc(13.0, scale), pill_x1, sc(41.0, scale), pill_rgb, 34);
     canvas.draw_text(
-        sc(148.0, scale),
-        sc(12.0, scale),
-        sc(620.0, scale),
-        sc(42.0, scale),
-        fonts.title,
-        &title,
-        (244, 246, 252),
-        DT_LEFT,
+        pill_x0,
+        sc(13.0, scale),
+        pill_x1,
+        sc(41.0, scale),
+        fonts.section,
+        if snap.mmr_loaded { &mode_title } else { "SYNCING LOBBY RANKS..." },
+        pill_fg,
+        DT_CENTER,
     );
 
-    // Right side status / branding
-    let status_lbl = if snap.mmr_loaded {
-        "UPSCALE TRACKER"
-    } else {
-        "LOADING RANKS..."
-    };
-    let status_rgb = if snap.mmr_loaded {
-        (160, 168, 186)
-    } else {
-        (245, 183, 66)
-    };
+    // Right side hotkey toggle hint
+    let key_hint = format!("SHOW / HIDE  {}", hotkey_label.to_uppercase());
     canvas.draw_text(
-        sc(630.0, scale),
+        sc(690.0, scale),
         sc(12.0, scale),
         w_i32 - sc(18.0, scale),
         sc(42.0, scale),
-        fonts.section,
-        status_lbl,
-        status_rgb,
+        fonts.col_hdr,
+        &key_hint,
+        (164, 174, 194),
         DT_RIGHT,
     );
 
