@@ -157,10 +157,11 @@ fn apply_encoder_settings(
             "profile",
             if is_hevc || is_av1 { "main" } else { "high" },
         );
-        // Disable lookahead and B-frames so PTS == DTS monotonically:
-        // prevents CUDA contention, negative DTS offsets, trailing B-frame drops on stop,
-        // MKV->MP4 remux timestamp corruption, and Media Foundation seek/decode glitches.
+        // Disable lookahead, psycho_aq, and B-frames so NVENC runs strictly on dedicated
+        // encode silicon without competing for CUDA cores during heavy gameplay (e.g. Valorant),
+        // and keeps PTS == DTS monotonically for clean seeking/remuxing.
         set_bool_if_present(schema, settings, "lookahead", false);
+        set_bool_if_present(schema, settings, "psycho_aq", false);
         set_int_if_present(schema, settings, "bf", 0);
         set_int_if_present(schema, settings, "bframe_ref_mode", 0);
         // Emit SPS/PPS/VPS headers before every IDR keyframe so seeking/remuxing never smears frames.

@@ -691,16 +691,16 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
 
             for (title, detail) in [
                 (
-                    "Start with Windows (Minimized to Tray) & Diagnostics",
-                    "Toggle silent tray startup in Settings -> Auto Capture, check for updates manually, open logs (with upscale.prev.log), or re-open Quick Setup anytime.",
+                    "Zero-Stutter FPS Optimizations",
+                    "Disabled NVENC Psycho Visual Tuning (no CUDA contention in Valorant), 1Hz Recording HUD cadence, throttled background scans, and x264 CPU warning.",
                 ),
                 (
-                    "Persistent YouTube VOD History",
-                    "Every finished YouTube Live session is saved under Settings -> YouTube Live with one-click Copy Link and Open on YouTube.",
+                    "Per-Track Audio Mixer & 1-Click Copy Chapters",
+                    "Balance Game, Discord, Desktop, and Mic volume independently when exporting clips, and copy YouTube Chapters in 1 click without Google sign-in.",
                 ),
                 (
-                    "Fluid Native UI Animations",
-                    "Sliding Library filter pill, animated Settings sidebar accent, smooth modal & banner fade-ins, and 3x lower idle CPU wakeups.",
+                    "Valorant Tracker HUD Redesign & + Add Running Game",
+                    "Sleek full-width Hold-TAB round timeline with vertical win/loss glow beams, upgraded Agent Select header, and 1-click running game profile creation.",
                 ),
             ] {
                 egui::Frame::NONE

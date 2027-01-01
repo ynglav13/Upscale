@@ -85,6 +85,9 @@ pub struct TimelineState {
     pub export_discord_audio: bool,
     pub export_desktop_audio: bool,
     pub export_mic_audio: bool,
+    pub export_game_gain: f32,
+    pub export_discord_gain: f32,
+    pub export_desktop_gain: f32,
     pub export_mic_gain: f32,
     pub export_vertical_9_16: bool,
     pub export_vertical_mode: media_manager::VerticalMode,
@@ -126,6 +129,9 @@ impl Default for TimelineState {
             export_discord_audio: true,
             export_desktop_audio: true,
             export_mic_audio: true,
+            export_game_gain: 1.0,
+            export_discord_gain: 1.0,
+            export_desktop_gain: 1.0,
             export_mic_gain: 1.0,
             export_vertical_9_16: false,
             export_vertical_mode: media_manager::VerticalMode::BlurBackground,
@@ -774,6 +780,46 @@ fn draw_media_header(
                     Err(e) => {
                         coord.banner_message = Some(format!("Copy failed: {}", e));
                     }
+                }
+            }
+
+            if matches!(sel, SelectedMedia::Match(_)) {
+                let chapter_count = highlights
+                    .iter()
+                    .filter(|e| e.kind != HighlightKind::RoundStart)
+                    .count();
+                if chapter_count > 0
+                    && secondary_button(ui, Some(Icon::BookmarkPin), "Chapters")
+                        .on_hover_text("Copy YouTube Chapters timestamps to paste into video description")
+                        .clicked()
+                {
+                    let mut lines = vec!["00:00 Match Start".to_string()];
+                    let mut last_sec: i64 = 0;
+                    let mut sorted: Vec<&HighlightEventRecord> = highlights
+                        .iter()
+                        .filter(|e| e.kind != HighlightKind::RoundStart)
+                        .collect();
+                    sorted.sort_by_key(|e| e.video_offset_ms);
+                    for ev in sorted {
+                        let sec = (ev.video_offset_ms / 1000).max(0);
+                        if sec < last_sec + 10 {
+                            continue;
+                        }
+                        last_sec = sec;
+                        let ts = if sec >= 3600 {
+                            format!("{:02}:{:02}:{:02}", sec / 3600, (sec % 3600) / 60, sec % 60)
+                        } else {
+                            format!("{:02}:{:02}", sec / 60, sec % 60)
+                        };
+                        let label = ev.title.replace(['\r', '\n'], " ");
+                        lines.push(format!("{} {}", ts, label.trim()));
+                    }
+                    let count = lines.len();
+                    ui.ctx().copy_text(lines.join("\n"));
+                    coord.banner_message = Some(format!(
+                        "Copied {} YouTube Chapters — paste into YouTube video description",
+                        count
+                    ));
                 }
             }
 
@@ -2011,6 +2057,9 @@ fn draw_transport_and_export_bar(
                             include_discord_audio: tl.export_discord_audio,
                             include_desktop_audio: tl.export_desktop_audio,
                             include_mic_audio: tl.export_mic_audio,
+                            game_gain: tl.export_game_gain,
+                            discord_gain: tl.export_discord_gain,
+                            desktop_gain: tl.export_desktop_gain,
                             mic_gain: tl.export_mic_gain,
                             vertical_9_16: tl.export_vertical_9_16,
                             vertical_mode: tl.export_vertical_mode,
@@ -2141,6 +2190,19 @@ fn draw_transport_and_export_bar(
                             {
                                 tl.export_game_audio = !tl.export_game_audio;
                             }
+                            if tl.export_game_audio {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().slider_width = 48.0;
+                                    ui.add(
+                                        egui::Slider::new(&mut tl.export_game_gain, 0.2..=1.5)
+                                            .show_value(false),
+                                    )
+                                    .on_hover_text(format!(
+                                        "Game Volume {:.0}%",
+                                        tl.export_game_gain * 100.0
+                                    ));
+                                });
+                            }
                             if icon_toggle_button(
                                 ui,
                                 Icon::VolumeOn,
@@ -2152,6 +2214,19 @@ fn draw_transport_and_export_bar(
                             {
                                 tl.export_discord_audio = !tl.export_discord_audio;
                             }
+                            if tl.export_discord_audio {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().slider_width = 48.0;
+                                    ui.add(
+                                        egui::Slider::new(&mut tl.export_discord_gain, 0.2..=1.5)
+                                            .show_value(false),
+                                    )
+                                    .on_hover_text(format!(
+                                        "Discord Volume {:.0}%",
+                                        tl.export_discord_gain * 100.0
+                                    ));
+                                });
+                            }
                             if icon_toggle_button(
                                 ui,
                                 Icon::Monitor,
@@ -2162,6 +2237,19 @@ fn draw_transport_and_export_bar(
                             .clicked()
                             {
                                 tl.export_desktop_audio = !tl.export_desktop_audio;
+                            }
+                            if tl.export_desktop_audio {
+                                ui.scope(|ui| {
+                                    ui.spacing_mut().slider_width = 48.0;
+                                    ui.add(
+                                        egui::Slider::new(&mut tl.export_desktop_gain, 0.2..=1.5)
+                                            .show_value(false),
+                                    )
+                                    .on_hover_text(format!(
+                                        "Desktop Volume {:.0}%",
+                                        tl.export_desktop_gain * 100.0
+                                    ));
+                                });
                             }
                             if icon_toggle_button(
                                 ui,
@@ -2175,15 +2263,14 @@ fn draw_transport_and_export_bar(
                                 tl.export_mic_audio = !tl.export_mic_audio;
                             }
                             if tl.export_mic_audio {
-                                ui.add_space(2.0);
                                 ui.scope(|ui| {
-                                    ui.spacing_mut().slider_width = 58.0;
+                                    ui.spacing_mut().slider_width = 52.0;
                                     ui.add(
                                         egui::Slider::new(&mut tl.export_mic_gain, 0.2..=2.0)
                                             .show_value(false),
                                     )
                                     .on_hover_text(format!(
-                                        "Mic Gain {:.0}%",
+                                        "Mic Volume {:.0}%",
                                         tl.export_mic_gain * 100.0
                                     ));
                                 });
@@ -2828,6 +2915,9 @@ fn draw_highlight_confirm_modal(
             include_discord_audio: tl.export_discord_audio,
             include_desktop_audio: tl.export_desktop_audio,
             include_mic_audio: tl.export_mic_audio,
+            game_gain: tl.export_game_gain,
+            discord_gain: tl.export_discord_gain,
+            desktop_gain: tl.export_desktop_gain,
             mic_gain: tl.export_mic_gain,
             vertical_9_16: tl.export_vertical_9_16,
             vertical_mode: tl.export_vertical_mode,
