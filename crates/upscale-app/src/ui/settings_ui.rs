@@ -1,4 +1,5 @@
-use crate::coordinator::{Coordinator, open_in_explorer};
+use crate::coordinator::{Coordinator, open_in_explorer, pick_folder_dialog};
+use crate::i18n::tr;
 use crate::mic_test::MicTester;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_PAGE, BG_RAISED, BG_SIDEBAR,
@@ -12,8 +13,8 @@ use crate::ui::widgets::{
     toggle_switch,
 };
 use app_config::{
-    AudioCaptureMode, AudioSettings, CaptureMode, GameProfile, MicFilterMode, QualityPreset,
-    RateControlMode, ResolutionOption, VideoCodec, VideoSettings,
+    AppLanguage, AudioCaptureMode, AudioSettings, CaptureMode, GameProfile, MicFilterMode,
+    QualityPreset, RateControlMode, ResolutionOption, VideoCodec, VideoSettings,
 };
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 use recorder_core::{SystemCapabilities, list_capturable_windows};
@@ -43,7 +44,6 @@ pub struct SettingsUiState {
     pub scanned_windows: Vec<(String, String)>,
     pub expanded_game_id: Option<String>,
     pub profile_sub_tab: ProfileSubTab,
-    pub show_all_games: bool,
     pub mic_tester: MicTester,
 }
 
@@ -57,7 +57,6 @@ impl Default for SettingsUiState {
             scanned_windows: Vec::new(),
             expanded_game_id: None,
             profile_sub_tab: ProfileSubTab::Video,
-            show_all_games: false,
             mic_tester: MicTester::new(),
         }
     }
@@ -90,24 +89,61 @@ pub fn draw_settings_panel(
                 .inner_margin(16.0),
         )
         .show(ui, |ui| {
+            let lang = coord.settings.language;
             ui.label(
-                RichText::new("Settings")
+                RichText::new(tr(lang, "Settings", "Cài đặt"))
                     .font(font_semibold(16.0))
                     .color(TEXT_PRIMARY),
             );
             ui.add_space(12.0);
 
-            settings_nav_item(ui, &mut state.tab, SettingsTab::AutoCapture, Icon::Crosshair, "Auto Capture");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::AutoCapture,
+                Icon::Crosshair,
+                tr(lang, "Auto Capture", "Tự động quay"),
+            );
             ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::Games, Icon::Library, "Games");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::Games,
+                Icon::Library,
+                tr(lang, "Games", "Danh sách game"),
+            );
             ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::VideoQuality, Icon::Monitor, "Video & NVENC");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::VideoQuality,
+                Icon::Monitor,
+                "Video & NVENC",
+            );
             ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::Audio, Icon::Mic, "Audio Tracks");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::Audio,
+                Icon::Mic,
+                tr(lang, "Audio Tracks", "Âm thanh & Mic"),
+            );
             ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::YouTubeLive, Icon::Radar, "YouTube Live");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::YouTubeLive,
+                Icon::Radar,
+                "YouTube Live",
+            );
             ui.add_space(4.0);
-            settings_nav_item(ui, &mut state.tab, SettingsTab::StorageAndKeys, Icon::HardDrive, "Storage & Hotkeys");
+            settings_nav_item(
+                ui,
+                &mut state.tab,
+                SettingsTab::StorageAndKeys,
+                Icon::HardDrive,
+                tr(lang, "Storage & Hotkeys", "Lưu trữ & Phím tắt"),
+            );
         });
 
     egui::CentralPanel::default()
@@ -256,7 +292,28 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
         );
     });
 
-    section_card(ui, "System & Diagnostics", |ui| {
+    let lang = coord.settings.language;
+    section_card(ui, tr(lang, "System & Diagnostics", "Hệ thống & Chẩn đoán"), |ui| {
+        setting_row(
+            ui,
+            tr(lang, "Language", "Ngôn ngữ"),
+            tr(
+                lang,
+                "Switch display language across Upscale",
+                "Chuyển đổi ngôn ngữ hiển thị toàn bộ ứng dụng",
+            ),
+            |ui| {
+                for l in [AppLanguage::En, AppLanguage::Vi] {
+                    if ui
+                        .selectable_value(&mut coord.settings.language, l, l.label())
+                        .changed()
+                    {
+                        *changed = true;
+                    }
+                }
+            },
+        );
+        divider(ui);
         let startup_cache_id = egui::Id::unique("settings_win_startup_cached");
         let mut startup_on = ui
             .ctx()
@@ -817,18 +874,13 @@ fn draw_games_tab(
         let global_audio = coord.settings.audio.clone();
         let installed = detected_installed_games();
 
-        // Only show installed & custom games by default (unless user expands all supported games)
+        // Only show installed & custom games
         let mut ordered_indices: Vec<usize> = (0..coord.settings.game_profiles.len())
             .filter(|&i| {
                 let p = &coord.settings.game_profiles[i];
-                state.show_all_games || p.is_custom || installed.contains(&p.id)
+                p.is_custom || installed.contains(&p.id)
             })
             .collect();
-        let hidden_count = coord
-            .settings
-            .game_profiles
-            .len()
-            .saturating_sub(ordered_indices.len());
         ordered_indices.sort_by_key(|&i| {
             let p = &coord.settings.game_profiles[i];
             if p.is_custom {
@@ -840,11 +892,16 @@ fn draw_games_tab(
             }
         });
 
+        let lang = coord.settings.language;
         if ordered_indices.is_empty() {
             ui.label(
-                RichText::new("No installed games detected yet. Add a custom game below or expand all supported games.")
-                    .size(12.5)
-                    .color(TEXT_MUTED),
+                RichText::new(tr(
+                    lang,
+                    "No installed games detected yet. Add a custom game below.",
+                    "Chưa phát hiện game nào đã cài. Bạn có thể thêm game thủ công bên dưới.",
+                ))
+                .size(12.5)
+                .color(TEXT_MUTED),
             );
         }
 
@@ -854,7 +911,6 @@ fn draw_games_tab(
                 divider(ui);
             }
             let profile = &mut coord.settings.game_profiles[idx];
-            let is_installed = installed.contains(&profile.id);
 
             // Live effective summary (always reflects current Global settings immediately when use_global_settings=true)
             let eff_capture = if profile.use_global_settings {
@@ -917,22 +973,15 @@ fn draw_games_tab(
                                     .font(font_semibold(13.5))
                                     .color(TEXT_PRIMARY),
                             );
-                            if is_installed {
-                                ui.label(
-                                    RichText::new("Installed")
-                                        .size(11.0)
-                                        .color(SEMANTIC_POS),
-                                );
-                            }
                             if profile.has_custom_profile() {
                                 ui.label(
-                                    RichText::new("Custom")
+                                    RichText::new(tr(lang, "Custom", "Tùy chỉnh"))
                                         .size(11.0)
                                         .color(PIN_GOLD),
                                 );
                             } else {
                                 ui.label(
-                                    RichText::new("Global")
+                                    RichText::new(tr(lang, "Global", "Mặc định"))
                                         .size(11.0)
                                         .color(TEXT_MUTED),
                                 );
@@ -951,14 +1000,25 @@ fn draw_games_tab(
                             *changed = true;
                         }
                         ui.add_space(10.0);
-                        if secondary_button(ui, Some(Icon::Sliders), "Configure").clicked() {
+                        if secondary_button(
+                            ui,
+                            Some(Icon::Sliders),
+                            tr(lang, "Configure", "Thiết lập"),
+                        )
+                        .clicked()
+                        {
                             state.expanded_game_id = Some(profile.id.clone());
                             state.profile_sub_tab = ProfileSubTab::Video;
                         }
                         if profile.is_custom {
                             ui.add_space(8.0);
-                            if icon_square_button(ui, Icon::Trash, SIGNAL_REC, "Remove custom game")
-                                .clicked()
+                            if icon_square_button(
+                                ui,
+                                Icon::Trash,
+                                SIGNAL_REC,
+                                tr(lang, "Remove custom game", "Xóa game tùy chỉnh"),
+                            )
+                            .clicked()
                             {
                                 remove_idx = Some(idx);
                             }
@@ -970,17 +1030,6 @@ fn draw_games_tab(
         if let Some(idx) = remove_idx {
             coord.settings.game_profiles.remove(idx);
             *changed = true;
-        }
-        if hidden_count > 0 || state.show_all_games {
-            divider(ui);
-            let toggle_txt = if state.show_all_games {
-                "Show installed games only".to_string()
-            } else {
-                format!("Show all supported games ({} more)", hidden_count)
-            };
-            if secondary_button(ui, None, &toggle_txt).clicked() {
-                state.show_all_games = !state.show_all_games;
-            }
         }
     });
 
@@ -2064,7 +2113,9 @@ fn draw_storage_and_keys_tab(
         ui.painter().rect_filled(fill_rect, 3.0, fill_col);
 
         ui.add_space(12.0);
+        let lang = coord.settings.language;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let mut dir_str = coord
                 .settings
                 .storage
@@ -2072,13 +2123,31 @@ fn draw_storage_and_keys_tab(
                 .to_string_lossy()
                 .to_string();
             if ui
-                .add(egui::TextEdit::singleline(&mut dir_str).desired_width(420.0))
+                .add(egui::TextEdit::singleline(&mut dir_str).desired_width(340.0))
                 .changed()
             {
                 coord.settings.storage.recordings_dir = dir_str.into();
                 *changed = true;
             }
-            if secondary_button(ui, Some(Icon::Folder), "Open Folder").clicked() {
+            if secondary_button(
+                ui,
+                Some(Icon::Folder),
+                tr(lang, "Select Folder", "Chọn thư mục"),
+            )
+            .clicked()
+            {
+                if let Some(chosen) = pick_folder_dialog(&coord.settings.storage.recordings_dir) {
+                    coord.settings.storage.recordings_dir = chosen;
+                    *changed = true;
+                }
+            }
+            if secondary_button(
+                ui,
+                None,
+                tr(lang, "Open Folder", "Mở thư mục"),
+            )
+            .clicked()
+            {
                 let _ = std::fs::create_dir_all(&coord.settings.storage.recordings_dir);
                 open_in_explorer(&coord.settings.storage.recordings_dir);
             }

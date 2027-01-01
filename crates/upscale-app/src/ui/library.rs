@@ -67,7 +67,8 @@ pub fn draw_library_panel(
         .data(|d| d.get_temp::<LibraryMultiSelect>(ms_id))
         .unwrap_or_default();
 
-    draw_segmented_filter(ui, filter);
+    let lang = coord.settings.language;
+    draw_segmented_filter(ui, filter, lang);
     ui.add_space(8.0);
 
     // Search box + compact multi-select toggle aligned on an exact 34px row
@@ -81,7 +82,7 @@ pub fn draw_library_panel(
                 vec2(search_w, 34.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    draw_search_box(ui, search);
+                    draw_search_box(ui, search, lang);
                 },
             );
             let (sel_rect, sel_resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
@@ -448,6 +449,15 @@ pub fn draw_library_panel(
                                     if s_resp.clicked() {
                                         star_clicked = true;
                                     }
+                                    if reel_match_ids.contains(&m.id) {
+                                        status_pill(
+                                            ui,
+                                            Some(SEMANTIC_POS),
+                                            SEMANTIC_POS_SOFT,
+                                            SEMANTIC_POS,
+                                            "Reel",
+                                        );
+                                    }
                                 });
                             });
 
@@ -487,7 +497,7 @@ pub fn draw_library_panel(
                                 );
                             });
 
-                            // Row 3: Timestamp + Score / Status / Reel / Plays badges
+                            // Row 3: Timestamp + Score / Status / Plays badges
                             ui.add_space(3.0);
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -517,15 +527,6 @@ pub fn draw_library_panel(
                                             "Syncing…"
                                         };
                                         status_pill(ui, None, PIN_GOLD_SOFT, PIN_GOLD, label);
-                                    }
-                                    if reel_match_ids.contains(&m.id) {
-                                        status_pill(
-                                            ui,
-                                            Some(SEMANTIC_POS),
-                                            SEMANTIC_POS_SOFT,
-                                            SEMANTIC_POS,
-                                            "Reel",
-                                        );
                                     }
                                     if ace_count > 0 {
                                         status_pill(
@@ -875,7 +876,7 @@ fn draw_checkbox(ui: &mut Ui, checked: bool) {
     }
 }
 
-fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
+fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter, lang: app_config::AppLanguage) {
     egui::Frame::NONE
         .fill(BG_CARD)
         .stroke(Stroke::new(1.0, HAIRLINE))
@@ -884,9 +885,9 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let items = [
-                (LibraryFilter::Matches, "Matches"),
-                (LibraryFilter::Clips, "Clips"),
-                (LibraryFilter::Starred, "Favorites"),
+                (LibraryFilter::Matches, crate::i18n::tr(lang, "Matches", "Trận đấu")),
+                (LibraryFilter::Clips, crate::i18n::tr(lang, "Clips", "Clip")),
+                (LibraryFilter::Starred, crate::i18n::tr(lang, "Favorites", "Yêu thích")),
             ];
             let target_idx = match *filter {
                 LibraryFilter::Matches => 0.0f32,
@@ -961,7 +962,7 @@ fn draw_segmented_filter(ui: &mut Ui, filter: &mut LibraryFilter) {
         });
 }
 
-fn draw_search_box(ui: &mut Ui, search: &mut String) {
+fn draw_search_box(ui: &mut Ui, search: &mut String, lang: app_config::AppLanguage) {
     let w = ui.available_width();
     egui::Frame::NONE
         .fill(BG_CARD)
@@ -980,7 +981,11 @@ fn draw_search_box(ui: &mut Ui, search: &mut String) {
                         egui::TextEdit::singleline(search)
                             .frame(egui::Frame::NONE)
                             .align(egui::Align2::LEFT_CENTER)
-                            .hint_text("Search game, map, mode…")
+                            .hint_text(crate::i18n::tr(
+                                lang,
+                                "Search game, map, mode…",
+                                "Tìm game, map, chế độ…",
+                            ))
                             .desired_width(f32::INFINITY),
                     );
                 },

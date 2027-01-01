@@ -3,8 +3,8 @@ pub mod settings;
 
 pub use db::{ClipRecord, Database, HighlightEventRecord, HighlightKind, MatchRecord};
 pub use settings::{
-    AppSettings, AudioCaptureMode, AudioSettings, CaptureMode, EnabledGameModes, GameProfile,
-    HotkeySettings, MicFilterMode, QualityPreset, RateControlMode, ResolutionOption,
+    AppLanguage, AppSettings, AudioCaptureMode, AudioSettings, CaptureMode, EnabledGameModes,
+    GameProfile, HotkeySettings, MicFilterMode, QualityPreset, RateControlMode, ResolutionOption,
     StorageSettings, VideoCodec, VideoSettings, YouTubePrivacy, YouTubeStreamSettings,
     YouTubeVodEntry, default_game_profiles, is_non_game_process,
 };
