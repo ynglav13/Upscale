@@ -1,0 +1,21 @@
+name: Publish to WinGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag to publish (e.g. v0.12.4; leave blank for latest)'
+        required: false
+        default: ''
+
+jobs:
+  publish-winget:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit update to microsoft/winget-pkgs
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: ynglav13.Upscale
+          installers-regex: 'Upscale-Setup-.*\.exe$'
+          release-tag: ${{ inputs.release_tag }}
+          token: ${{ secrets.WINGET_TOKEN }}
