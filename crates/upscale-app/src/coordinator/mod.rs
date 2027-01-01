@@ -147,6 +147,8 @@ pub struct Coordinator {
     last_drop_toast_at: Option<Instant>,
     was_stream_reconnecting: bool,
     current_obs_fps: Option<f64>,
+    pub screen_countdown_until: Option<Instant>,
+    screen_countdown_last_digit: Option<u8>,
     started_epoch_secs: i64,
     started_instant: Instant,
 }
@@ -273,6 +275,8 @@ impl Coordinator {
             last_drop_toast_at: None,
             was_stream_reconnecting: false,
             current_obs_fps: None,
+            screen_countdown_until: None,
+            screen_countdown_last_digit: None,
             started_epoch_secs: Utc::now().timestamp(),
             started_instant: Instant::now(),
         };
@@ -320,8 +324,58 @@ impl Coordinator {
     }
 
 
+    pub fn screen_countdown_secs_left(&self) -> Option<u8> {
+        let deadline = self.screen_countdown_until?;
+        let rem_ms = deadline.saturating_duration_since(Instant::now()).as_millis();
+        if rem_ms == 0 {
+            None
+        } else {
+            Some(((rem_ms + 999) / 1000).clamp(1, 3) as u8)
+        }
+    }
+
+    pub fn cancel_screen_countdown(&mut self) {
+        self.screen_countdown_until = None;
+        self.screen_countdown_last_digit = None;
+        if let Some(toast) = &self.toast {
+            toast.set_countdown(None, false);
+        }
+    }
+
     pub fn tick(&mut self) -> UiCommand {
         let mut cmd = UiCommand::None;
+
+        if let Some(deadline) = self.screen_countdown_until {
+            let now = Instant::now();
+            if now >= deadline {
+                self.screen_countdown_until = None;
+                self.screen_countdown_last_digit = None;
+                if let Some(toast) = &self.toast {
+                    toast.set_countdown(None, false);
+                }
+                if let Err(err) = self.start_screen_recording_now() {
+                    self.banner_message = Some(format!("Record error: {}", err));
+                }
+            } else {
+                let rem_ms = deadline.saturating_duration_since(now).as_millis();
+                if rem_ms <= 120 {
+                    // Hide 120ms before capture begins so the "1" overlay is never captured in frame 1
+                    if self.screen_countdown_last_digit.take().is_some()
+                        && let Some(toast) = &self.toast
+                    {
+                        toast.set_countdown(None, false);
+                    }
+                } else {
+                    let digit = ((rem_ms + 999) / 1000).clamp(1, 3) as u8;
+                    if self.screen_countdown_last_digit != Some(digit) {
+                        self.screen_countdown_last_digit = Some(digit);
+                        if let Some(toast) = &self.toast {
+                            toast.set_countdown(Some(digit), self.settings.toast_sound);
+                        }
+                    }
+                }
+            }
+        }
 
         while let Ok(hk) = GlobalHotKeyEvent::receiver().try_recv() {
             if hk.state != HotKeyState::Pressed {
@@ -1308,6 +1362,8 @@ impl Coordinator {
             last_drop_toast_at: None,
             was_stream_reconnecting: false,
             current_obs_fps: None,
+            screen_countdown_until: None,
+            screen_countdown_last_digit: None,
             started_epoch_secs: 0,
             started_instant: Instant::now(),
         }

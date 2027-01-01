@@ -228,6 +228,21 @@ fn draw_auto_capture_tab(ui: &mut Ui, coord: &mut Coordinator, changed: &mut boo
                 &mut coord.settings.manual_capture_screen,
             );
             divider(ui);
+            *changed |= setting_toggle_row(
+                ui,
+                tr(
+                    lang,
+                    "Screen Recording Countdown (3s)",
+                    "Đếm ngược 3 giây khi quay màn hình",
+                ),
+                tr(
+                    lang,
+                    "Shows a centered 3-2-1 countdown before Full Screen recording starts (press again to cancel)",
+                    "Hiển thị bộ đếm 3-2-1 ở giữa màn hình trước khi bắt đầu quay toàn màn hình (bấm lại để hủy)",
+                ),
+                &mut coord.settings.screen_record_countdown,
+            );
+            divider(ui);
             let mon_probed_id = egui::Id::unique("settings_monitors_probed_once");
             let probed = ui.ctx().data(|d| d.get_temp::<bool>(mon_probed_id)).unwrap_or(false);
             if !probed && coord.capabilities.monitors.is_empty() {
@@ -3026,35 +3041,33 @@ fn mode_radio_card(ui: &mut Ui, active: bool, title: &str, desc: &str) -> egui::
             let card_w = ui.available_width();
             ui.set_width(card_w);
             let text_w = (card_w - 30.0).max(120.0);
-            ui.horizontal(|ui| {
-                let (dot_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+            ui.horizontal_top(|ui| {
+                let (dot_r, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
+                let center = Pos2::new(dot_r.center().x, dot_r.top() + 9.5);
                 if active {
-                    ui.painter().circle_filled(dot_r.center(), 5.5, ACCENT_CRIMSON);
+                    ui.painter().circle_filled(center, 5.5, ACCENT_CRIMSON);
                 } else {
                     ui.painter()
-                        .circle_stroke(dot_r.center(), 5.5, Stroke::new(1.5, TEXT_MUTED));
+                        .circle_stroke(center, 5.5, Stroke::new(1.5, TEXT_MUTED));
                 }
                 ui.add_space(6.0);
-                ui.allocate_ui_with_layout(
-                    vec2(text_w, 0.0),
-                    egui::Layout::top_down(egui::Align::LEFT),
-                    |ui| {
-                        ui.set_max_width(text_w);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(title)
-                                    .font(font_semibold(13.5))
-                                    .color(TEXT_PRIMARY),
-                            )
+                ui.vertical(|ui| {
+                    ui.set_min_width(text_w);
+                    ui.set_max_width(text_w);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .font(font_semibold(13.5))
+                                .color(TEXT_PRIMARY),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(desc).size(12.5).color(TEXT_SECONDARY))
                             .wrap(),
-                        );
-                        ui.add_space(1.0);
-                        ui.add(
-                            egui::Label::new(RichText::new(desc).size(12.5).color(TEXT_SECONDARY))
-                                .wrap(),
-                        );
-                    },
-                );
+                    );
+                });
             });
         })
         .response

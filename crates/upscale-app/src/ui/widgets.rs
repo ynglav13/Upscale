@@ -236,28 +236,25 @@ pub fn setting_toggle_row(ui: &mut Ui, title: &str, subtitle: &str, value: &mut 
     let total_w = ui.available_width();
     let left_w = (total_w - 64.0).max(140.0);
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(left_w, 0.0),
-            egui::Layout::top_down(egui::Align::LEFT),
-            |ui| {
-                ui.set_max_width(left_w);
+        ui.vertical(|ui| {
+            ui.set_min_width(left_w);
+            ui.set_max_width(left_w);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .font(font_semibold(14.0))
+                        .color(TEXT_PRIMARY),
+                )
+                .wrap(),
+            );
+            if !subtitle.is_empty() {
+                ui.add_space(2.0);
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .font(font_semibold(14.0))
-                            .color(TEXT_PRIMARY),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY))
+                        .wrap(),
                 );
-                if !subtitle.is_empty() {
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY))
-                            .wrap(),
-                    );
-                }
-            },
-        );
+            }
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if toggle_switch(ui, value).changed() {
                 changed = true;
@@ -281,28 +278,25 @@ pub fn setting_row_reserved(
     let total_w = ui.available_width();
     let left_w = (total_w - reserve_right_px - 16.0).max(140.0);
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(left_w, 0.0),
-            egui::Layout::top_down(egui::Align::LEFT),
-            |ui| {
-                ui.set_max_width(left_w);
+        ui.vertical(|ui| {
+            ui.set_min_width(left_w);
+            ui.set_max_width(left_w);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .font(font_semibold(14.0))
+                        .color(TEXT_PRIMARY),
+                )
+                .wrap(),
+            );
+            if !subtitle.is_empty() {
+                ui.add_space(2.0);
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(title)
-                            .font(font_semibold(14.0))
-                            .color(TEXT_PRIMARY),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY))
+                        .wrap(),
                 );
-                if !subtitle.is_empty() {
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(subtitle).size(12.5).color(TEXT_SECONDARY))
-                            .wrap(),
-                    );
-                }
-            },
-        );
+            }
+        });
         ui.add_space(12.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
