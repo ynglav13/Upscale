@@ -5,9 +5,9 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection,
-    CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, HBITMAP, HDC,
-    HFONT, LOGFONTW, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    CreateFontIndirectW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
+    DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, HBITMAP,
+    HDC, HFONT, LOGFONTW, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -22,8 +22,7 @@ use windows::core::PCWSTR;
 const TOAST_MAX_W: i32 = 440;
 const TOAST_MIN_W: i32 = 248;
 const TOAST_H: i32 = 60;
-const HUD_W: i32 = 138;
-const HUD_H: i32 = 28;
+const COUNTDOWN_SIZE: i32 = 148;
 
 #[link(name = "winmm")]
 unsafe extern "system" {
@@ -53,7 +52,7 @@ enum ToastCommand {
 }
 
 enum HudCommand {
-    Update(Option<(bool, String)>),
+    Countdown(Option<(u8, bool)>),
     Shutdown,
 }
 
@@ -73,7 +72,7 @@ impl ToastOverlay {
             .spawn(move || toast_thread(rx))
             .ok();
         let hud_handle = std::thread::Builder::new()
-            .name("upscale-mini-hud".to_string())
+            .name("upscale-countdown-hud".to_string())
             .spawn(move || hud_thread(hud_rx))
             .ok();
         Self {
@@ -103,8 +102,12 @@ impl ToastOverlay {
         });
     }
 
-    pub fn set_recording_hud(&self, state: Option<(bool, String)>) {
-        let _ = self.hud_tx.send(HudCommand::Update(state));
+    pub fn set_recording_hud(&self, _state: Option<(bool, String)>) {}
+
+    pub fn set_countdown(&self, digit: Option<u8>, play_sound: bool) {
+        let _ = self
+            .hud_tx
+            .send(HudCommand::Countdown(digit.map(|d| (d, play_sound))));
     }
 
     pub fn shutdown(mut self) {
@@ -677,8 +680,8 @@ fn toast_thread(rx: std::sync::mpsc::Receiver<ToastCommand>) {
 }
 
 fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
-    let class_name = to_wide("UpscaleMiniRecHud");
-    let title_w = to_wide("Upscale REC HUD");
+    let class_name = to_wide("UpscaleCountdownHud");
+    let title_w = to_wide("Upscale Countdown");
     let Ok(hmod) = (unsafe { GetModuleHandleW(None) }) else {
         return;
     };
@@ -700,10 +703,10 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title_w.as_ptr()),
             WS_POPUP,
-            14,
-            14,
-            HUD_W,
-            HUD_H,
+            0,
+            0,
+            COUNTDOWN_SIZE,
+            COUNTDOWN_SIZE,
             None,
             None,
             Some(hmod.into()),
@@ -715,7 +718,7 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
 
     let mem_dc = unsafe { CreateCompatibleDC(None) };
     let text_dc = unsafe { CreateCompatibleDC(None) };
-    let Some((out_bmp, out_bits)) = create_dib(mem_dc, HUD_W, HUD_H) else {
+    let Some((out_bmp, out_bits)) = create_dib(mem_dc, COUNTDOWN_SIZE, COUNTDOWN_SIZE) else {
         unsafe {
             let _ = DeleteDC(mem_dc);
             let _ = DeleteDC(text_dc);
@@ -723,7 +726,7 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
         }
         return;
     };
-    let Some((text_bmp, text_bits)) = create_dib(text_dc, HUD_W, HUD_H) else {
+    let Some((text_bmp, text_bits)) = create_dib(text_dc, COUNTDOWN_SIZE, COUNTDOWN_SIZE) else {
         unsafe {
             let _ = DeleteObject(out_bmp.into());
             let _ = DeleteDC(mem_dc);
@@ -734,13 +737,13 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
     };
     let old_out = unsafe { SelectObject(mem_dc, out_bmp.into()) };
     let old_text = unsafe { SelectObject(text_dc, text_bmp.into()) };
-    let hud_font = create_font("Cascadia Mono", -13, 600);
+    let digit_font = create_font("Segoe UI", -72, 700);
     let mut visible = false;
+    let mut active_wav: Vec<u8>;
 
     loop {
-        // Sleep completely when hidden (0% CPU); poll messages only while visible
         let recv_res = if visible {
-            rx.recv_timeout(Duration::from_millis(120))
+            rx.recv_timeout(Duration::from_millis(60))
         } else {
             rx.recv()
                 .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
@@ -750,18 +753,28 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
             Ok(HudCommand::Shutdown) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 break;
             }
-            Ok(HudCommand::Update(mut state)) => {
+            Ok(HudCommand::Countdown(mut state)) => {
                 while let Ok(newer) = rx.try_recv() {
                     match newer {
                         HudCommand::Shutdown => {
                             state = None;
                             break;
                         }
-                        HudCommand::Update(s) => state = s,
+                        HudCommand::Countdown(s) => state = s,
                     }
                 }
-                if let Some((pulse_on, elapsed_str)) = state {
-                    paint_hud_bitmap(out_bits, text_bits, text_dc, hud_font, pulse_on, &elapsed_str);
+                if let Some((digit, play_sound)) = state {
+                    if play_sound {
+                        active_wav = build_toast_wav(ToastKind::Bookmark);
+                        unsafe {
+                            let _ = PlaySoundW(
+                                active_wav.as_ptr(),
+                                std::ptr::null_mut(),
+                                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+                            );
+                        }
+                    }
+                    paint_countdown_bitmap(out_bits, text_bits, text_dc, digit_font, digit);
                     let just_shown = !visible;
                     if just_shown {
                         unsafe {
@@ -772,15 +785,17 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
                         }
                         visible = true;
                     }
-                    let (vp_x, vp_y, _, _) = active_viewport_rect();
+                    let (vp_x, vp_y, vp_w, vp_h) = active_viewport_rect();
+                    let cx = vp_x + (vp_w - COUNTDOWN_SIZE) / 2;
+                    let cy = vp_y + (vp_h - COUNTDOWN_SIZE) / 2;
                     push_layered(
                         hwnd,
                         mem_dc,
-                        vp_x + 14,
-                        vp_y + 14,
-                        HUD_W,
-                        HUD_H,
-                        232,
+                        cx,
+                        cy,
+                        COUNTDOWN_SIZE,
+                        COUNTDOWN_SIZE,
+                        245,
                         just_shown,
                     );
                 } else if visible {
@@ -798,7 +813,7 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
     unsafe {
         SelectObject(mem_dc, old_out);
         SelectObject(text_dc, old_text);
-        let _ = DeleteObject(hud_font.into());
+        let _ = DeleteObject(digit_font.into());
         let _ = DeleteObject(out_bmp.into());
         let _ = DeleteObject(text_bmp.into());
         let _ = DeleteDC(mem_dc);
@@ -807,56 +822,53 @@ fn hud_thread(rx: std::sync::mpsc::Receiver<HudCommand>) {
     }
 }
 
-fn paint_hud_bitmap(
+fn paint_countdown_bitmap(
     out_bits: *mut u8,
     text_bits: *mut u8,
     text_dc: HDC,
     font: HFONT,
-    pulse_on: bool,
-    elapsed_str: &str,
+    digit: u8,
 ) {
-    let w = HUD_W as usize;
-    let h = HUD_H as usize;
+    let w = COUNTDOWN_SIZE as usize;
+    let h = COUNTDOWN_SIZE as usize;
     let len = w * h * 4;
+    let label = digit.to_string();
 
     unsafe {
         std::ptr::write_bytes(text_bits, 0, len);
         let _ = SetBkMode(text_dc, TRANSPARENT);
         let _ = SetTextColor(text_dc, COLORREF(0x00FF_FFFF));
-        let mut label_u16: Vec<u16> = elapsed_str.encode_utf16().collect();
+        let mut label_u16: Vec<u16> = label.encode_utf16().collect();
         let mut rc = RECT {
-            left: 26,
+            left: 0,
             top: 0,
-            right: HUD_W - 10,
-            bottom: HUD_H,
+            right: COUNTDOWN_SIZE,
+            bottom: COUNTDOWN_SIZE,
         };
         let old_f = SelectObject(text_dc, font.into());
         let _ = DrawTextW(
             text_dc,
             &mut label_u16,
             &mut rc,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
         SelectObject(text_dc, old_f);
     }
 
     let out_slice = unsafe { std::slice::from_raw_parts_mut(out_bits, len) };
     let text_slice = unsafe { std::slice::from_raw_parts(text_bits, len) };
-    let wf = HUD_W as f32;
-    let hf = HUD_H as f32;
-    let radius = hf * 0.5;
-    let (dot_r, dot_g, dot_b) = if pulse_on {
-        (255.0f32, 70.0f32, 85.0f32)
-    } else {
-        (175.0f32, 48.0f32, 60.0f32)
-    };
+    let cx = COUNTDOWN_SIZE as f32 * 0.5;
+    let cy = COUNTDOWN_SIZE as f32 * 0.5;
+    let outer_r = cx - 4.0;
+    let ring_inner_r = outer_r - 4.5;
 
     for y in 0..h {
         let yf = y as f32 + 0.5;
         for x in 0..w {
             let xf = x as f32 + 0.5;
             let idx = (y * w + x) * 4;
-            let cov = pill_coverage(x as f32, y as f32, wf, hf, radius);
+            let dist = ((xf - cx).powi(2) + (yf - cy).powi(2)).sqrt();
+            let cov = (outer_r - dist + 0.8).clamp(0.0, 1.0);
             if cov <= 0.001 {
                 out_slice[idx] = 0;
                 out_slice[idx + 1] = 0;
@@ -865,24 +877,15 @@ fn paint_hud_bitmap(
                 continue;
             }
             let mut r = 14.0f32;
-            let mut g = 16.0f32;
-            let mut b = 22.0f32;
+            let mut g = 17.0f32;
+            let mut b = 24.0f32;
 
-            let inner = pill_coverage(x as f32, y as f32, wf - 2.0, hf - 2.0, radius - 1.0);
-            let border = (cov - inner).clamp(0.0, 1.0);
-            if border > 0.02 {
-                let mix = border * 0.16;
-                r += (255.0 - r) * mix;
-                g += (255.0 - g) * mix;
-                b += (255.0 - b) * mix;
-            }
-
-            let d_dot = ((xf - 15.0).powi(2) + (yf - radius).powi(2)).sqrt();
-            if d_dot <= 4.2 {
-                let da = (4.2 - d_dot).clamp(0.0, 1.0);
-                r += (dot_r - r) * da;
-                g += (dot_g - g) * da;
-                b += (dot_b - b) * da;
+            // Crimson outer ring
+            let ring_cov = (dist - ring_inner_r + 0.8).clamp(0.0, 1.0);
+            if ring_cov > 0.01 {
+                r += (229.0 - r) * ring_cov;
+                g += (72.0 - g) * ring_cov;
+                b += (77.0 - b) * ring_cov;
             }
 
             let txt_lum = (text_slice[idx] as f32)
@@ -890,17 +893,17 @@ fn paint_hud_bitmap(
                 .max(text_slice[idx + 2] as f32)
                 / 255.0;
             if txt_lum > 0.01 {
-                r += (242.0 - r) * txt_lum;
-                g += (245.0 - g) * txt_lum;
-                b += (250.0 - b) * txt_lum;
+                r += (255.0 - r) * txt_lum;
+                g += (255.0 - g) * txt_lum;
+                b += (255.0 - b) * txt_lum;
             }
 
-            let card_alpha = (cov * 228.0).clamp(0.0, 255.0);
-            let a_norm = card_alpha / 255.0;
+            let alpha = (cov * 234.0).clamp(0.0, 255.0);
+            let a_norm = alpha / 255.0;
             out_slice[idx] = (b * a_norm).clamp(0.0, 255.0) as u8;
             out_slice[idx + 1] = (g * a_norm).clamp(0.0, 255.0) as u8;
             out_slice[idx + 2] = (r * a_norm).clamp(0.0, 255.0) as u8;
-            out_slice[idx + 3] = card_alpha as u8;
+            out_slice[idx + 3] = alpha as u8;
         }
     }
 }

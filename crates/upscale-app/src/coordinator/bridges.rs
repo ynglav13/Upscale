@@ -41,8 +41,105 @@ impl Coordinator {
     }
 
 
+    pub(super) fn start_screen_recording_now(&mut self) -> Result<bool> {
+        let mon_label = self
+            .settings
+            .manual_capture_monitor_id
+            .as_deref()
+            .and_then(|id| {
+                self.capabilities
+                    .monitors
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map(|m| m.short_label.clone())
+            })
+            .unwrap_or_else(|| "Primary Screen".to_string());
+        let screen_dir = self.settings.storage.recordings_dir.join("Screen");
+
+        if !self.settings.youtube_stream.enabled
+            && self.settings.capture_mode == CaptureMode::InstantReplay
+        {
+            let session = self
+                .recorder
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+                .start_screen_replay_buffer(&self.settings, &screen_dir)?;
+            self.active_match_db_id = None;
+            self.recording_game_name = Some(mon_label.clone());
+            self.sync_recording_hud_now();
+            self.sync_discord_rpc_now();
+            self.show_toast(
+                ToastKind::RecordingStarted,
+                format!("Replay Buffer · {}", mon_label),
+                format!(
+                    "{} · {}s · {} to save",
+                    crate::theme::friendly_encoder_name(&session.encoder_id),
+                    self.settings.storage.replay_buffer_sec,
+                    self.settings.hotkeys.bookmark_key
+                ),
+            );
+            return Ok(true);
+        }
+
+        let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+        let file_name = format!("screen_{}.mkv", stamp);
+        let out_path = screen_dir.join(file_name);
+        let bcast_title = format!(
+            "Desktop Screen · {}",
+            chrono::Local::now().format("%d/%m %H:%M")
+        );
+        let base = self.settings.clone();
+        let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
+        let session = self
+            .recorder
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
+            .start_screen_recording(&eff_settings, &out_path)?;
+        let db_id = self.db.insert_match(&MatchRecord {
+            id: 0,
+            match_id: format!("screen-{}", stamp),
+            game_id: "screen".to_string(),
+            game_name: "Screen".to_string(),
+            map_name: mon_label.clone(),
+            game_mode: "Screen".to_string(),
+            agent_name: "Desktop".to_string(),
+            score_display: String::new(),
+            won: None,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            video_path: out_path.to_string_lossy().to_string(),
+            started_at_ms: session.started_at_epoch_ms,
+            duration_ms: 0,
+            file_size_bytes: 0,
+            starred: false,
+            is_manual: true,
+        })?;
+        self.active_match_db_id = Some(db_id);
+        self.recording_game_name = Some(mon_label.clone());
+        self.refresh_library();
+        self.sync_discord_rpc_now();
+        self.show_toast(
+            ToastKind::RecordingStarted,
+            if session.is_livestream {
+                "YouTube Live Started"
+            } else {
+                "Recording Screen"
+            },
+            format!(
+                "Capturing {} · {}",
+                mon_label, self.settings.hotkeys.manual_toggle_key
+            ),
+        );
+        Ok(true)
+    }
+
     pub fn toggle_manual_recording(&mut self) -> Result<bool> {
         if self.recorder.is_none() {
+            return Ok(false);
+        }
+        if self.screen_countdown_until.is_some() {
+            self.cancel_screen_countdown();
             return Ok(false);
         }
         if self.is_recording() {
@@ -50,93 +147,15 @@ impl Coordinator {
             self.recording_game_name = None;
             Ok(false)
         } else if self.settings.manual_capture_screen {
-            let mon_label = self
-                .settings
-                .manual_capture_monitor_id
-                .as_deref()
-                .and_then(|id| {
-                    self.capabilities
-                        .monitors
-                        .iter()
-                        .find(|m| m.id == id)
-                        .map(|m| m.short_label.clone())
-                })
-                .unwrap_or_else(|| "Primary Screen".to_string());
-            let screen_dir = self.settings.storage.recordings_dir.join("Screen");
-
-            if !self.settings.youtube_stream.enabled
-                && self.settings.capture_mode == CaptureMode::InstantReplay
-            {
-                let session = self
-                    .recorder
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
-                    .start_screen_replay_buffer(&self.settings, &screen_dir)?;
-                self.active_match_db_id = None;
-                self.recording_game_name = Some(mon_label.clone());
-                self.sync_recording_hud_now();
-                self.sync_discord_rpc_now();
-                self.show_toast(
-                    ToastKind::RecordingStarted,
-                    format!("Replay Buffer · {}", mon_label),
-                    format!(
-                        "{} · {}s · {} to save",
-                        crate::theme::friendly_encoder_name(&session.encoder_id),
-                        self.settings.storage.replay_buffer_sec,
-                        self.settings.hotkeys.bookmark_key
-                    ),
-                );
-                return Ok(true);
+            if self.settings.screen_record_countdown {
+                self.screen_countdown_until = Some(Instant::now() + Duration::from_secs(3));
+                self.screen_countdown_last_digit = Some(3);
+                if let Some(toast) = &self.toast {
+                    toast.set_countdown(Some(3), self.settings.toast_sound);
+                }
+                return Ok(false);
             }
-
-            let stamp = Utc::now().format("%Y%m%d_%H%M%S");
-            let file_name = format!("screen_{}.mkv", stamp);
-            let out_path = screen_dir.join(file_name);
-            let bcast_title = format!(
-                "Desktop Screen · {}",
-                chrono::Local::now().format("%d/%m %H:%M")
-            );
-            let base = self.settings.clone();
-            let eff_settings = self.prepare_stream_settings(&base, &bcast_title);
-            let session = self
-                .recorder
-                .as_mut()
-                .ok_or_else(|| anyhow::anyhow!("Recorder unavailable"))?
-                .start_screen_recording(&eff_settings, &out_path)?;
-            let db_id = self.db.insert_match(&MatchRecord {
-                id: 0,
-                match_id: format!("screen-{}", stamp),
-                game_id: "screen".to_string(),
-                game_name: "Screen".to_string(),
-                map_name: mon_label.clone(),
-                game_mode: "Screen".to_string(),
-                agent_name: "Desktop".to_string(),
-                score_display: String::new(),
-                won: None,
-                kills: 0,
-                deaths: 0,
-                assists: 0,
-                video_path: out_path.to_string_lossy().to_string(),
-                started_at_ms: session.started_at_epoch_ms,
-                duration_ms: 0,
-                file_size_bytes: 0,
-                starred: false,
-                is_manual: true,
-            })?;
-            self.active_match_db_id = Some(db_id);
-            self.recording_game_name = Some(mon_label.clone());
-            self.refresh_library();
-            self.sync_discord_rpc_now();
-            self.show_toast(
-                ToastKind::RecordingStarted,
-                if session.is_livestream {
-                    "YouTube Live Started"
-                } else {
-                    "Recording Screen"
-                },
-                format!("Capturing {} · {}", mon_label, self.settings.hotkeys.manual_toggle_key),
-            );
-            Ok(true)
+            self.start_screen_recording_now()
         } else {
             // Smart target selection: detected game (e.g. Ready or Not) -> foreground game window -> Valorant/monitor
             let (game_id, game_name, prefer_val, target_win) =

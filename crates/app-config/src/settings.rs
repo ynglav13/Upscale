@@ -731,6 +731,8 @@ pub struct AppSettings {
     pub onboarding_completed: bool,
     #[serde(default)]
     pub manual_capture_screen: bool,
+    #[serde(default = "default_true")]
+    pub screen_record_countdown: bool,
     #[serde(default)]
     pub manual_capture_monitor_id: Option<String>,
     #[serde(default)]
@@ -765,6 +767,7 @@ impl Default for AppSettings {
             last_seen_version: String::new(),
             onboarding_completed: false,
             manual_capture_screen: false,
+            screen_record_countdown: true,
             manual_capture_monitor_id: None,
             language: AppLanguage::En,
             youtube_stream: YouTubeStreamSettings::default(),

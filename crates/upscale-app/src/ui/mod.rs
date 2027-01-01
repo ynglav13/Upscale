@@ -243,7 +243,9 @@ impl eframe::App for UpscaleApp {
 
         self.update_tray_status();
 
-        let idle_ms = if self.pending_initial_hide > 0 {
+        let idle_ms = if self.pending_initial_hide > 0
+            || self.coord.screen_countdown_until.is_some()
+        {
             50
         } else if self.window_hidden {
             1500

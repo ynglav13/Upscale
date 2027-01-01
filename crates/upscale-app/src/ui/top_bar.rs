@@ -66,7 +66,12 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if coord.is_recording() {
+                    if let Some(secs) = coord.screen_countdown_secs_left() {
+                        let lbl = format!("{} ({}s)", tr(lang, "Cancel", "Hủy"), secs);
+                        if danger_stop_button(ui, &lbl).clicked() {
+                            coord.cancel_screen_countdown();
+                        }
+                    } else if coord.is_recording() {
                         if danger_stop_button(ui, tr(lang, "Stop", "Dừng")).clicked()
                             && let Err(err) = coord.toggle_manual_recording()
                         {
