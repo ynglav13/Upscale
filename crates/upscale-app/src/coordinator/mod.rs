@@ -2,7 +2,7 @@ mod bridges;
 mod integrations;
 mod media_ops;
 
-pub use media_ops::{format_ms, open_in_explorer};
+pub use media_ops::{format_ms, open_in_explorer, pick_folder_dialog};
 
 use crate::discord_rpc::DiscordRpc;
 use crate::ron_bridge::{RonBridgeStatus, RonLiveState, detect_bridge_status};

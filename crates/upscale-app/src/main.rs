@@ -7,6 +7,7 @@ mod coordinator;
 mod cs2_gsi;
 mod dota2_gsi;
 mod discord_rpc;
+mod i18n;
 mod lol_bridge;
 mod mic_test;
 mod player_view;

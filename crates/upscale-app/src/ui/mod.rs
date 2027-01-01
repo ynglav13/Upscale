@@ -526,10 +526,28 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
             );
             ui.add_space(16.0);
             draw_modal_divider(ui);
-            ui.add_space(16.0);
+            ui.add_space(14.0);
 
+            let lang = coord.settings.language;
             ui.label(
-                egui::RichText::new("Capture Mode")
+                egui::RichText::new(crate::i18n::tr(lang, "Language", "Ngôn ngữ"))
+                    .font(font_semibold(13.0))
+                    .color(TEXT_PRIMARY),
+            );
+            ui.add_space(8.0);
+            modal_choice_row(
+                ui,
+                "qs_lang",
+                &mut coord.settings.language,
+                &[
+                    (app_config::AppLanguage::En, "English"),
+                    (app_config::AppLanguage::Vi, "Tiếng Việt"),
+                ],
+            );
+
+            ui.add_space(14.0);
+            ui.label(
+                egui::RichText::new(crate::i18n::tr(lang, "Capture Mode", "Chế độ quay"))
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
@@ -689,18 +707,43 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             draw_modal_divider(ui);
             ui.add_space(14.0);
 
+            let lang = coord.settings.language;
             for (title, detail) in [
                 (
-                    "Zero-Stutter FPS Optimizations",
-                    "Disabled NVENC Psycho Visual Tuning (no CUDA contention in Valorant), 1Hz Recording HUD cadence, throttled background scans, and x264 CPU warning.",
+                    crate::i18n::tr(
+                        lang,
+                        "Vietnamese Language Support (Tiếng Việt)",
+                        "Hỗ trợ Tiếng Việt toàn ứng dụng",
+                    ),
+                    crate::i18n::tr(
+                        lang,
+                        "Switch seamlessly between English and Tiếng Việt in Settings -> Auto Capture or Quick Setup.",
+                        "Chuyển đổi nhanh giữa Tiếng Việt và English trong Cài đặt hoặc Thiết lập nhanh.",
+                    ),
                 ),
                 (
-                    "Per-Track Audio Mixer & 1-Click Copy Chapters",
-                    "Balance Game, Discord, Desktop, and Mic volume independently when exporting clips, and copy YouTube Chapters in 1 click without Google sign-in.",
+                    crate::i18n::tr(
+                        lang,
+                        "Native Folder Picker & Clean Game Profiles",
+                        "Chọn thư mục lưu trực tiếp & Game Profiles gọn sạch",
+                    ),
+                    crate::i18n::tr(
+                        lang,
+                        "Pick your recordings folder directly with Select Folder, and see only installed & custom games without clutter.",
+                        "Bấm Chọn thư mục ngay trong mục Lưu trữ và chỉ hiển thị danh sách game đã cài trên máy.",
+                    ),
                 ),
                 (
-                    "Valorant Tracker HUD Redesign & + Add Running Game",
-                    "Sleek full-width Hold-TAB round timeline with vertical win/loss glow beams, upgraded Agent Select header, and 1-click running game profile creation.",
+                    crate::i18n::tr(
+                        lang,
+                        "Unslop Layout Polish",
+                        "Tinh chỉnh bố cục giao diện sạch đẹp",
+                    ),
+                    crate::i18n::tr(
+                        lang,
+                        "Fixed Match card Reel badge overlap, Match header truncation, APM Peak badge visibility, Round strip fade, and slim volume slider.",
+                        "Sửa chồng chữ thẻ Match, cắt gọn tiêu đề trận, nhãn APM luôn rõ trên thanh trim, fade mép phải hàng Round và thanh âm lượng mới.",
+                    ),
                 ),
             ] {
                 egui::Frame::NONE

@@ -479,6 +479,46 @@ pub fn open_in_explorer(path: &Path) {
     };
 }
 
+/// Opens a native Windows folder selection dialog and returns the chosen path.
+pub fn pick_folder_dialog(initial: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let init_escaped = initial.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Windows.Forms; \
+             $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+             $d.Description = 'Select Upscale Recordings Folder'; \
+             $d.UseDescriptionForTitle = $true; \
+             $d.ShowNewFolderButton = $true; \
+             if (Test-Path '{}') {{ $d.SelectedPath = '{}' }}; \
+             if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}",
+            init_escaped, init_escaped
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if chosen.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(chosen))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = initial;
+        None
+    }
+}
+
 /// Deletes a file either by moving it to the Windows Recycle Bin (`move_to_recycle_bin = true`)
 /// or removing it permanently from disk (`move_to_recycle_bin = false`).
 pub fn delete_file_with_mode(path: &Path, move_to_recycle_bin: bool) -> bool {

@@ -1,4 +1,5 @@
 use crate::coordinator::{Coordinator, format_ms, open_in_explorer};
+use crate::i18n::tr;
 use crate::player_view::VideoPlayerView;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, ACCENT_CRIMSON_SOFT, BG_CARD, BG_HOVER, BG_RAISED,
@@ -673,12 +674,24 @@ fn draw_media_header(
             ui.label(RichText::new(score).monospace().size(15.0).color(sc_color));
         }
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(subtitle)
-                .monospace()
-                .size(12.5)
-                .color(TEXT_MUTED),
-        );
+        let sub_max_w = (ui.available_width() - 410.0).max(0.0);
+        if sub_max_w > 60.0 {
+            ui.allocate_ui_with_layout(
+                vec2(sub_max_w, 22.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(subtitle)
+                                .monospace()
+                                .size(12.5)
+                                .color(TEXT_MUTED),
+                        )
+                        .truncate(),
+                    );
+                },
+            );
+        }
 
         let is_converting = match sel {
             SelectedMedia::Match(id) => coord.converting_match_ids.contains(id),
@@ -783,46 +796,6 @@ fn draw_media_header(
                 }
             }
 
-            if matches!(sel, SelectedMedia::Match(_)) {
-                let chapter_count = highlights
-                    .iter()
-                    .filter(|e| e.kind != HighlightKind::RoundStart)
-                    .count();
-                if chapter_count > 0
-                    && secondary_button(ui, Some(Icon::BookmarkPin), "Chapters")
-                        .on_hover_text("Copy YouTube Chapters timestamps to paste into video description")
-                        .clicked()
-                {
-                    let mut lines = vec!["00:00 Match Start".to_string()];
-                    let mut last_sec: i64 = 0;
-                    let mut sorted: Vec<&HighlightEventRecord> = highlights
-                        .iter()
-                        .filter(|e| e.kind != HighlightKind::RoundStart)
-                        .collect();
-                    sorted.sort_by_key(|e| e.video_offset_ms);
-                    for ev in sorted {
-                        let sec = (ev.video_offset_ms / 1000).max(0);
-                        if sec < last_sec + 10 {
-                            continue;
-                        }
-                        last_sec = sec;
-                        let ts = if sec >= 3600 {
-                            format!("{:02}:{:02}:{:02}", sec / 3600, (sec % 3600) / 60, sec % 60)
-                        } else {
-                            format!("{:02}:{:02}", sec / 60, sec % 60)
-                        };
-                        let label = ev.title.replace(['\r', '\n'], " ");
-                        lines.push(format!("{} {}", ts, label.trim()));
-                    }
-                    let count = lines.len();
-                    ui.ctx().copy_text(lines.join("\n"));
-                    coord.banner_message = Some(format!(
-                        "Copied {} YouTube Chapters — paste into YouTube video description",
-                        count
-                    ));
-                }
-            }
-
             if matches!(sel, SelectedMedia::Clip(_))
                 && secondary_button(ui, Some(Icon::Share), "Discord")
                     .on_hover_text("Upload to Discord Webhook")
@@ -860,9 +833,14 @@ fn draw_media_header(
                     .iter()
                     .find(|c| c.match_db_id == Some(*id) && c.title.contains("Highlight Reel"))
                     .cloned();
+                let lang = coord.settings.language;
                 if let Some(reel) = existing_reel
-                    && secondary_button(ui, Some(Icon::Play), "View Reel")
-                        .on_hover_text("Open compiled Highlight Reel")
+                    && secondary_button(ui, Some(Icon::Play), tr(lang, "View Reel", "Xem Reel"))
+                        .on_hover_text(tr(
+                            lang,
+                            "Open compiled Highlight Reel",
+                            "Mở video Highlight Reel đã ghép",
+                        ))
                         .clicked()
                 {
                     player.unload();
@@ -872,8 +850,16 @@ fn draw_media_header(
                 if (!is_manual || !highlights.is_empty())
                     && ui
                         .add_enabled_ui(!coord.clip_busy && !is_busy_media, |ui| {
-                            secondary_button(ui, Some(Icon::Scissors), "Create Highlight")
-                                .on_hover_text("Choose audio & export options to build a Highlight Reel")
+                            secondary_button(
+                                ui,
+                                Some(Icon::Scissors),
+                                tr(lang, "Create Highlight", "Tạo Highlight"),
+                            )
+                            .on_hover_text(tr(
+                                lang,
+                                "Choose audio & export options to build a Highlight Reel",
+                                "Chọn âm thanh & tùy chọn xuất để ghép Highlight Reel",
+                            ))
                         })
                         .inner
                         .clicked()
@@ -1079,15 +1065,36 @@ fn draw_youtube_video_overlay(
                 }
 
                 let mut vol = player.volume();
-                ui.scope(|ui| {
-                    ui.spacing_mut().slider_width = 68.0;
-                    if ui
-                        .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
-                        .changed()
-                    {
+                let (v_rect, v_resp) =
+                    ui.allocate_exact_size(vec2(64.0, 20.0), Sense::click_and_drag());
+                if v_resp.hovered() || v_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if (v_resp.clicked() || v_resp.dragged())
+                    && let Some(ptr) = v_resp.interact_pointer_pos()
+                {
+                    let new_vol = ((ptr.x - v_rect.left()) / v_rect.width()).clamp(0.0, 1.0);
+                    if (new_vol - vol).abs() > 0.005 {
+                        vol = new_vol;
                         player.set_volume(vol);
                     }
-                });
+                }
+                let vp = ui.painter();
+                let track_h = 3.0;
+                let cy = v_rect.center().y;
+                let track_r = Rect::from_min_max(
+                    Pos2::new(v_rect.left(), cy - track_h * 0.5),
+                    Pos2::new(v_rect.right(), cy + track_h * 0.5),
+                );
+                vp.rect_filled(track_r, 1.5, Color32::from_white_alpha(64));
+                let fill_x = v_rect.left() + v_rect.width() * vol.clamp(0.0, 1.0);
+                vp.rect_filled(
+                    Rect::from_min_max(track_r.min, Pos2::new(fill_x, track_r.max.y)),
+                    1.5,
+                    Color32::WHITE,
+                );
+                let thumb_r = if v_resp.hovered() || v_resp.dragged() { 5.0 } else { 4.0 };
+                vp.circle_filled(Pos2::new(fill_x, cy), thumb_r, Color32::WHITE);
 
                 ui.add_space(4.0);
                 ui.label(
@@ -1398,21 +1405,6 @@ fn draw_custom_scrubber(
                 Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 92, 106, 175)),
             ));
         }
-        p.text(
-            Pos2::new(track_left, rect.top() + 5.0),
-            egui::Align2::LEFT_TOP,
-            format!("APM · Peak {:.1}/m", apm_peak),
-            egui::FontId::monospace(9.5),
-            TEXT_MUTED,
-        );
-    } else {
-        p.text(
-            Pos2::new(track_left, rect.top() + 5.0),
-            egui::Align2::LEFT_TOP,
-            "APM TIMELINE",
-            egui::FontId::monospace(9.5),
-            TEXT_MUTED,
-        );
     }
 
     let in_x = ms_to_x(tl.trim_in_ms);
@@ -1623,6 +1615,28 @@ fn draw_custom_scrubber(
         );
         p.circle_filled(Pos2::new(cur_x, track_rect.center().y), 5.5, TEXT_PRIMARY);
     }
+
+    // Paint APM Peak badge above trim band/handles so trim at 00:00 never clips the text
+    let apm_label = if apm_peak > 0.01 {
+        format!("APM · Peak {:.1}/m", apm_peak)
+    } else {
+        "APM TIMELINE".to_string()
+    };
+    let apm_galley = p.layout_no_wrap(apm_label, egui::FontId::monospace(9.5), TEXT_SECONDARY);
+    let apm_pill = Rect::from_min_size(
+        Pos2::new(track_left, rect.top() + 4.0),
+        vec2(apm_galley.size().x + 10.0, 16.0),
+    );
+    p.rect_filled(
+        apm_pill,
+        CornerRadius::same(4),
+        Color32::from_rgba_unmultiplied(16, 16, 20, 215),
+    );
+    p.galley(
+        Pos2::new(apm_pill.left() + 5.0, apm_pill.center().y - apm_galley.size().y * 0.5),
+        apm_galley,
+        TEXT_SECONDARY,
+    );
 
     // Paint compact zoom controls in top-right
     let is_zoomed = tl.zoom_level > 1.02;
@@ -1884,7 +1898,7 @@ fn draw_round_jump_strip(
         .find(|(_, ms)| *ms <= pos_ms)
         .map(|(r, _)| *r);
 
-    egui::ScrollArea::horizontal()
+    let scroll_out = egui::ScrollArea::horizontal()
         .id_salt("round_jump_strip")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1963,6 +1977,23 @@ fn draw_round_jump_strip(
                 }
             });
         });
+
+    let max_scroll = (scroll_out.content_size.x - scroll_out.inner_rect.width()).max(0.0);
+    if max_scroll > 4.0 && scroll_out.state.clamped_offset().x < max_scroll - 2.0 {
+        let fade_w = 34.0;
+        let r = scroll_out.inner_rect;
+        let fade_rect = Rect::from_min_max(Pos2::new(r.right() - fade_w, r.top()), r.max);
+        let mut mesh = Mesh::default();
+        let c_trans = Color32::from_rgba_unmultiplied(BG_SIDEBAR.r(), BG_SIDEBAR.g(), BG_SIDEBAR.b(), 0);
+        let c_solid = Color32::from_rgba_unmultiplied(BG_SIDEBAR.r(), BG_SIDEBAR.g(), BG_SIDEBAR.b(), 235);
+        mesh.colored_vertex(fade_rect.left_top(), c_trans);
+        mesh.colored_vertex(fade_rect.right_top(), c_solid);
+        mesh.colored_vertex(fade_rect.right_bottom(), c_solid);
+        mesh.colored_vertex(fade_rect.left_bottom(), c_trans);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2015,10 +2046,11 @@ fn draw_transport_and_export_bar(
                 );
 
                 ui.add_space(4.0);
+                let lang = coord.settings.language;
                 ui.add(
                     egui::TextEdit::singleline(&mut tl.clip_title)
                         .desired_width(156.0)
-                        .hint_text("Clip title"),
+                        .hint_text(tr(lang, "Clip title", "Tên clip")),
                 );
 
                 let opts_badge = if tl.export_vertical_9_16 {
@@ -2026,7 +2058,7 @@ fn draw_transport_and_export_bar(
                 } else if tl.export_discord_fit != DiscordFitPreset::Original {
                     tl.export_discord_fit.label()
                 } else {
-                    "Options"
+                    tr(lang, "Options", "Tùy chọn")
                 };
                 if icon_toggle_button(
                     ui,
@@ -2037,7 +2069,11 @@ fn draw_transport_and_export_bar(
                         || tl.export_discord_fit != DiscordFitPreset::Original,
                     ACCENT_CRIMSON,
                 )
-                .on_hover_text("Audio tracks, Fast Cut, 9:16 & Discord size")
+                .on_hover_text(tr(
+                    lang,
+                    "Audio tracks, Fast Cut, 9:16 & Discord size",
+                    "Kênh âm thanh, Cắt nhanh, 9:16 & kích thước Discord",
+                ))
                 .clicked()
                 {
                     tl.export_options_open = !tl.export_options_open;
@@ -2045,9 +2081,9 @@ fn draw_transport_and_export_bar(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cut_label = if coord.clip_busy {
-                        "Cutting…"
+                        tr(lang, "Cutting…", "Đang cắt…")
                     } else {
-                        "Cut Clip"
+                        tr(lang, "Cut Clip", "Cắt Clip")
                     };
                     if primary_button(ui, Some(Icon::Scissors), cut_label).clicked()
                         && !coord.clip_busy
@@ -2078,9 +2114,17 @@ fn draw_transport_and_export_bar(
                     }
 
                     ui.add_space(4.0);
-                    let preview_label = if tl.previewing_trim { "Stop" } else { "Preview" };
+                    let preview_label = if tl.previewing_trim {
+                        tr(lang, "Stop", "Dừng")
+                    } else {
+                        tr(lang, "Preview", "Xem thử")
+                    };
                     if secondary_button(ui, Some(Icon::Play), preview_label)
-                        .on_hover_text("Play selected clip segment")
+                        .on_hover_text(tr(
+                            lang,
+                            "Play selected clip segment",
+                            "Phát thử đoạn clip đã chọn",
+                        ))
                         .clicked()
                     {
                         if tl.previewing_trim {

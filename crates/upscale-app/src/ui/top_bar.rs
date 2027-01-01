@@ -1,4 +1,5 @@
 use crate::coordinator::{Coordinator, format_ms};
+use crate::i18n::tr;
 use crate::theme::{
     ACCENT_CRIMSON, ACCENT_CRIMSON_BORDER, BG_CARD, BG_HOVER, BG_RAISED, BG_SIDEBAR, HAIRLINE,
     HAIRLINE_STRONG, PIN_GOLD, RADIUS_CONTROL, SIGNAL_REC, TEXT_MUTED, TEXT_PRIMARY,
@@ -14,6 +15,7 @@ use chrono::Utc;
 use egui::{CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTab) {
+    let lang = coord.settings.language;
     let frame_resp = egui::Frame::NONE
         .fill(BG_SIDEBAR)
         .inner_margin(egui::Margin::symmetric(16, 10))
@@ -36,7 +38,14 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                 );
                 ui.add_space(16.0);
 
-                draw_nav_tab(ui, active_tab, AppTab::Library, Icon::Library, "Library", false);
+                draw_nav_tab(
+                    ui,
+                    active_tab,
+                    AppTab::Library,
+                    Icon::Library,
+                    tr(lang, "Library", "Thư viện"),
+                    false,
+                );
                 ui.add_space(4.0);
                 draw_nav_tab(
                     ui,
@@ -52,13 +61,13 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     active_tab,
                     AppTab::Settings,
                     Icon::Sliders,
-                    "Settings",
+                    tr(lang, "Settings", "Cài đặt"),
                     false,
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if coord.is_recording() {
-                        if danger_stop_button(ui, "Stop").clicked()
+                        if danger_stop_button(ui, tr(lang, "Stop", "Dừng")).clicked()
                             && let Err(err) = coord.toggle_manual_recording()
                         {
                             coord.banner_message = Some(format!("Stop error: {}", err));
@@ -70,11 +79,11 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             coord.settings.manual_capture_screen,
                             coord.settings.capture_mode == app_config::CaptureMode::InstantReplay,
                         ) {
-                            (true, true, _) => "Go Live Screen",
-                            (true, false, _) => "Go Live",
-                            (false, true, true) => "Replay Screen",
-                            (false, true, false) => "Record Screen",
-                            (false, false, _) => "Record",
+                            (true, true, _) => tr(lang, "Go Live Screen", "Live màn hình"),
+                            (true, false, _) => tr(lang, "Go Live", "Phát Live"),
+                            (false, true, true) => tr(lang, "Replay Screen", "Replay màn hình"),
+                            (false, true, false) => tr(lang, "Record Screen", "Quay màn hình"),
+                            (false, false, _) => tr(lang, "Record", "Quay"),
                         };
                         if primary_button(ui, Some(Icon::RecordDot), rec_label).clicked()
                             && let Err(err) = coord.toggle_manual_recording()
@@ -83,9 +92,17 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         }
                         ui.add_space(8.0);
                         let yt_tip = if yt_on {
-                            "YouTube Live (0 GB disk): ON · Click to switch back to local recording"
+                            tr(
+                                lang,
+                                "YouTube Live (0 GB disk): ON · Click to switch back to local recording",
+                                "YouTube Live (0 GB ổ cứng): BẬT · Bấm để quay về lưu trên máy",
+                            )
                         } else {
-                            "YouTube Live (0 GB disk): OFF · Click to stream directly to YouTube RTMP"
+                            tr(
+                                lang,
+                                "YouTube Live (0 GB disk): OFF · Click to stream directly to YouTube RTMP",
+                                "YouTube Live (0 GB ổ cứng): TẮT · Bấm để phát thẳng lên YouTube",
+                            )
                         };
                         if icon_square_button(
                             ui,
@@ -102,8 +119,12 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                 let _ = coord.settings.save();
                                 *active_tab = AppTab::Settings;
                                 coord.banner_message = Some(
-                                    "Sign in with Google or paste a Stream Key in Settings -> YouTube Live"
-                                        .to_string(),
+                                    tr(
+                                        lang,
+                                        "Sign in with Google or paste a Stream Key in Settings -> YouTube Live",
+                                        "Đăng nhập Google hoặc dán Stream Key trong Cài đặt -> YouTube Live",
+                                    )
+                                    .to_string(),
                                 );
                             } else {
                                 coord.settings.youtube_stream.enabled = !yt_on;
@@ -113,9 +134,17 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                         ui.add_space(6.0);
                         let screen_on = coord.settings.manual_capture_screen;
                         let screen_tip = if screen_on {
-                            "Manual mode: Full Screen · Click to switch to Active Game / Window"
+                            tr(
+                                lang,
+                                "Manual mode: Full Screen · Click to switch to Active Game / Window",
+                                "Chế độ quay tay: Toàn màn hình · Bấm để chuyển sang Cửa sổ Game",
+                            )
                         } else {
-                            "Manual mode: Active Game / Window · Click to record Full Screen"
+                            tr(
+                                lang,
+                                "Manual mode: Active Game / Window · Click to record Full Screen",
+                                "Chế độ quay tay: Cửa sổ Game · Bấm để chuyển sang Toàn màn hình",
+                            )
                         };
                         if icon_square_button(
                             ui,
@@ -180,9 +209,17 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
 
                     ui.add_space(12.0);
                     let tip = if coord.settings.auto_record_enabled {
-                        "Auto-Record is ON · Toggle to pause automatic recording"
+                        tr(
+                            lang,
+                            "Auto-Record is ON · Toggle to pause automatic recording",
+                            "Tự động quay đang BẬT · Bấm để tạm dừng tự động quay",
+                        )
                     } else {
-                        "Auto-Record is OFF · Toggle to enable automatic recording"
+                        tr(
+                            lang,
+                            "Auto-Record is OFF · Toggle to enable automatic recording",
+                            "Tự động quay đang TẮT · Bấm để bật tự động quay khi vào game",
+                        )
                     };
                     let sw_resp = toggle_switch(ui, &mut coord.settings.auto_record_enabled)
                         .on_hover_text(tip);
@@ -192,7 +229,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                     }
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Auto Record")
+                        RichText::new(tr(lang, "Auto Record", "Tự động quay"))
                             .font(font_semibold(12.0))
                             .color(if coord.settings.auto_record_enabled {
                                 TEXT_PRIMARY

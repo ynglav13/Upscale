@@ -679,6 +679,23 @@ impl Default for YouTubeStreamSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppLanguage {
+    #[default]
+    En,
+    Vi,
+}
+
+impl AppLanguage {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Vi => "Tiếng Việt",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub capture_mode: CaptureMode,
@@ -717,6 +734,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub manual_capture_monitor_id: Option<String>,
     #[serde(default)]
+    pub language: AppLanguage,
+    #[serde(default)]
     pub youtube_stream: YouTubeStreamSettings,
     pub video: VideoSettings,
     pub audio: AudioSettings,
@@ -747,6 +766,7 @@ impl Default for AppSettings {
             onboarding_completed: false,
             manual_capture_screen: false,
             manual_capture_monitor_id: None,
+            language: AppLanguage::En,
             youtube_stream: YouTubeStreamSettings::default(),
             video: VideoSettings::default(),
             audio: AudioSettings::default(),
