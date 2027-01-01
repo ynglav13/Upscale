@@ -1,4 +1,4 @@
-use super::{BackgroundResult, Coordinator, format_ms};
+use super::{BackgroundResult, Coordinator};
 use crate::discord_rpc::{RpcActivity, RpcButton};
 use crate::ui::toast_overlay::ToastKind;
 use crate::ui::tracker_overlay::TrackerOverlayState;
@@ -6,7 +6,6 @@ use crate::updater::{
     UpdateState, apply_prepared_update_and_relaunch, check_for_updates_blocking,
     download_and_prepare_update_blocking,
 };
-use chrono::Utc;
 use global_hotkey::GlobalHotKeyManager;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use riot_detector::LiveTrackerSnapshot;
@@ -175,42 +174,7 @@ impl Coordinator {
         let Some(toast) = &self.toast else {
             return;
         };
-
-        if self.settings.show_recording_hud
-            && let Some(session) = self.active_session()
-            && self.is_recording()
-        {
-            let elapsed_ms = (Utc::now().timestamp_millis() - session.started_at_epoch_ms).max(0);
-            let pulse_on = ((elapsed_ms / 500) % 2) == 0;
-            let text = if session.is_livestream {
-                if self.live_reconnecting {
-                    format!("LIVE RECONN · {}", format_ms(elapsed_ms))
-                } else if let Some(mbps) = self.live_bitrate_mbps {
-                    if self.live_drop_pct >= 5.0 {
-                        format!("LIVE {} · {:.0}% drop!", format_ms(elapsed_ms), self.live_drop_pct)
-                    } else {
-                        format!("LIVE {} · {:.1}M", format_ms(elapsed_ms), mbps)
-                    }
-                } else {
-                    format!("LIVE {}", format_ms(elapsed_ms))
-                }
-            } else {
-                let prefix = if self.is_replay_active() { "BUF" } else { "REC" };
-                if let Some(fps) = self.current_obs_fps {
-                    let target = self.settings.video.fps as f64;
-                    if fps > 1.0 && fps < target * 0.85 {
-                        format!("{} {} · {:.0}fps!", prefix, format_ms(elapsed_ms), fps)
-                    } else {
-                        format!("{} {} · {:.0}fps", prefix, format_ms(elapsed_ms), fps)
-                    }
-                } else {
-                    format!("{} {}", prefix, format_ms(elapsed_ms))
-                }
-            };
-            toast.set_recording_hud(Some((pulse_on, text)));
-        } else {
-            toast.set_recording_hud(None);
-        }
+        toast.set_recording_hud(None);
     }
 
     pub fn sync_discord_rpc_now(&mut self) {
@@ -317,22 +281,8 @@ impl Coordinator {
     }
 
     pub fn toggle_recording_hud(&mut self) {
-        self.settings.show_recording_hud = !self.settings.show_recording_hud;
-        let _ = self.settings.save();
+        self.settings.show_recording_hud = false;
         self.sync_recording_hud_now();
-        let (title, sub) = if self.settings.show_recording_hud {
-            (
-                "Recording HUD Enabled",
-                format!("Press {} anytime to hide", self.settings.hotkeys.toggle_hud_key),
-            )
-        } else {
-            (
-                "Recording HUD Hidden",
-                format!("Press {} to show again", self.settings.hotkeys.toggle_hud_key),
-            )
-        };
-        self.banner_message = Some(format!("{}: {}", title, sub));
-        self.show_toast(ToastKind::Bookmark, title, sub);
     }
 
     pub fn active_tracker_snapshot(&self) -> Option<LiveTrackerSnapshot> {

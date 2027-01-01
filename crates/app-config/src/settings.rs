@@ -751,7 +751,7 @@ impl Default for AppSettings {
             stealth_in_game: true,
             minimize_to_tray_on_close: true,
             auto_record_enabled: true,
-            show_recording_hud: true,
+            show_recording_hud: false,
             valorant_tracker_enabled: true,
             tracker_overlay_enabled: true,
             tracker_auto_show: true,
