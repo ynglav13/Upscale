@@ -6,6 +6,16 @@ Native Windows PC game recorder, automatic highlight clipper, and optional YouTu
 - **Downloads**: [Latest Windows Release](https://github.com/ynglav13/Upscale/releases/latest)
 - **Privacy Policy**: https://ynglav13.github.io/Upscale/privacy.html
 
+## Install (Windows 10 / 11)
+
+Install directly via **Microsoft WinGet**:
+
+```powershell
+winget install ynglav13.Upscale
+```
+
+Or download the latest installer (`Upscale-Setup-v*.exe`) or portable zip from [GitHub Releases](https://github.com/ynglav13/Upscale/releases/latest).
+
 ## Key Features
 
 - **Automatic Match & Mission Capture**: Detects Valorant matches, Ready or Not missions, CS2, Dota 2, League of Legends, and custom PC games with per-game Capture, Video, and Audio profiles.

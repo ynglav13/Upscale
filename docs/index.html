@@ -241,6 +241,65 @@
       color: var(--text-secondary);
     }
 
+    /* WinGet 1-click install bar */
+    .winget-bar {
+      margin-top: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 100%;
+      padding: 8px 10px 8px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text-primary);
+      transition: border-color 180ms var(--ease), background-color 180ms var(--ease);
+    }
+    .winget-bar:hover {
+      border-color: var(--hairline-strong);
+      background: #1b1b20;
+    }
+    .winget-prompt {
+      color: var(--text-muted);
+      user-select: none;
+    }
+    .winget-cmd {
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .winget-cmd::-webkit-scrollbar {
+      display: none;
+    }
+    .winget-copy {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--hairline);
+      background: var(--bg-raised);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: color 160ms var(--ease), border-color 160ms var(--ease), background-color 160ms var(--ease);
+    }
+    .winget-copy:hover {
+      color: var(--text-primary);
+      border-color: var(--hairline-strong);
+      background: #27272f;
+    }
+    .winget-copy.copied {
+      color: var(--ok);
+      border-color: rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.10);
+    }
+
     /* Feature Grid (2x2 with subtle cursor sheen) */
     .features-section {
       margin-bottom: 72px;
@@ -688,6 +747,14 @@
           </a>
           <a class="btn btn-secondary" href="https://github.com/ynglav13/Upscale">View source on GitHub</a>
         </div>
+        <div class="winget-bar hero-enter d3" role="group" aria-label="Install via Windows Package Manager">
+          <span class="winget-prompt" aria-hidden="true">&gt;</span>
+          <code class="winget-cmd" id="wingetCmd">winget install ynglav13.Upscale</code>
+          <button type="button" class="winget-copy" id="wingetCopyBtn" aria-label="Copy winget install command">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Copy</span>
+          </button>
+        </div>
       </div>
 
       <aside class="hero-metrics hero-enter d3" aria-label="Key footprint figures">
@@ -1047,6 +1114,41 @@
         targets.forEach(function (el) { io.observe(el); });
       } else {
         targets.forEach(function (el) { el.classList.add('is-visible'); });
+      }
+
+      // 5. One-click copy for WinGet install command
+      var copyBtn = document.getElementById('wingetCopyBtn');
+      var cmdEl = document.getElementById('wingetCmd');
+      if (copyBtn && cmdEl) {
+        var resetTimer = null;
+        var labelEl = copyBtn.querySelector('span');
+        copyBtn.addEventListener('click', function () {
+          var text = cmdEl.textContent.trim();
+          var done = function () {
+            copyBtn.classList.add('copied');
+            if (labelEl) labelEl.textContent = 'Copied';
+            clearTimeout(resetTimer);
+            resetTimer = setTimeout(function () {
+              copyBtn.classList.remove('copied');
+              if (labelEl) labelEl.textContent = 'Copy';
+            }, 1800);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, function () {
+              var ta = document.createElement('textarea');
+              ta.value = text;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              try { document.execCommand('copy'); } catch (e) {}
+              document.body.removeChild(ta);
+              done();
+            });
+          } else {
+            done();
+          }
+        });
       }
     })();
   </script>
