@@ -70,6 +70,7 @@ pub struct UpscaleApp {
     last_tray_sec: i64,
     really_quit: bool,
     window_hidden: bool,
+    pending_initial_hide: u8,
     show_whats_new: bool,
     single_instance: SingleInstanceGuard,
 }
@@ -118,21 +119,25 @@ impl UpscaleApp {
             last_tray_sec: -1,
             really_quit: false,
             window_hidden: start_minimized,
+            pending_initial_hide: if start_minimized { 4 } else { 0 },
             show_whats_new,
             single_instance,
         }
     }
 
     fn show_window(&mut self, ctx: &egui::Context) {
+        self.pending_initial_hide = 0;
         self.window_hidden = false;
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         if ctx.input(|i| i.viewport().minimized) != Some(false) {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+        ctx.request_repaint();
     }
 
     fn hide_window(&mut self, ctx: &egui::Context) {
+        self.pending_initial_hide = 0;
         self.window_hidden = true;
         self.player.unload();
         self.timeline.clear_textures();
@@ -181,6 +186,17 @@ impl UpscaleApp {
 
 impl eframe::App for UpscaleApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.pending_initial_hide > 0 && self.window_hidden {
+            self.pending_initial_hide -= 1;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        } else if self.window_hidden
+            && ctx.input(|i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true))
+        {
+            // Safeguard: if OS/eframe ever surfaces and focuses the window, never leave it unpainted (black)
+            self.window_hidden = false;
+            ctx.request_repaint();
+        }
+
         if self.single_instance.take_show_request() {
             self.show_window(ctx);
         }
@@ -227,7 +243,9 @@ impl eframe::App for UpscaleApp {
 
         self.update_tray_status();
 
-        let idle_ms = if self.window_hidden {
+        let idle_ms = if self.pending_initial_hide > 0 {
+            50
+        } else if self.window_hidden {
             1500
         } else if self.coord.is_recording()
             || matches!(
