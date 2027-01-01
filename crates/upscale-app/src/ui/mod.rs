@@ -517,18 +517,23 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                 );
             });
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(
-                    "Choose your default recording profile. Everything can be customized per game later in Settings.",
+            let lang = coord.settings.language;
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(crate::i18n::tr(
+                        lang,
+                        "Choose your default recording profile. Everything can be customized per game later in Settings.",
+                        "Chọn cấu hình quay mặc định. Mọi thứ đều có thể tùy chỉnh riêng cho từng game trong Cài đặt.",
+                    ))
+                    .size(12.5)
+                    .color(TEXT_SECONDARY),
                 )
-                .size(12.5)
-                .color(TEXT_SECONDARY),
+                .wrap(),
             );
             ui.add_space(16.0);
             draw_modal_divider(ui);
             ui.add_space(14.0);
 
-            let lang = coord.settings.language;
             ui.label(
                 egui::RichText::new(crate::i18n::tr(lang, "Language", "Ngôn ngữ"))
                     .font(font_semibold(13.0))
@@ -544,6 +549,7 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                     (app_config::AppLanguage::Vi, "Tiếng Việt"),
                 ],
             );
+            let lang = coord.settings.language;
 
             ui.add_space(14.0);
             ui.label(
@@ -557,16 +563,22 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                 "qs_cap_mode",
                 &mut coord.settings.capture_mode,
                 &[
-                    (app_config::CaptureMode::FullMatch, "Full Match"),
+                    (
+                        app_config::CaptureMode::FullMatch,
+                        crate::i18n::tr(lang, "Full Match", "Cả trận"),
+                    ),
                     (app_config::CaptureMode::HighlightsOnly, "Highlights"),
                     (app_config::CaptureMode::InstantReplay, "Instant Replay"),
-                    (app_config::CaptureMode::Manual, "Manual"),
+                    (
+                        app_config::CaptureMode::Manual,
+                        crate::i18n::tr(lang, "Manual", "Thủ công"),
+                    ),
                 ],
             );
 
             ui.add_space(16.0);
             ui.label(
-                egui::RichText::new("Resolution")
+                egui::RichText::new(crate::i18n::tr(lang, "Resolution", "Độ phân giải"))
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
@@ -576,7 +588,10 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                 "qs_res",
                 &mut coord.settings.video.resolution,
                 &[
-                    (app_config::ResolutionOption::Native, "Native"),
+                    (
+                        app_config::ResolutionOption::Native,
+                        crate::i18n::tr(lang, "Native", "Gốc"),
+                    ),
                     (app_config::ResolutionOption::P1440, "1440p"),
                     (app_config::ResolutionOption::P1080, "1080p"),
                     (app_config::ResolutionOption::P720, "720p"),
@@ -585,7 +600,7 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
 
             ui.add_space(16.0);
             ui.label(
-                egui::RichText::new("Frame Rate")
+                egui::RichText::new(crate::i18n::tr(lang, "Frame Rate", "Tốc độ khung hình"))
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
@@ -599,7 +614,7 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
 
             ui.add_space(16.0);
             ui.label(
-                egui::RichText::new("Audio Capture")
+                egui::RichText::new(crate::i18n::tr(lang, "Audio Capture", "Thu âm thanh"))
                     .font(font_semibold(13.0))
                     .color(TEXT_PRIMARY),
             );
@@ -609,9 +624,15 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                 "qs_audio",
                 &mut coord.settings.audio.capture_mode,
                 &[
-                    (app_config::AudioCaptureMode::GameOnly, "Game Only"),
+                    (
+                        app_config::AudioCaptureMode::GameOnly,
+                        crate::i18n::tr(lang, "Game Only", "Chỉ Game"),
+                    ),
                     (app_config::AudioCaptureMode::GameAndDiscord, "Game + Discord"),
-                    (app_config::AudioCaptureMode::AllDesktop, "All Desktop"),
+                    (
+                        app_config::AudioCaptureMode::AllDesktop,
+                        crate::i18n::tr(lang, "All Desktop", "Toàn máy"),
+                    ),
                 ],
             ) {
                 coord.settings.audio.capture_game_audio_only =
@@ -628,8 +649,12 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                     ui.set_width(ui.available_width());
                     widgets::setting_toggle_row(
                         ui,
-                        "Record Microphone",
-                        "Capture your voice on a separate audio track",
+                        crate::i18n::tr(lang, "Record Microphone", "Ghi âm Micro"),
+                        crate::i18n::tr(
+                            lang,
+                            "Capture your voice on a separate audio track",
+                            "Ghi giọng nói của bạn vào một kênh âm thanh riêng biệt",
+                        ),
                         &mut coord.settings.audio.record_microphone,
                     );
                     ui.add_space(10.0);
@@ -637,8 +662,16 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
                     ui.add_space(10.0);
                     widgets::setting_toggle_row(
                         ui,
-                        "Auto-Record Installed Games",
-                        "Automatically start recording when a supported match begins",
+                        crate::i18n::tr(
+                            lang,
+                            "Auto-Record Installed Games",
+                            "Tự động quay các game đã cài",
+                        ),
+                        crate::i18n::tr(
+                            lang,
+                            "Automatically start recording when a supported match begins",
+                            "Tự động bắt đầu quay khi vào trận đấu của game được hỗ trợ",
+                        ),
                         &mut coord.settings.auto_record_enabled,
                     );
                 });
@@ -646,11 +679,18 @@ fn draw_quick_setup_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats
             ui.add_space(20.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, None, "Finish & Start").clicked() {
+                    if primary_button(
+                        ui,
+                        None,
+                        crate::i18n::tr(lang, "Finish & Start", "Hoàn tất & Bắt đầu"),
+                    )
+                    .clicked()
+                    {
                         finish = true;
                     }
                     ui.add_space(8.0);
-                    if secondary_button(ui, None, "Skip").clicked() {
+                    if secondary_button(ui, None, crate::i18n::tr(lang, "Skip", "Bỏ qua")).clicked()
+                    {
                         finish = true;
                     }
                 });
@@ -771,7 +811,13 @@ fn draw_whats_new_modal(ui: &mut egui::Ui, coord: &mut Coordinator, show_whats_n
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary_button(ui, None, "Got it").clicked() {
+                    if primary_button(
+                        ui,
+                        None,
+                        crate::i18n::tr(lang, "Got it", "Đã hiểu"),
+                    )
+                    .clicked()
+                    {
                         close_clicked = true;
                     }
                 });

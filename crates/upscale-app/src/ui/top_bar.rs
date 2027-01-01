@@ -279,7 +279,11 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                 Some(SIGNAL_REC),
                                 BG_CARD,
                                 SIGNAL_REC,
-                                &format!("Recording · {}", format_ms(elapsed)),
+                                &format!(
+                                    "{} · {}",
+                                    tr(lang, "Recording", "Đang quay"),
+                                    format_ms(elapsed)
+                                ),
                             );
                         }
                     } else if coord.is_replay_active() {
@@ -288,7 +292,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                             Some(PIN_GOLD),
                             BG_CARD,
                             PIN_GOLD,
-                            "Replay Ready",
+                            tr(lang, "Replay Ready", "Replay sẵn sàng"),
                         );
                     }
                 });
@@ -315,7 +319,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Dismiss")
+                                                RichText::new(tr(lang, "Dismiss", "Đóng"))
                                                     .font(font_semibold(12.5))
                                                     .color(TEXT_SECONDARY),
                                             )
@@ -362,7 +366,7 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Dismiss")
+                                                RichText::new(tr(lang, "Dismiss", "Đóng"))
                                                     .font(font_semibold(12.0))
                                                     .color(TEXT_MUTED),
                                             )
@@ -377,9 +381,13 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Open on YouTube")
-                                                    .font(font_semibold(12.0))
-                                                    .color(TEXT_PRIMARY),
+                                                RichText::new(tr(
+                                                    lang,
+                                                    "Open on YouTube",
+                                                    "Mở trên YouTube",
+                                                ))
+                                                .font(font_semibold(12.0))
+                                                .color(TEXT_PRIMARY),
                                             )
                                             .frame(false),
                                         )
@@ -392,9 +400,13 @@ pub fn draw_top_bar(ui: &mut Ui, coord: &mut Coordinator, active_tab: &mut AppTa
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Copy Link")
-                                                    .font(font_semibold(12.0))
-                                                    .color(ACCENT_CRIMSON),
+                                                RichText::new(tr(
+                                                    lang,
+                                                    "Copy Link",
+                                                    "Sao chép link",
+                                                ))
+                                                .font(font_semibold(12.0))
+                                                .color(ACCENT_CRIMSON),
                                             )
                                             .frame(false),
                                         )
