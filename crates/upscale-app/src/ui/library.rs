@@ -56,6 +56,7 @@ impl LibraryMultiSelect {
 pub fn draw_library_panel(
     ui: &mut Ui,
     coord: &mut Coordinator,
+    player: &mut crate::player_view::VideoPlayerView,
     thumbs: &mut ThumbnailCache,
     filter: &mut LibraryFilter,
     search: &mut String,
@@ -851,6 +852,7 @@ pub fn draw_library_panel(
                 None => false,
             };
             if clear_active {
+                player.unload();
                 *selected = None;
                 *on_select_changed = true;
             }

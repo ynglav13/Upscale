@@ -358,7 +358,7 @@ fn render_main_layout(
                     )
                     .show(ui, |ui| {
                         let mut changed = false;
-                        draw_library_panel(ui, coord, thumbs, filter, search, selected, &mut changed);
+                        draw_library_panel(ui, coord, player, thumbs, filter, search, selected, &mut changed);
                         if changed {
                             player.unload();
                         }
