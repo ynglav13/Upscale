@@ -29,64 +29,105 @@ impl Coordinator {
         clip_ids: &[i64],
         move_to_recycle_bin: bool,
     ) {
-        let mut paths: Vec<PathBuf> = Vec::new();
         let mut deleted_count = 0usize;
+        let mut failed_count = 0usize;
         let mut freed_bytes = 0u64;
+
+        let try_remove = |p: &Path| -> bool {
+            crate::player_view::VideoPlayerView::invalidate_cache_for(p);
+            crate::thumbnails::ThumbnailCache::invalidate_for(p);
+            for attempt in 0..8 {
+                if delete_file_with_mode(p, move_to_recycle_bin) {
+                    return true;
+                }
+                if attempt < 7 {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            }
+            false
+        };
 
         for &id in match_ids {
             if self.converting_match_ids.contains(&id) || self.compiling_reel_match_ids.contains(&id) {
+                failed_count += 1;
                 continue;
             }
-            if let Some(m) = self.matches.iter().find(|m| m.id == id) {
+            if let Some(m) = self.matches.iter().find(|m| m.id == id).cloned() {
                 let p = PathBuf::from(&m.video_path);
-                freed_bytes = freed_bytes.saturating_add(
-                    std::fs::metadata(&p).map(|md| md.len()).unwrap_or(m.file_size_bytes),
-                );
-                paths.push(p);
-                if self.db.delete_match(id).is_ok() {
-                    deleted_count += 1;
+                let size = std::fs::metadata(&p).map(|md| md.len()).unwrap_or(m.file_size_bytes);
+                if try_remove(&p) {
+                    if self.db.delete_match(id).is_ok() {
+                        deleted_count += 1;
+                        freed_bytes = freed_bytes.saturating_add(size);
+                    }
+                } else {
+                    log::warn!("Failed to delete locked match file: {}", p.display());
+                    failed_count += 1;
                 }
             }
         }
         for &id in clip_ids {
-            if let Some(c) = self.clips.iter().find(|c| c.id == id) {
+            if let Some(c) = self.clips.iter().find(|c| c.id == id).cloned() {
                 let p = PathBuf::from(&c.file_path);
-                freed_bytes = freed_bytes.saturating_add(
-                    std::fs::metadata(&p).map(|md| md.len()).unwrap_or(c.file_size_bytes),
-                );
-                paths.push(p);
-                if self.db.delete_clip(id).is_ok() {
-                    deleted_count += 1;
+                let size = std::fs::metadata(&p).map(|md| md.len()).unwrap_or(c.file_size_bytes);
+                if try_remove(&p) {
+                    if self.db.delete_clip(id).is_ok() {
+                        deleted_count += 1;
+                        freed_bytes = freed_bytes.saturating_add(size);
+                    }
+                } else {
+                    log::warn!("Failed to delete locked clip file: {}", p.display());
+                    failed_count += 1;
                 }
             }
         }
 
-        if !paths.is_empty() {
-            std::thread::spawn(move || {
-                for p in paths {
-                    crate::player_view::VideoPlayerView::invalidate_cache_for(&p);
-                    crate::thumbnails::ThumbnailCache::invalidate_for(&p);
-                    for attempt in 0..6 {
-                        if delete_file_with_mode(&p, move_to_recycle_bin) {
-                            break;
-                        }
-                        if attempt < 5 {
-                            std::thread::sleep(Duration::from_millis(75));
-                        }
-                    }
+        let lang = self.settings.language;
+        if failed_count > 0 {
+            let msg = if lang == app_config::AppLanguage::Vi {
+                if deleted_count > 0 {
+                    format!(
+                        "Đã xóa {} video, nhưng {} file đang bị ffmpeg/ứng dụng khác mở nên chưa thể xóa. Hãy thử lại sau vài giây.",
+                        deleted_count, failed_count
+                    )
+                } else {
+                    "Không thể xóa: file video đang bị ffmpeg hoặc ứng dụng khác mở. Vui lòng chờ xử lý xong rồi thử lại.".to_string()
                 }
-            });
-        }
-
-        if deleted_count > 0 {
-            let noun = if deleted_count == 1 { "video" } else { "videos" };
-            let msg = if move_to_recycle_bin {
-                format!("Moved {} {} to Recycle Bin", deleted_count, noun)
+            } else if deleted_count > 0 {
+                format!(
+                    "Deleted {} video(s), but {} file(s) are still open in FFmpeg or another app.",
+                    deleted_count, failed_count
+                )
             } else {
-                format!("Deleted {} {} permanently", deleted_count, noun)
+                "Cannot delete: file is still open in FFmpeg or another app. Please try again in a moment.".to_string()
             };
             self.banner_message = Some(msg.clone());
-            self.show_toast(ToastKind::Bookmark, "Library Updated", msg);
+            self.show_toast(
+                ToastKind::Warning,
+                crate::i18n::tr(lang, "Delete Failed", "Không thể xóa file"),
+                msg,
+            );
+        } else if deleted_count > 0 {
+            let msg = if lang == app_config::AppLanguage::Vi {
+                if move_to_recycle_bin {
+                    format!("Đã chuyển {} video vào Thùng rác", deleted_count)
+                } else {
+                    format!("Đã xóa vĩnh viễn {} video", deleted_count)
+                }
+            } else {
+                let noun = if deleted_count == 1 { "video" } else { "videos" };
+                if move_to_recycle_bin {
+                    format!("Moved {} {} to Recycle Bin", deleted_count, noun)
+                } else {
+                    format!("Deleted {} {} permanently", deleted_count, noun)
+                }
+            };
+            self.banner_message = Some(msg.clone());
+            self.show_toast(
+                ToastKind::Bookmark,
+                crate::i18n::tr(lang, "Library Updated", "Đã cập nhật Thư viện"),
+                msg,
+            );
         }
         self.refresh_library();
         self.used_storage_bytes = self.used_storage_bytes.saturating_sub(freed_bytes);

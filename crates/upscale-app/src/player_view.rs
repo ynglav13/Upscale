@@ -15,9 +15,9 @@ use std::io::Read;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -38,6 +38,7 @@ pub struct VideoPlayerView {
     used_ffmpeg_fallback: bool,
     failed_path: Option<(PathBuf, String)>,
     pending_preview: Option<(PathBuf, Receiver<Result<(PathBuf, bool)>>)>,
+    pending_preview_cancel: Option<Arc<AtomicBool>>,
     duration_ms: i64,
     last_max_size: Option<(u32, u32)>,
     desired_volume: f32,
@@ -65,6 +66,7 @@ impl VideoPlayerView {
             used_ffmpeg_fallback: false,
             failed_path: None,
             pending_preview: None,
+            pending_preview_cancel: None,
             duration_ms: 0,
             last_max_size: None,
             desired_volume: 1.0,
@@ -191,12 +193,16 @@ impl VideoPlayerView {
 
         let src = path.to_path_buf();
         let preview_mkv = preview_cache_path(path);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let res = build_preview_mkv(&ffmpeg, &src, &preview_mkv).map(|p| (p, autoplay));
+            let res = build_preview_mkv(&ffmpeg, &src, &preview_mkv, &cancel_bg)
+                .map(|p| (p, autoplay));
             let _ = tx.send(res);
         });
         self.pending_preview = Some((path.to_path_buf(), rx));
+        self.pending_preview_cancel = Some(cancel);
         Ok(())
     }
 
@@ -208,6 +214,7 @@ impl VideoPlayerView {
             Ok(Ok((mkv_path, autoplay))) => {
                 let src = src_path.clone();
                 self.pending_preview = None;
+                self.pending_preview_cancel = None;
                 match open_matroska_with_fallback(&mkv_path, autoplay) {
                     Ok((p, used_fb)) => {
                         p.set_volume(self.desired_volume);
@@ -230,6 +237,7 @@ impl VideoPlayerView {
             Ok(Err(err)) => {
                 let src = src_path.clone();
                 self.pending_preview = None;
+                self.pending_preview_cancel = None;
                 self.failed_path = Some((src, err.to_string()));
                 ctx.request_repaint();
             }
@@ -239,6 +247,7 @@ impl VideoPlayerView {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 let src = src_path.clone();
                 self.pending_preview = None;
+                self.pending_preview_cancel = None;
                 self.failed_path = Some((src, "Preview worker stopped".to_string()));
             }
         }
@@ -249,6 +258,9 @@ impl VideoPlayerView {
     }
 
     pub fn unload(&mut self) {
+        if let Some(cancel) = self.pending_preview_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         self.player = None;
         self.texture = None;
         self.rgba_buf.clear();
@@ -801,7 +813,53 @@ fn try_open_direct_or_cached(path: &Path, autoplay: bool) -> Result<Option<(Play
     Ok(None)
 }
 
-fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<PathBuf> {
+fn run_ffmpeg_cancellable(cmd: &mut Command, cancel: &AtomicBool) -> Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let stderr_handle = child.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stderr_handle {
+                let _ = h.join();
+            }
+            return Err(anyhow!("Preview cancelled"));
+        }
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr,
+    })
+}
+
+fn build_preview_mkv(
+    ffmpeg: &Path,
+    path: &Path,
+    preview_mkv: &Path,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("Preview cancelled"));
+    }
     if let Some(parent) = preview_mkv.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -818,31 +876,37 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let copy_out = cmd
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-fflags",
-            "+genpts",
-            "-i",
-            path.to_string_lossy().as_ref(),
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-c",
-            "copy",
-            "-avoid_negative_ts",
-            "make_zero",
-            "-max_muxing_queue_size",
-            "4096",
-            tmp_mkv.to_string_lossy().as_ref(),
-        ])
-        .output()?;
+    cmd.args([
+        "-y",
+        "-v",
+        "error",
+        "-fflags",
+        "+genpts",
+        "-i",
+        path.to_string_lossy().as_ref(),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-avoid_negative_ts",
+        "make_zero",
+        "-max_muxing_queue_size",
+        "4096",
+        tmp_mkv.to_string_lossy().as_ref(),
+    ]);
+    let copy_out = match run_ffmpeg_cancellable(&mut cmd, cancel) {
+        Ok(out) => out,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_mkv);
+            return Err(e);
+        }
+    };
 
     if copy_out.status.success()
         && String::from_utf8_lossy(&copy_out.stderr).trim().is_empty()
+        && !cancel.load(Ordering::Relaxed)
         && media_manager::verify_video_playable(ffmpeg, &tmp_mkv)
     {
         if preview_mkv.exists() {
@@ -852,6 +916,9 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
         return Ok(preview_mkv.to_path_buf());
     }
     let _ = std::fs::remove_file(&tmp_mkv);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("Preview cancelled"));
+    }
 
     // Fallback: rebuild a clean CFR preview MKV if the source MP4 has broken timestamps/bitstream.
     let mut trans_cmd = Command::new(ffmpeg);
@@ -859,49 +926,60 @@ fn build_preview_mkv(ffmpeg: &Path, path: &Path, preview_mkv: &Path) -> Result<P
     {
         trans_cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let trans_out = trans_cmd
-        .args([
-            "-y",
-            "-v",
-            "error",
-            "-fflags",
-            "+genpts+discardcorrupt",
-            "-err_detect",
-            "ignore_err",
-            "-i",
-            path.to_string_lossy().as_ref(),
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-avoid_negative_ts",
-            "make_zero",
-            "-fps_mode",
-            "cfr",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-profile:v",
-            "high",
-            "-bf",
-            "0",
-            "-crf",
-            "22",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-max_muxing_queue_size",
-            "4096",
-            tmp_mkv.to_string_lossy().as_ref(),
-        ])
-        .output()?;
+    trans_cmd.args([
+        "-y",
+        "-v",
+        "error",
+        "-fflags",
+        "+genpts+discardcorrupt",
+        "-err_detect",
+        "ignore_err",
+        "-i",
+        path.to_string_lossy().as_ref(),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-avoid_negative_ts",
+        "make_zero",
+        "-fps_mode",
+        "cfr",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-profile:v",
+        "high",
+        "-bf",
+        "0",
+        "-crf",
+        "22",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-max_muxing_queue_size",
+        "4096",
+        tmp_mkv.to_string_lossy().as_ref(),
+    ]);
+    let trans_out = match run_ffmpeg_cancellable(&mut trans_cmd, cancel) {
+        Ok(out) => out,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_mkv);
+            return Err(e);
+        }
+    };
 
-    if !trans_out.status.success() || !media_manager::verify_video_playable(ffmpeg, &tmp_mkv) {
+    if !trans_out.status.success()
+        || cancel.load(Ordering::Relaxed)
+        || !media_manager::verify_video_playable(ffmpeg, &tmp_mkv)
+    {
         let _ = std::fs::remove_file(&tmp_mkv);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("Preview cancelled"));
+        }
         let stderr = String::from_utf8_lossy(&trans_out.stderr);
         return Err(anyhow!("FFmpeg failed to prepare preview: {}", stderr.trim()));
     }
@@ -924,7 +1002,8 @@ pub fn open_player_for_path(path: &Path, mut cfg: PlayerConfig) -> Result<Player
     }
     if let Some(ffmpeg) = &cfg.ffmpeg.path {
         let preview_mkv = preview_cache_path(path);
-        build_preview_mkv(ffmpeg, path, &preview_mkv)?;
+        let cancel = AtomicBool::new(false);
+        build_preview_mkv(ffmpeg, path, &preview_mkv, &cancel)?;
         return open_matroska_player(&preview_mkv, cfg);
     }
     Err(anyhow!(
